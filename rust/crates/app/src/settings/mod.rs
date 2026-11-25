@@ -61,6 +61,8 @@ pub enum Page {
     General,
     PriceCheck,
     Maps,
+    /// The port's Inscribed Ultimatum decisions, PoE1 only (upstream has no Ultimatum).
+    Ultimatum,
     ItemCheck,
     /// EE2's Leveling page (`web/leveling/settings-leveling.vue`), PoE2 only.
     Leveling,
@@ -70,12 +72,13 @@ pub enum Page {
 
 impl Page {
     /// Every page, in menu order.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Hotkeys,
         Self::Chat,
         Self::General,
         Self::PriceCheck,
         Self::Maps,
+        Self::Ultimatum,
         Self::ItemCheck,
         Self::Leveling,
         Self::Debug,
@@ -86,15 +89,19 @@ impl Page {
     pub const MENU: [&'static [Self]; 5] = [
         &[Self::Hotkeys, Self::Chat],
         &[Self::General],
-        &[Self::PriceCheck, Self::Maps, Self::ItemCheck],
+        &[Self::PriceCheck, Self::Maps, Self::Ultimatum, Self::ItemCheck],
         &[Self::Leveling],
         &[Self::Debug, Self::About],
     ];
 
     /// Whether the game has this page: APT has no leveling widget, so its settings window has
-    /// no Leveling page either.
+    /// no Leveling page either, and Ultimatum is PoE1's.
     pub fn applies_to(self, game: GameId) -> bool {
-        self != Self::Leveling || game == GameId::Poe2
+        match self {
+            Self::Leveling => game == GameId::Poe2,
+            Self::Ultimatum => game == GameId::Poe1,
+            _ => true,
+        }
     }
 
     /// The pages of `game`, in menu order.
@@ -110,6 +117,7 @@ impl Page {
             Self::General => "general",
             Self::PriceCheck => "price-check",
             Self::Maps => "maps",
+            Self::Ultimatum => "ultimatum",
             Self::ItemCheck => "item-check",
             Self::Leveling => "leveling",
             Self::Debug => "debug",
@@ -129,6 +137,7 @@ impl Page {
             Self::General => "settings.general",
             Self::PriceCheck => "price_check.name",
             Self::Maps => "map_check.name",
+            Self::Ultimatum => "ultimatum.name",
             Self::ItemCheck => "item.info",
             Self::Leveling => "leveling.name",
             Self::Debug => "settings.debug",

@@ -20,9 +20,12 @@ use wraex_poe1::item_check::{self, UserAction};
 use wraex_poe1::map_check::MapCheckConfig;
 use wraex_poe1::parser::item::Item;
 use wraex_poe1::parser::parse_clipboard;
+use wraex_poe1::prices::Prices;
+use wraex_poe1::ultimatum_check::UltimatumCheckConfig;
 
 use crate::poe1::i18n;
 use crate::poe1::map_check;
+use crate::poe1::ultimatum_check;
 use crate::theme::{self, text as type_};
 use crate::ui::{self, art, icon};
 
@@ -55,6 +58,11 @@ pub struct ItemCheck {
     pub open: bool,
     /// `config.maps`: the item check widget's map-check decisions (`defaultConfig()`).
     pub maps: MapCheckConfig,
+    /// `config.ultimatum`: the Inscribed Ultimatum decisions, which share the map check's
+    /// profile. Old configs have no such key, so it defaults.
+    pub ultimatum: UltimatumCheckConfig,
+    /// poe.ninja prices for the Ultimatum's value line, from the app's price list.
+    pub prices: Prices,
     /// `AppConfig().language`: poedb's path segment.
     pub language: String,
     /// The actions the buttons asked for, oldest first. The app shell drains them
@@ -85,6 +93,10 @@ struct WidgetView {
     /// `serde_json::from_value(..).ok()` did.
     #[serde(default)]
     maps: Option<Value>,
+    /// Left as a `Value` for the same reason: a malformed `ultimatum` only discards the
+    /// Ultimatum decisions.
+    #[serde(default)]
+    ultimatum: Option<Value>,
 }
 
 /// Reads one field leniently: a value of the wrong shape falls back to `T`'s default, as the
@@ -98,9 +110,9 @@ where
     Ok(T::deserialize(&value).unwrap_or_default())
 }
 
-/// The item-check widget's `maps`, and the app's `language`, from a config: a scene reads
-/// `defaultConfig()`, a live window the config the shell loaded.
-fn widget_config_from(config: &Value) -> (MapCheckConfig, String) {
+/// The item-check widget's `maps` and `ultimatum`, and the app's `language`, from a config: a
+/// scene reads `defaultConfig()`, a live window the config the shell loaded.
+fn widget_config_from(config: &Value) -> (MapCheckConfig, UltimatumCheckConfig, String) {
     let view = ConfigView::deserialize(config).unwrap_or_default();
     let language = view.language.unwrap_or_else(|| "en".to_owned());
     let window = view
@@ -109,10 +121,16 @@ fn widget_config_from(config: &Value) -> (MapCheckConfig, String) {
         .filter_map(|widget| WidgetView::deserialize(widget).ok())
         .find(|widget| widget.wm_type.as_deref() == Some("item-check"));
     let maps = window
-        .and_then(|widget| widget.maps)
-        .and_then(|maps| MapCheckConfig::deserialize(&maps).ok())
+        .as_ref()
+        .and_then(|widget| widget.maps.as_ref())
+        .and_then(|maps| MapCheckConfig::deserialize(maps).ok())
         .unwrap_or(MapCheckConfig { profile: 1, show_new_stats: false, selected_stats: Vec::new() });
-    (maps, language)
+    let ultimatum = window
+        .as_ref()
+        .and_then(|widget| widget.ultimatum.as_ref())
+        .and_then(|ultimatum| UltimatumCheckConfig::deserialize(ultimatum).ok())
+        .unwrap_or_default();
+    (maps, ultimatum, language)
 }
 
 impl ItemCheck {
@@ -126,8 +144,17 @@ impl ItemCheck {
     pub fn from_config(text: &str, config: &Value) -> Self {
         let data = crate::poe1::price_check::data();
         let item = parse_clipboard(data, text).map_err(|fail| ParseError::Rejected { key: fail.0.into() });
-        let (maps, language) = widget_config_from(config);
-        Self { text: text.to_owned(), open: item.is_ok(), item, maps, language, actions: Vec::new() }
+        let (maps, ultimatum, language) = widget_config_from(config);
+        Self {
+            text: text.to_owned(),
+            open: item.is_ok(),
+            item,
+            maps,
+            ultimatum,
+            prices: Prices::default(),
+            language,
+            actions: Vec::new(),
+        }
     }
 
     /// The parsed item, when the text was one.
@@ -178,6 +205,11 @@ pub fn view<S: 'static>(check: &ItemCheck, cx: &mut Cx<S>, project: Project<S>) 
     }
     // `text-gray-200` on the card, inherited by everything inside it.
     cx.foreground(theme::gray(200));
+    // The port's own Inscribed Ultimatum card, before the map check: `isMapLike` has no
+    // Ultimatum, so upstream shows only the item info for one.
+    if let Some(ultimatum) = wraex_poe1::ultimatum::parse(item, crate::poe1::price_check::data()) {
+        return ultimatum_check::view(&ultimatum, &check.ultimatum, check.maps.profile, &check.prices, project);
+    }
     if wraex_poe1::map_check::is_map_like(item) {
         return map_check::view(item, &check.maps, project);
     }
@@ -343,5 +375,23 @@ mod tests {
         assert_eq!(grouped(0.0), "0");
         assert_eq!(grouped(1000.0), "1,000");
         assert_eq!(grouped(-1234.0), "-1,234");
+    }
+
+    /// An old config has no `ultimatum` key: the widget still opens, with the defaults.
+    #[test]
+    fn a_config_without_ultimatum_gets_the_defaults() {
+        let config = serde_json::json!({
+            "language": "en",
+            "widgets": [{
+                "wmType": "item-check",
+                "maps": { "profile": 2, "showNewStats": true, "selectedStats": [] }
+            }]
+        });
+        let text = include_str!("../../../../poe1/testdata/ultimatum/survive-currency.txt");
+        let check = ItemCheck::from_config(text, &config);
+        assert!(check.open);
+        assert_eq!(check.maps.profile, 2, "the map check still reads its own key");
+        assert_eq!(check.ultimatum, wraex_poe1::ultimatum_check::UltimatumCheckConfig::default());
+        assert!(check.prices.is_empty(), "no prices until the app hands them over");
     }
 }
