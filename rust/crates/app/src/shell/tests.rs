@@ -1204,7 +1204,7 @@ fn chat_hotkey(app: &App, text: &str) -> ShortcutAction {
 /// `App::on_hotkey` around `Live::press`.
 fn press(app: &mut App, of: fn(&App) -> ShortcutAction) {
     let entry = of(app);
-    app.on_hotkey(&entry);
+    app.on_hotkey(&entry, 0.0);
 }
 
 /// The OS window hook's report, fed through the overlay controller as `Live::poll_game_window`
@@ -1407,7 +1407,7 @@ fn a_chat_command_works_again_after_its_clipboard_restore() {
     app.mode = Mode::Replay;
 
     let entry = chat_hotkey(&app, "/hideout");
-    app.on_hotkey(&entry);
+    app.on_hotkey(&entry, 0.0);
     assert_eq!(*written.lock().unwrap(), vec!["/hideout"], "the first press types the command");
     assert!(
         app.live.as_mut().expect("the live shell").shortcuts.clipboard_mut().pending_restore_deadline().is_some(),
@@ -1425,7 +1425,7 @@ fn a_chat_command_works_again_after_its_clipboard_restore() {
     );
 
     // The bug: with the restore left pending, this second press was dropped.
-    app.on_hotkey(&entry);
+    app.on_hotkey(&entry, 0.0);
     assert_eq!(*written.lock().unwrap(), vec!["/hideout", "a password", "/hideout"], "the second press goes through");
 }
 
@@ -1576,4 +1576,27 @@ fn reopening_an_item_reuses_the_trade_policy_and_cached_rows() {
     app.price_check.start_search();
     assert_eq!(app.price_check.trade.rows.len(), 20);
     assert!(app.price_check.trade.error.is_none());
+}
+
+#[test]
+fn stopwatch_shortcuts_and_buttons_measure_the_same_five_seconds() {
+    let mut app = live_app("stopwatch-clock", TestClipboard::default());
+    poll(&mut app);
+    let overlay = app.widgets.as_mut().unwrap();
+    let timer = overlay.create(widgets::Kind::Stopwatch.wm_type());
+    overlay.focus(timer, Mode::Live);
+    let toggle = ShortcutAction {
+        shortcut: "F6".into(),
+        keep_mod_keys: true,
+        action: Action::TriggerEvent { target: format!("stopwatch-start-stop:{timer}") },
+    };
+    overlay.timer_toggle(timer, 12_000.);
+    app.on_hotkey(&toggle, 17.);
+    assert_eq!(app.widgets.as_ref().unwrap().timers[&timer].millis, 5_000.);
+    app.widgets.as_mut().unwrap().timer_reset(timer, 18_000.);
+    app.on_hotkey(&toggle, 19.);
+    let overlay = app.widgets.as_mut().unwrap();
+    overlay.poll(23.);
+    overlay.timer_toggle(timer, 24_000.);
+    assert_eq!(overlay.timers[&timer].millis, 5_000.);
 }

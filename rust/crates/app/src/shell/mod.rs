@@ -79,7 +79,7 @@ use serde_json::Value;
 use wraex_core::GameId;
 use wraex_core::game_files::{self, Os, UserDirs};
 use wraex_core::leagues::{LeagueSource, Leagues};
-use wraex_core::num::{f64_to_f32, f64_to_i32, u64_to_f64};
+use wraex_core::num::{f64_to_f32, f64_to_i32, f64_to_u64, u64_to_f64};
 use wraex_core::trade::api::Clock;
 use wraex_core::updates::{NoDownloadReason, UpdateInfo};
 use wraex_platform::clipboard::{Clipboard, is_poe_item};
@@ -617,7 +617,7 @@ pub struct Live {
     pub window: GameWindow,
     pub clipboard: Box<dyn Clipboard>,
     pub keys: keys::OSSender,
-    pending_copy: Option<(ShortcutAction, Point)>,
+    pending_copy: Option<(ShortcutAction, Point, u64)>,
     pub handle: AppHandle<App>,
     pub tray: Option<Tray>,
     /// The OS layer that finds and follows the game's window (`electron-overlay-window`'s
@@ -1052,7 +1052,7 @@ impl Live {
                     continue;
                 }
             };
-            let handler = move |app: &mut App, _tx: &mut Tx| app.on_hotkey(&entry);
+            let handler = move |app: &mut App, tx: &mut Tx| app.on_hotkey(&entry, tx.clock());
             match self.handle.register_shortcut(shortcut.clone(), handler) {
                 Ok(id) => self.registered.push(id),
                 Err(error) => {
@@ -1179,7 +1179,7 @@ impl Live {
 
     /// A press of one configured hotkey: upstream's `Shortcuts.press`, then whatever the
     /// press produced.
-    fn press(&mut self, app: &mut App, entry: &ShortcutAction) {
+    fn press(&mut self, app: &mut App, entry: &ShortcutAction, elapsed_ms: u64) {
         if self.pending_copy.is_some() && matches!(entry.action, Action::CopyItem { .. }) {
             return;
         }
@@ -1198,7 +1198,7 @@ impl Live {
                     position: cursor,
                     focus_overlay: *focus_overlay,
                 })];
-                self.deliver(app, dispatch::shortcut_requests(events));
+                self.deliver(app, dispatch::shortcut_requests(events, elapsed_ms));
                 self.after_press(app, entry, cursor);
                 self.sync_registration();
                 return;
@@ -1227,11 +1227,11 @@ impl Live {
             )
         };
         if matches!(entry.action, Action::CopyItem { .. }) {
-            self.pending_copy = Some((entry.clone(), cursor));
+            self.pending_copy = Some((entry.clone(), cursor, elapsed_ms));
             self.handle.wake();
             return;
         }
-        self.deliver(app, dispatch::shortcut_requests(events));
+        self.deliver(app, dispatch::shortcut_requests(events, elapsed_ms));
         self.after_press(app, entry, cursor);
         // `focus-overlay` may have taken the focus from the game.
         self.sync_registration();
@@ -1295,7 +1295,7 @@ impl Live {
             dispatch::Request::StashSearch(text) => self.stash_search(&text),
             dispatch::Request::PriceCheck(text) => app.open_price_check(self, &text),
             dispatch::Request::ItemCheck { text, action } => app.open_item_check(self, &text, action),
-            dispatch::Request::WidgetAction(target) => app.widget_action(self, &target),
+            dispatch::Request::WidgetAction { target, elapsed_ms } => app.widget_action(self, &target, elapsed_ms),
             dispatch::Request::ShowWidget(wm_id) => app.open_widget(self, wm_id),
             dispatch::Request::Unsupported(what) => self.warn(format!("not wired yet: {what}")),
         }
@@ -1556,7 +1556,7 @@ impl Live {
         changed |= self.poll_mouse();
         changed |= self.poll_keyboard();
         if let Some(result) = self.shortcuts.clipboard_mut().poll_capture(&mut *self.clipboard, LiveClock.now())
-            && let Some((entry, cursor)) = self.pending_copy.take()
+            && let Some((entry, cursor, elapsed_ms)) = self.pending_copy.take()
             && let Ok(text) = result
         {
             if let Some(event) = Shortcuts::finish_copy(
@@ -1569,7 +1569,7 @@ impl Live {
                     handle: &mut OverlayPanel::new(Arc::clone(&self.panel)),
                 },
             ) {
-                self.deliver(app, dispatch::shortcut_requests(vec![event]));
+                self.deliver(app, dispatch::shortcut_requests(vec![event], elapsed_ms));
             }
             self.after_press(app, &entry, cursor);
             self.sync_registration();
@@ -1996,8 +1996,8 @@ impl App {
     }
 
     /// A global hotkey fired: one press, one action, as upstream's `Shortcuts.press`.
-    fn on_hotkey(&mut self, entry: &ShortcutAction) {
-        self.with_live(|app, live| live.press(app, entry));
+    fn on_hotkey(&mut self, entry: &ShortcutAction, clock: f64) {
+        self.with_live(|app, live| live.press(app, entry, f64_to_u64((clock * 1000.0).round())));
     }
 
     /// `AppSpec::on_focus`: whether the overlay window itself has the focus. The library's
@@ -2207,8 +2207,7 @@ impl App {
 
     /// `MAIN->CLIENT::widget-action`: a widget's hotkey (the delve grid's toggle, a timer's
     /// play/pause).
-    fn widget_action(&mut self, live: &mut Live, target: &str) {
-        let now = u64_to_f64(crate::trade::now(Mode::Live));
+    fn widget_action(&mut self, live: &mut Live, target: &str, elapsed_ms: u64) {
         let config = live.startup.config.clone();
         let overlay = self.widgets.get_or_insert_with(|| widgets::Overlay::live(live.game, &config));
         // A timer's own state has to exist before its toggle (the target names its `wmId`).
@@ -2217,7 +2216,7 @@ impl App {
         {
             overlay.focus(wm_id, Mode::Live);
         }
-        overlay.widget_action(target, now);
+        overlay.widget_action(target, u64_to_f64(elapsed_ms));
         // The widget whose type the target names is drawn at its own anchor; the overlay draws
         // it among the others, so it only needs to be on top.
         let wm_type = target.split(':').next().unwrap_or(target);
