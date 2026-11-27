@@ -171,10 +171,11 @@ fn update_state(settings: &Settings) -> UpdateState {
         UpdateInfo::UpdateDownloaded { version } => UpdateState {
             first: tr_fmt(settings, "updates.available", &[version]),
             second: t_key(settings, "updates.installed_on_exit"),
+            // `quitAndInstall`: the download is verified, so the button restarts into it.
             action: Some(UpdateAction {
                 key: "about-install-label",
                 label: t_key(settings, "updates.install_now"),
-                run: open_downloads,
+                run: install_now,
             }),
         },
         UpdateInfo::UpdateAvailable { version, no_download_reason } => UpdateState {
@@ -189,13 +190,21 @@ fn update_state(settings: &Settings) -> UpdateState {
     }
 }
 
-/// `checkForUpdates`: [`UpdateInfo::CheckingForUpdate`] shows at once, and the one request
-/// runs on a worker (the answer lands in [`Settings::poll`]).
+/// `checkForUpdates`: [`UpdateInfo::CheckingForUpdate`] shows at once. A live window asks the
+/// shell's worker (see [`Settings::begin_update_check`]); a scene's check lands in
+/// [`Settings::poll`].
 fn check_now(settings: &mut Settings, _tx: &mut rune::Tx) {
     settings.begin_update_check();
 }
 
-/// `openDownloadPage`: the Wraex releases page (the app is notify-only, see `core::updates`).
+/// The "Install now" button: `autoUpdater.quitAndInstall(false)`, which the shell runs from
+/// [`Settings::install_requested`]. A scene only sets the flag.
+fn install_now(settings: &mut Settings, _tx: &mut rune::Tx) {
+    settings.install_requested = true;
+}
+
+/// `openDownloadPage`: the Wraex releases page, for a copy that cannot install the update
+/// itself (a failed check, a portable build, or `--no-updates`).
 fn open_downloads(_settings: &mut Settings, tx: &mut rune::Tx) {
     if let Err(error) = tx.open_url(RELEASES) {
         wraex_platform::log!("could not open {RELEASES}: {error}");
