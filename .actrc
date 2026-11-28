@@ -3,9 +3,9 @@
 
 # Every job is `runs-on: ubuntu-latest`, a GitHub x86_64 image. Map it to the
 # catthehacker image with rustup (the workflows run `rustup toolchain install`,
-# which act-latest lacks), and run it as amd64: the linux
-# release leg downloads an x86_64 AppImage tool, and emulation keeps the two
-# legs on the same architecture as CI.
+# which act-latest lacks), and run it as amd64: the linux release leg builds the
+# x86_64-unknown-linux-gnu tarball, and emulation keeps both legs on the same
+# architecture as CI.
 -P ubuntu-latest=ghcr.io/catthehacker/ubuntu:rust-latest
 --container-architecture linux/amd64
 
