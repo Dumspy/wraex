@@ -13,7 +13,10 @@
 //!    on the UI thread once Rune's event loop runs.
 //! 4. **Hotkeys**: the config's shortcuts in Rune's global-shortcut API, each press run
 //!    through [`wraex_platform::shortcuts::Shortcuts::press`] with the OS [`keys`] and
-//!    [`clipboard`]. A `copy-item` press opens a window next to the cursor.
+//!    [`clipboard`]. A `copy-item` press opens a window next to the cursor. Wraex's own
+//!    quick-math bar ([`crate::quick_math`]) is one of them (`quickMathKey`); it opens inactive
+//!    like a widget, and on Windows the keyboard hook holds back the keys typed into it until
+//!    the overlay takes the focus, then types them again.
 //! 5. **Update check** ([`updates`]): at launch and every 16 hours, shown on the settings
 //!    window's About page.
 //! 6. **Actions** ([`dispatch`]): the widgets record what their buttons ask for; the shell
@@ -91,7 +94,7 @@ use wraex_platform::shortcuts::{
     ShortcutOptions, Shortcuts, WheelEvent,
 };
 use wraex_platform::tray::{Tray, TrayAction};
-use wraex_platform::window::{self, Bounds, GameWindow, KeyEvent, MouseEvent, Point};
+use wraex_platform::window::{self, Bounds, CapturedKey, GameWindow, KeyEvent, MouseEvent, Point};
 
 #[cfg(target_os = "windows")]
 use wraex_platform::window::WindowTarget;
@@ -131,6 +134,8 @@ pub enum Shown {
     ItemCheck,
     PriceCheck,
     Poe2,
+    /// Wraex's own quick-math bar (issue #6), drawn over whatever else the overlay shows.
+    QuickMath,
     Widget(String),
 }
 
@@ -277,6 +282,7 @@ const fn card_slug(shown: &Shown) -> &'static str {
         Shown::ItemCheck => "item-check",
         Shown::PriceCheck => "price-check",
         Shown::Poe2 => "poe2-price-check",
+        Shown::QuickMath => crate::quick_math::WM_TYPE,
         Shown::Widget(_) => "widget",
     }
 }
@@ -342,7 +348,7 @@ fn placed_card(card: &Card, body: El) -> El {
 /// blur rule), while the settings window does not — the tray can open it with no game to sit
 /// over, and it closes on the focus change itself (`App::hide_widgets_on_blur`).
 const fn is_overlay(shown: &Shown) -> bool {
-    matches!(shown, Shown::PriceCheck | Shown::Poe2 | Shown::ItemCheck | Shown::Widget(_))
+    matches!(shown, Shown::PriceCheck | Shown::Poe2 | Shown::ItemCheck | Shown::QuickMath | Shown::Widget(_))
 }
 
 /// `OverlayVisibility`: a lone Alt hides the widget the overlay draws, not the window itself
@@ -580,10 +586,48 @@ fn apply_overlay_event_in(event: OverlayEvent, app: &mut App, settings_armed: bo
     }
 }
 
+/// Which window a key the bar wants would reach, as the capture decision needs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyOwner {
+    /// The overlay window itself, which has the focus.
+    Overlay,
+    /// The overlay has asked for the focus; the hand-over is under way.
+    OverlayPending,
+    /// The game in front.
+    Game,
+    /// Another application: its keys are never taken.
+    Elsewhere,
+}
+
+/// What decides whether the hook keeps holding back the keys that type into the bar.
+#[derive(Debug, Clone, Copy)]
+struct CaptureState {
+    /// The bar is open.
+    bar_open: bool,
+    /// The OS hook exists to capture with.
+    has_watcher: bool,
+    /// Where a key pressed now would go.
+    owner: KeyOwner,
+}
+
+/// Whether the quick-math bar wants the keyboard hook's typing capture: the bar is open, the
+/// hook exists, the overlay window does not have the focus yet, and the keys would otherwise go
+/// to the game — it is in front, or the overlay has asked for the focus (`isInteractable`) and
+/// the hand-over is under way. It is the window's focus (`AppSpec::on_focus`), not the
+/// controller's `isInteractable`, that ends the capture: the controller flips the moment it
+/// asks, and a key typed before the focus lands would otherwise reach the game. With another
+/// application in front the capture is off, so its keys are never taken. Pure, so the
+/// Live-only decision is testable without a hook.
+const fn capture_wanted(state: CaptureState) -> bool {
+    state.bar_open && state.has_watcher && matches!(state.owner, KeyOwner::Game | KeyOwner::OverlayPending)
+}
+
 /// One keyboard event from the global hook, as upstream's `uiohook` listeners read it:
 /// `OverlayVisibility` (an Alt-only keydown hides the widgets after a delay, any other key or
-/// the Alt release brings them back) and `Shortcuts`' `logKeys`. The hook only observes, so
-/// nothing here swallows, repeats or synthesizes a key.
+/// the Alt release brings them back) and `Shortcuts`' `logKeys`. The hook only observes the
+/// keys reported here, so nothing here swallows, repeats or synthesizes a key; the one
+/// exception, the quick-math bar's typing capture, is sorted out in [`Live::poll_keyboard`]
+/// before this function sees the event.
 fn apply_key_event(overlay: &mut OverlayController, shortcuts: &Shortcuts, event: KeyEvent, clock: &dyn Clock) {
     match event {
         KeyEvent::Outside => overlay.on_global_key_up(false),
@@ -599,6 +643,8 @@ fn apply_key_event(overlay: &mut OverlayController, shortcuts: &Shortcuts, event
                 wraex_platform::log!("{line}");
             }
         }
+        // Captured keys never reach here: `Live::poll_keyboard` hands them to the bar.
+        KeyEvent::Captured(_) => {}
     }
 }
 
@@ -643,6 +689,20 @@ pub struct Live {
     /// The overlay window's own state: whether it takes the mouse when it is next shown, and
     /// whether it holds the focus.
     window_state: WindowState,
+    /// The cursor that opened the quick-math bar, for its card inside the overlay. The bar has
+    /// its own placement: it is drawn beside whatever check was already up, and its press must
+    /// not take the price check's placement over.
+    quick_math_at: Option<Point>,
+    /// Captured keys the hook reported this frame, drained by [`Live::poll_keyboard`] for
+    /// [`Live::hand_over_quick_math`].
+    captured: Vec<CapturedKey>,
+    /// Captured keys waiting for the overlay window to take the focus; then typed into the bar
+    /// with [`wraex_platform::window::retype`].
+    pending_retype: Vec<CapturedKey>,
+    /// Whether the hook's typing capture is armed, so a change is told to it only once.
+    capture_armed: bool,
+    /// The bar was open at the last poll: going closed is what gives the game its keyboard back.
+    quick_math_was_open: bool,
     /// Tray clicks, queued by the tray's native menu callback for [`Live::poll`].
     tray_actions: Arc<Mutex<Vec<TrayAction>>>,
     registered: Vec<rune::ShortcutId>,
@@ -817,6 +877,11 @@ impl Live {
             placed: None,
             pending_track: None,
             window_state: WindowState::default(),
+            quick_math_at: None,
+            captured: Vec::new(),
+            pending_retype: Vec::new(),
+            capture_armed: false,
+            quick_math_was_open: false,
             tray_actions: Arc::new(Mutex::new(Vec::new())),
             registered: Vec::new(),
             warnings,
@@ -1003,6 +1068,9 @@ impl Live {
     /// key log. The peek's hide is a timer (`OverlayVisibility`'s `setTimeout`), so the deadline
     /// is polled here too, on frames without a key. Only a change of the peek redraws: a key that
     /// starts or cancels a pending hide leaves the widget on screen, and the log is stderr.
+    ///
+    /// Keys the quick-math bar's typing capture swallowed are kept for [`Live::poll`] instead:
+    /// the bar decides whether they close it or wait for the overlay's focus.
     fn poll_keyboard(&mut self) -> bool {
         let events = match self.watcher.as_mut() {
             Some(watcher) => watcher.drain_keys(),
@@ -1010,10 +1078,101 @@ impl Live {
         };
         let visible = self.overlay.is_visible();
         for event in events {
-            apply_key_event(&mut self.overlay, &self.shortcuts, event, &LiveClock);
+            match event {
+                KeyEvent::Captured(key) => self.captured.push(key),
+                event => apply_key_event(&mut self.overlay, &self.shortcuts, event, &LiveClock),
+            }
         }
         self.overlay.poll(&LiveClock);
         visible != self.overlay.is_visible()
+    }
+
+    /// Take the keyboard for the quick-math bar, one captured key at a time: the first key that
+    /// is not Escape makes the overlay take the focus (the game had it while the bar was shown
+    /// inactive), and once `AppSpec::on_focus` reports the overlay focused, the keys are typed
+    /// again into its field. Escape closes the bar instead, so the game keeps its keyboard.
+    ///
+    /// The hook armed the capture because the overlay was click-through; the keys therefore
+    /// never reached the game. Typing them again with [`retype`] is what puts the first
+    /// keystroke in the bar without a click.
+    fn hand_over_quick_math(&mut self, app: &mut App) {
+        for key in std::mem::take(&mut self.captured) {
+            if key.key == Some("Escape") {
+                app.quick_math.close();
+                self.pending_retype.clear();
+                continue;
+            }
+            if !app.quick_math.open {
+                continue;
+            }
+            self.pending_retype.push(key);
+            if !self.overlay.is_interactable() {
+                let mut panel = OverlayPanel::new(Arc::clone(&self.panel));
+                self.overlay.assert_overlay_active(&mut self.window, &mut panel);
+                self.sync_registration();
+            }
+        }
+        self.flush_retype();
+    }
+
+    /// Type the held-back keys into the bar once the overlay window has the focus. Called from
+    /// the poll and from `AppSpec::on_focus`, whichever sees the focus first.
+    fn flush_retype(&mut self) {
+        if self.window_state.focused && !self.pending_retype.is_empty() {
+            let pending = std::mem::take(&mut self.pending_retype);
+            self.arm_capture(false);
+            wraex_platform::log!("wraex: quick-math bar takes the focus ({} keys)", pending.len());
+            window::retype(&pending);
+        }
+    }
+
+    /// Tell the hook whether to keep holding back the keys that type into the bar. Only a change
+    /// is sent, so an idle poll wakes nothing.
+    fn arm_capture(&mut self, armed: bool) {
+        if self.capture_armed == armed {
+            return;
+        }
+        if let Some(watcher) = &self.watcher {
+            watcher.set_capture_typing(armed);
+        }
+        self.capture_armed = armed;
+    }
+
+    /// The bar's open/close bookkeeping each poll: arm the typing capture exactly while the bar
+    /// is open and the overlay is not taking the keyboard, and when the bar goes closed give the
+    /// game its focus back (Enter, Escape in the field, the hotkey again). The settings window is
+    /// an ordinary window and keeps the focus while it is what is shown, as it does for the
+    /// overlay's own Escape.
+    fn sync_quick_math(&mut self, app: &App) -> bool {
+        let open = app.quick_math.open;
+        let interactable = self.overlay.is_interactable();
+        let changed = if self.quick_math_was_open && !open {
+            self.pending_retype.clear();
+            self.arm_capture(false);
+            if interactable && app.shown_in(interactable) != Shown::Settings {
+                let mut panel = OverlayPanel::new(Arc::clone(&self.panel));
+                self.overlay.assert_game_active(&mut self.window, &mut panel);
+                self.sync_registration();
+            }
+            true
+        } else {
+            false
+        };
+        // Read after the close branch, as the capture decision always did: the branch can hand
+        // the overlay back to the game.
+        let owner = if self.window_state.focused {
+            KeyOwner::Overlay
+        } else if self.window.is_active() {
+            KeyOwner::Game
+        } else if self.overlay.is_interactable() {
+            KeyOwner::OverlayPending
+        } else {
+            KeyOwner::Elsewhere
+        };
+        let wanted = capture_wanted(CaptureState { bar_open: open, has_watcher: self.watcher.is_some(), owner });
+        self.arm_capture(wanted);
+        self.quick_math_was_open = open;
+        changed
     }
 
     /// `Shortcuts::on_game_active`: upstream's `active-change` listener. Registers the
@@ -1361,9 +1520,12 @@ impl Live {
     fn after_press(&mut self, app: &App, entry: &ShortcutAction, cursor: Point) {
         // The overlay key only flips the overlay on or off; what it reveals sits at its own
         // anchor (`Widget.vue` draws the menu at 5 %/5 %), so it does not claim a placement. A
-        // widget a hotkey opens goes at the cursor.
-        self.placement = match entry.action {
+        // widget a hotkey opens goes at the cursor. The quick-math bar keeps the placement too:
+        // it is drawn beside a price check that is already on screen, at its own cursor
+        // (`Live::quick_math_at`), and must not move that check.
+        self.placement = match &entry.action {
             Action::ToggleOverlay => None,
+            Action::TriggerEvent { target } if target == crate::quick_math::WM_TYPE => self.placement,
             _ => Some(Placement::Cursor(cursor)),
         };
         self.window_state.activate_on_show = self.game_bounds().is_none();
@@ -1430,6 +1592,7 @@ impl Live {
             dispatch::Request::StashSearch(text) => self.stash_search(&text),
             dispatch::Request::PriceCheck(text) => app.open_price_check(self, &text),
             dispatch::Request::ItemCheck { text, action } => app.open_item_check(self, &text, action),
+            dispatch::Request::QuickMath => app.toggle_quick_math(self),
             dispatch::Request::WidgetAction { target, elapsed_ms } => app.widget_action(self, &target, elapsed_ms),
             dispatch::Request::ShowWidget(wm_id) => app.open_widget(self, wm_id),
             dispatch::Request::Unsupported(what) => self.warn(format!("not wired yet: {what}")),
@@ -1691,7 +1854,7 @@ impl Live {
     /// The cards the overlay draws over the game, in paint order: [`crate::view`] paints them,
     /// and [`Live::sync_window`] reads the price check's card for the tracker.
     fn cards(&self, app: &App, screen: Screen) -> Vec<Card> {
-        app.cards_for(self.overlay.is_interactable(), screen, self.placement)
+        app.cards_for(self.overlay.is_interactable(), screen, self.placement, self.quick_math_at)
     }
 
     /// The screen geometry of the game's client area: its bounds and the overlay's DPI scale.
@@ -1717,6 +1880,28 @@ impl Live {
             OverlayPanel::new(Arc::clone(&self.panel)).set_click_through(true);
         }
         self.panel.visible.store(false, Ordering::Relaxed);
+    }
+
+    /// The About page's buttons: "Check now" wakes the worker (its answer lands through
+    /// [`Live::poll`]'s update branch), and "Install now" is the tray's request, run the same
+    /// way. The sidebar's "Quit" goes the tray's way, so a downloaded update installs on exit.
+    fn poll_settings_requests(&mut self, app: &mut App) -> bool {
+        let (install_requested, quit_requested) = match &mut app.settings {
+            Some(settings) => {
+                let requests = std::mem::take(&mut settings.requests);
+                if requests.check {
+                    self.updates.check_now();
+                }
+                (requests.install, requests.quit)
+            }
+            None => (false, false),
+        };
+        if install_requested {
+            self.apply(app, dispatch::Request::InstallUpdate);
+        } else if quit_requested {
+            self.apply(app, dispatch::Request::Quit);
+        }
+        install_requested || quit_requested
     }
 
     /// `AppSpec::poll`'s live half: tray clicks, update answers, landed prices, the windows'
@@ -1753,6 +1938,16 @@ impl Live {
             tx.wake_after(std::time::Duration::from_millis(deadline.saturating_sub(LiveClock.now())));
         }
 
+        // The quick-math bar's typing capture: Escape closes it, any other key hands the
+        // keyboard to the overlay, and the keys are typed into the field once it has the focus.
+        self.hand_over_quick_math(app);
+        // Enter hands the plain value over; it goes to the clipboard as it is (no
+        // `restoreClipboard`: the user asked to paste it next).
+        if let Some(text) = app.quick_math.take_copied() {
+            self.clipboard.write_text(&text);
+            wraex_platform::log!("wraex: quick-math copied {text}");
+            changed = true;
+        }
         if let Some(state) = self.client_log.as_ref().and_then(crate::client_log::Log::take) {
             app.apply_client_log(state);
             changed = true;
@@ -1773,26 +1968,7 @@ impl Live {
             changed = true;
         }
 
-        // The About page's buttons: "Check now" wakes the worker (its answer lands through
-        // the branch above), and "Install now" is the tray's request, run the same way.
-        // The sidebar's "Quit" goes the tray's way, so a downloaded update installs on exit.
-        let (install_requested, quit_requested) = match &mut app.settings {
-            Some(settings) => {
-                let requests = std::mem::take(&mut settings.requests);
-                if requests.check {
-                    self.updates.check_now();
-                }
-                (requests.install, requests.quit)
-            }
-            None => (false, false),
-        };
-        if install_requested {
-            changed = true;
-            self.apply(app, dispatch::Request::InstallUpdate);
-        } else if quit_requested {
-            changed = true;
-            self.apply(app, dispatch::Request::Quit);
-        }
+        changed |= self.poll_settings_requests(app);
 
         if let Some(prices) = &mut self.prices
             && prices.poll()
@@ -1830,6 +2006,11 @@ impl Live {
         self.save_widget_config(app);
 
         self.drain_overlay_events(app);
+        // The bar's open/closed transition moves the focus between the game and the overlay,
+        // and arms or disarms the hook's typing capture.
+        if self.sync_quick_math(app) {
+            changed = true;
+        }
         self.sync_window(app, tx);
         if let Some(deadline) = self.shortcuts.clipboard_mut().pending_restore_deadline() {
             tx.wake_after(std::time::Duration::from_millis(deadline.saturating_sub(LiveClock.now())));
@@ -1856,6 +2037,7 @@ impl App {
             item_check_poe2: None,
             client_log: None,
             widgets: None,
+            quick_math: crate::quick_math::QuickMath::default(),
             mode: live.mode,
             waker: None,
             live: Some(live),
@@ -1934,19 +2116,28 @@ impl App {
         if let Some(shown) = self.exclusive_check() {
             return shown;
         }
-        let Some(overlay) = &self.widgets else { return Shown::None };
-        if let Some(widget) = self.exclusive_widget(active) {
-            return Shown::Widget(widget.wm_type.clone());
+        if let Some(overlay) = &self.widgets {
+            if let Some(widget) = self.exclusive_widget(active) {
+                return Shown::Widget(widget.wm_type.clone());
+            }
+            if let Some(widget) = overlay.shown_widget()
+                && drawn_widget(widget, active)
+            {
+                return Shown::Widget(widget.wm_type.clone());
+            }
+            // `WidgetMenu.vue`'s instance is `wmWants: 'show'` and always exists, and
+            // `visibilityState` draws every `show` widget while the overlay is active: activating
+            // the overlay with the overlay key therefore shows at least the menu.
+            if let Some(widget) = self.visible_widgets(active).first() {
+                return Shown::Widget(widget.wm_type.clone());
+            }
         }
-        if let Some(widget) = overlay.shown_widget()
-            && drawn_widget(widget, active)
-        {
-            return Shown::Widget(widget.wm_type.clone());
+        // The quick-math bar is drawn over whatever else the overlay shows, so when nothing else
+        // is, it is what keeps the window on screen.
+        if self.quick_math.open {
+            return Shown::QuickMath;
         }
-        // `WidgetMenu.vue`'s instance is `wmWants: 'show'` and always exists, and
-        // `visibilityState` draws every `show` widget while the overlay is active: activating
-        // the overlay with the overlay key therefore shows at least the menu.
-        self.visible_widgets(active).first().map_or(Shown::None, |widget| Shown::Widget(widget.wm_type.clone()))
+        Shown::None
     }
 
     /// The app's exclusive windows, in `visibilityState`'s order: the settings window, then the
@@ -2002,7 +2193,37 @@ impl App {
     /// anchor, in `wmZorder`'s order (`auto`, i.e. no number, first in the config's order, then
     /// the numbered ones as CSS paints their `z-index`). The price check, the item check and the
     /// settings fill or sit where their press put them, not at an anchor.
-    fn cards_for(&self, overlay_active: bool, screen: Screen, placement: Option<Placement>) -> Vec<Card> {
+    fn cards_for(
+        &self,
+        overlay_active: bool,
+        screen: Screen,
+        placement: Option<Placement>,
+        quick_math_at: Option<Point>,
+    ) -> Vec<Card> {
+        let mut cards = self.overlay_cards_without_quick_math(overlay_active, screen, placement);
+        // The bar is drawn in addition to whatever else is up — a trader does maths beside an
+        // open price check — as the last card, so it sits on top.
+        if self.quick_math.open {
+            let size = (crate::quick_math::WIDTH, crate::quick_math::HEIGHT);
+            cards.push(Card {
+                shown: Shown::QuickMath,
+                wm_id: None,
+                offset: widget_offset(quick_math_at.map(Placement::Cursor), size, screen),
+                width: Some(size.0),
+                height: Some(size.1),
+            });
+        }
+        cards
+    }
+
+    /// [`App::cards_for`] without the quick-math bar: the exclusive window or widget, or every
+    /// visible widget at its own anchor.
+    fn overlay_cards_without_quick_math(
+        &self,
+        overlay_active: bool,
+        screen: Screen,
+        placement: Option<Placement>,
+    ) -> Vec<Card> {
         // The settings window's root is `position: absolute; inset: 0` (its `.window` is the
         // 50 × 38 rem box inside it), so as a widget it covers the whole overlay.
         if let Some(shown @ Shown::Settings) = self.exclusive_check() {
@@ -2087,6 +2308,7 @@ impl App {
         if let Some(check) = &mut self.item_check_poe2 {
             check.open = false;
         }
+        self.quick_math.close();
         // The menu is not hideable upstream (`WidgetMenu.vue`'s `hideable="false"`), and it is
         // what the overlay draws while it is active: closing the window leaves it show.
         if let Some(overlay) = &mut self.widgets {
@@ -2144,6 +2366,9 @@ impl App {
     pub fn hide_widgets_on_blur_in(&mut self, settings_armed: bool) {
         wraex_platform::log!("wraex: the overlay lost the focus: closing hide-on-blur widgets");
         self.close_exclusive_widget();
+        // The bar behaves as a `hide-on-blur` widget: clicked away, alt-tabbed or Escape'd
+        // through the overlay, it goes with the rest.
+        self.quick_math.close();
         if let Some(check) = &mut self.item_check {
             check.open = false;
         }
@@ -2205,6 +2430,8 @@ impl App {
             live.panel.focus_settled();
             // The settings window's blur rule waits for this: see `SettingsState::armed`.
             live.settings_state.armed |= focused;
+            // The quick-math bar's held-back keys go in as soon as the focus lands.
+            live.flush_retype();
         }
     }
 
@@ -2446,6 +2673,26 @@ impl App {
         live.window_state.activate_on_show = standalone;
     }
 
+    /// The quick-math hotkey (`TriggerEvent` for [`crate::quick_math::WM_TYPE`]): open the bar
+    /// at the cursor, or close it again. Over the game the overlay stays inactive — the game
+    /// keeps the keyboard until the first key is typed (the typing capture hands it over) —
+    /// while without a game window the window *is* the bar and takes the keyboard, as
+    /// [`App::open_widget`] does.
+    fn toggle_quick_math(&mut self, live: &mut Live) {
+        self.quick_math.toggle();
+        if !self.quick_math.open {
+            return;
+        }
+        let cursor = cursor_point();
+        live.quick_math_at = Some(cursor);
+        let standalone = live.game_bounds().is_none();
+        if standalone {
+            // The window is the bar: it opens at the cursor, like any other widget's own window.
+            live.placement = Some(Placement::Cursor(cursor));
+        }
+        live.window_state.activate_on_show = standalone;
+    }
+
     /// `wm.show(wmId)` from the widget menu: the config already says `show`, so the shell
     /// draws (and raises) that widget. The settings widget is `wmZorder: 'exclusive'` upstream
     /// and drawn in a window of its own here, so it opens the settings window instead.
@@ -2543,12 +2790,26 @@ fn widget_list(config: &Value) -> &[Value] {
 
 /// `HostConfig` from the game's config, or a fresh install's defaults when the config cannot
 /// be translated (upstream quits in that case; a widget app should still start).
+///
+/// Wraex's own hotkeys are appended after the game's, in both paths, so upstream's filtering
+/// (reserved keys, duplicates) applies to them like any other: the quick-math bar's
+/// `quickMathKey` becomes a `trigger-event` for [`crate::quick_math::WM_TYPE`], and a missing,
+/// `null` or empty key adds nothing.
 fn host_config(game: GameId, config: &Value) -> HostConfig {
     let translated = match game {
         GameId::Poe2 => wraex_poe2::config::host_config(config),
         GameId::Poe1 => wraex_poe1::config::host_config(config),
     };
-    translated.ok().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_else(fallback_host_config)
+    let mut host =
+        translated.ok().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_else(fallback_host_config);
+    if let Some(shortcut) = crate::quick_math::configured_key(config) {
+        host.shortcuts.push(ShortcutAction {
+            shortcut,
+            keep_mod_keys: true,
+            action: Action::TriggerEvent { target: crate::quick_math::WM_TYPE.to_owned() },
+        });
+    }
+    host
 }
 
 /// A fresh install's `HostConfig` (`defaultConfig()`'s host half).
@@ -2596,6 +2857,7 @@ pub(crate) fn window_size(game: GameId, shown: &Shown) -> Option<(f32, f32)> {
         Shown::None => None,
         Shown::Settings => Some((crate::settings::WIDTH, crate::settings::HEIGHT)),
         Shown::ItemCheck | Shown::PriceCheck | Shown::Poe2 => Some((crate::poe1::price_check::WIDTH, HEIGHT)),
+        Shown::QuickMath => Some((crate::quick_math::WIDTH, crate::quick_math::HEIGHT)),
         Shown::Widget(name) => widgets::Kind::from_wm_type(name).map(|kind| widgets::scene_size(game, kind)),
     }
 }

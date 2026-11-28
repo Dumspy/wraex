@@ -19,6 +19,7 @@ pub mod leagues;
 pub mod levenshtein;
 pub mod num;
 pub mod parse;
+pub mod quick_math;
 pub mod rarity;
 pub mod relative_time;
 pub mod trade;
