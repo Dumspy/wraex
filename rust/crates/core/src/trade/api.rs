@@ -45,8 +45,8 @@ impl TradeSite {
     /// `TradeListing.vue`/`TradeBulk.vue`). `league` is already encoded.
     pub(crate) fn page(self, page: &str, league: &str) -> String {
         match self {
-            TradeSite::Trade => format!("trade/{page}/{league}"),
-            TradeSite::Trade2 => format!("trade2/{page}/poe2/{league}"),
+            Self::Trade => format!("trade/{page}/{league}"),
+            Self::Trade2 => format!("trade2/{page}/poe2/{league}"),
         }
     }
 }

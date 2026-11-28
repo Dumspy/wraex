@@ -1,6 +1,6 @@
-//! The trade site's page links (`makeTradeLink` in `TradeListing.vue` and
-//! `TradeBulk.vue`): where the "Trade" button and the error box's "Browser" button
-//! take the user.
+//! The trade site's page links: where the Trade and Browser buttons take the user.
+//!
+//! A port of `makeTradeLink` in `TradeListing.vue` and `TradeBulk.vue`.
 //!
 //! Upstream writes the raw `JSON.stringify` query into `?q=` and lets Chromium
 //! percent-encode it when it opens the page. Rune's `open_url` refuses links with
@@ -14,10 +14,12 @@ use super::api::TradeSite;
 use crate::js;
 
 /// Rune's `open_url` refuses links longer than this (`MAX_LEN` in
-/// `crates/rune/src/open_url.rs`). A by-query link that would exceed it falls back
-/// to the bare search/exchange page for the league: Rune cannot open the query, and
-/// the button still takes the user to the trade site. The largest request in the
-/// corpus encodes to about 2.7 KB, so this is a safety net.
+/// `crates/rune/src/open_url.rs`).
+///
+/// A by-query link that would exceed it falls back to the bare search/exchange page
+/// for the league: Rune cannot open the query, and the button still takes the user to
+/// the trade site. The largest request in the corpus encodes to about 2.7 KB, so this
+/// is a safety net.
 pub const MAX_LINK_LEN: usize = 8192;
 
 /// `https://{host}/{page}/search/{league}/{id}`: the page of a search that has run.
@@ -48,6 +50,7 @@ fn with_query<T: Serialize + ?Sized>(site: TradeSite, host: &str, league: &str, 
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_macros, reason = "expected JSON written as literals")]
 mod tests {
     use serde_json::json;
 
@@ -71,19 +74,15 @@ mod tests {
             return false;
         }
         let bytes = url.as_bytes();
-        let mut i = 0;
-        while i < bytes.len() {
-            if bytes[i] == b'%' {
-                let (Some(&a), Some(&b)) = (bytes.get(i + 1), bytes.get(i + 2)) else { return false };
-                if !a.is_ascii_hexdigit() || !b.is_ascii_hexdigit() || (a == b'0' && b == b'0') {
-                    return false;
-                }
-                i += 3;
-            } else {
-                i += 1;
+        bytes.iter().enumerate().all(|(index, byte)| {
+            if *byte != b'%' {
+                return true;
             }
-        }
-        true
+            matches!(
+                bytes.get(index..),
+                Some([b'%', a, b, ..]) if a.is_ascii_hexdigit() && b.is_ascii_hexdigit() && !(*a == b'0' && *b == b'0')
+            )
+        })
     }
 
     #[test]

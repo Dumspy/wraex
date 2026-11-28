@@ -632,7 +632,7 @@ pub const SCENES: &[Scene] = &[
     // A search the rate limiter refuses: the real error path's `Retry after 60 seconds` with
     // the Retry/Browser buttons, whose Browser link is the search's `?q=` query.
     ("adv-rare-ring-mirrored-catalyst-rate-limited", |app| {
-        app.load_and_search_rate_limited("adv-rare-ring-mirrored-catalyst")
+        app.load_and_search_rate_limited("adv-rare-ring-mirrored-catalyst");
     }),
     ("adv-unique-timeless-jewel", |app| app.load("adv-unique-timeless-jewel")),
     ("real-map-rare-t16-max-res", |app| app.load_and_search("real-map-rare-t16-max-res")),
@@ -1169,8 +1169,8 @@ mod tests {
         ] {
             let mut runtime = runtime(slug);
             let error = match runtime.state.game {
+                GameId::Poe1 => runtime.state.price_check.trade.error.clone(),
                 GameId::Poe2 => runtime.state.poe2.as_ref().and_then(|check| check.trade.error.clone()),
-                _ => runtime.state.price_check.trade.error.clone(),
             };
             assert_eq!(error.as_deref(), Some("Retry after 60 seconds"), "{slug}");
             assert!(runtime.find("trade-error").is_some(), "{slug}: the error box");

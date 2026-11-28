@@ -87,6 +87,7 @@ mod tests {
     use super::*;
 
     /// An empty view: these tests only need a `Tx` to hand Rune a link.
+    #[expect(clippy::trivially_copy_pass_by_ref, reason = "`Runtime::new` takes a `fn(&S, &mut Cx<S>) -> El`")]
     fn empty_view(_: &(), _: &mut rune::Cx<()>) -> El {
         rune::el()
     }
@@ -121,7 +122,7 @@ mod tests {
                 check.select_preset(&preset);
                 check.trade.list = None;
                 let Some(url) = link(&check) else { continue };
-                runtime.update(|_, tx| {
+                runtime.update(|(), tx| {
                     tx.open_url(&url).unwrap_or_else(|error| panic!("{slug} ({preset}): {error}\n{url}"));
                 });
                 links += 1;

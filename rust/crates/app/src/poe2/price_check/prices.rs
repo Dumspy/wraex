@@ -88,12 +88,12 @@ mod tests {
             Mode::Replay,
             &league.id,
         );
-        assert!(check.trade_link().unwrap().contains(&league.id));
+        assert!(check.trade_link().unwrap().contains(&wraex_core::js::encode_uri_component(&league.id)));
         let check = crate::poe2::price_check::PriceCheck::with_mode_league(
             &crate::corpus_poe2("ee2-rare-item"),
             Mode::Replay,
             &league.id,
         );
-        assert!(check.trade_link().unwrap().contains(&league.id));
+        assert!(check.trade_link().unwrap().contains(&wraex_core::js::encode_uri_component(&league.id)));
     }
 }
