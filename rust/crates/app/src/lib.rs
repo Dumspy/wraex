@@ -35,6 +35,7 @@ use std::sync::Arc;
 use rune::{AppSpec, Cx, El, Waker};
 use serde::Serialize;
 use wraex_core::GameId;
+use wraex_core::updates::UpdateInfo;
 use wraex_poe1::map_check::MapCheckConfig;
 use wraex_poe1::ultimatum_check::{UltimatumCheckConfig, UltimatumModDecision};
 
@@ -223,6 +224,15 @@ impl App {
         self.price_check.start_search();
     }
 
+    /// [`App::load_and_search`] with the trade client's search limit full: the app's real
+    /// error path draws `Retry after 60 seconds` and the error box's Retry/Browser buttons
+    /// (`--scene adv-rare-ring-mirrored-catalyst-rate-limited`).
+    pub fn load_and_search_rate_limited(&mut self, slug: &str) {
+        self.load(slug);
+        self.price_check.trade.simulate_search_rate_limit();
+        self.price_check.start_search();
+    }
+
     /// `--scene settings-<game>-<page>` and the tests: replace the state with the settings
     /// window on `page`.
     pub fn settings_page(&mut self, game: GameId, page: Page) {
@@ -232,6 +242,15 @@ impl App {
         // waker its update check answers on.
         if let Some(waker) = waker {
             self.set_waker(waker);
+        }
+    }
+
+    /// `settings-poe1-about-ready`: the settings window on `page` with `version` already
+    /// downloaded and verified, so the About page draws its "Install now" state.
+    pub fn settings_update_ready(&mut self, game: GameId, page: Page, version: &str) {
+        self.settings_page(game, page);
+        if let Some(settings) = &mut self.settings {
+            settings.update = UpdateInfo::UpdateDownloaded { version: version.to_owned() };
         }
     }
 
@@ -247,6 +266,17 @@ impl App {
     pub fn load_and_search_poe2(&mut self, slug: &str) {
         self.load_poe2(slug);
         if let Some(check) = &mut self.poe2 {
+            check.start_search();
+        }
+    }
+
+    /// [`App::load_and_search_poe2`] with the trade client's search limit full: the app's
+    /// real error path draws `Retry after 60 seconds` and the error box's Retry/Browser
+    /// buttons (`--scene poe2-ee2-rare-item-rate-limited`).
+    pub fn load_and_search_rate_limited_poe2(&mut self, slug: &str) {
+        self.load_poe2(slug);
+        if let Some(check) = &mut self.poe2 {
+            check.trade.simulate_search_rate_limit();
             check.start_search();
         }
     }
@@ -690,15 +720,23 @@ fn ultimatum_check_config(case: &str) -> serde_json::Value {
     })
 }
 
+/// The version the "update ready" About scene shows as downloaded.
+pub const READY_VERSION: &str = "0.2.0";
+
 /// The PoE1 corpus cases the reference screenshots render (`tools/golden/screens/cases.mjs`).
 ///
-/// Plus a text that isn't an item and three cases that exercise the other kinds of filter row: a
-/// magic flask (explicit stats), a cluster jewel (enchant and hidden stats, two presets) and an
-/// anointed amulet (pseudo stats and the oil row).
+/// Plus a text that isn't an item and three cases that exercise the other kinds of filter row:
+/// a magic flask (explicit stats), a cluster jewel (enchant and hidden stats, two presets) and
+/// an anointed amulet (pseudo stats and the oil row).
 pub const SCENES: &[Scene] = &[
     (FIRST_SCENE, |app| app.load(FIRST_SCENE)),
     // `tools/golden/screens/cases.mjs` marks these two `search: true`.
     ("adv-rare-ring-mirrored-catalyst", |app| app.load_and_search("adv-rare-ring-mirrored-catalyst")),
+    // A search the rate limiter refuses: the real error path's `Retry after 60 seconds` with
+    // the Retry/Browser buttons, whose Browser link is the search's `?q=` query.
+    ("adv-rare-ring-mirrored-catalyst-rate-limited", |app| {
+        app.load_and_search_rate_limited("adv-rare-ring-mirrored-catalyst");
+    }),
     ("adv-unique-timeless-jewel", |app| app.load("adv-unique-timeless-jewel")),
     ("real-map-rare-t16-max-res", |app| app.load_and_search("real-map-rare-t16-max-res")),
     ("error-not-an-item", |app| app.load("error-not-an-item")),
@@ -725,6 +763,8 @@ pub const SCENES: &[Scene] = &[
     ("poe2-currency-djinn-barya", |app| app.load_poe2("currency-djinn-barya")),
     // The harness clicks Search for these two, as it does for PoE1's rare and map.
     ("poe2-ee2-rare-item", |app| app.load_and_search_poe2("ee2-rare-item")),
+    // The PoE2 counterpart of the rate-limited scene above (`/trade2/search/poe2/...`).
+    ("poe2-ee2-rare-item-rate-limited", |app| app.load_and_search_rate_limited_poe2("ee2-rare-item")),
     ("poe2-ee2-unique-item", |app| app.load_poe2("ee2-unique-item")),
     ("poe2-ee2-rare-map", |app| app.load_and_search_poe2("ee2-rare-map")),
     ("poe2-error-not-an-item", |app| app.load_poe2("error-not-an-item")),
@@ -787,6 +827,11 @@ pub const SCENES: &[Scene] = &[
     ("settings-poe1-item-check", |app| app.settings_page(GameId::Poe1, Page::ItemCheck)),
     ("settings-poe1-debug", |app| app.settings_page(GameId::Poe1, Page::Debug)),
     ("settings-poe1-about", |app| app.settings_page(GameId::Poe1, Page::About)),
+    // The About page once a newer release is downloaded and verified: the "Install now"
+    // button asks the shell to restart into it (`settings-poe1-about` plus that state).
+    ("settings-poe1-about-ready", |app| {
+        app.settings_update_ready(GameId::Poe1, Page::About, READY_VERSION);
+    }),
     ("settings-poe2-hotkeys", |app| app.settings_page(GameId::Poe2, Page::Hotkeys)),
     ("settings-poe2-chat", |app| app.settings_page(GameId::Poe2, Page::Chat)),
     ("settings-poe2-general", |app| app.settings_page(GameId::Poe2, Page::General)),
@@ -822,9 +867,11 @@ pub fn corpus_poe2(slug: &str) -> String {
 
 const CORPUS_POE2: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tools/golden/corpus/poe2");
 
-/// A `settings-poe1-maps` style scene slug: the game and the page.
+/// A `settings-poe1-maps` style scene slug: the game and the page. `-ready` marks the About
+/// page's downloaded-update state (`settings-poe1-about-ready`), which is the same window.
 pub fn settings_scene(slug: &str) -> Option<(GameId, Page)> {
     let rest = slug.strip_prefix("settings-")?;
+    let rest = rest.strip_suffix("-ready").unwrap_or(rest);
     let (game, page) = rest.split_once('-')?;
     let game = match game {
         "poe1" => GameId::Poe1,
@@ -849,13 +896,61 @@ pub fn scene_size(scene: Option<&str>) -> (f32, f32) {
     }
 }
 
+/// `--self-test`: the smoke test of a freshly installed executable, which checks that its
+/// assets came with it. Touches no config, log, window or network.
+fn self_test() -> std::process::ExitCode {
+    let assets = wraex_core::assets::Assets::get();
+    match assets.path("poe1/icon.png") {
+        Some(icon) if icon.is_file() => {
+            _ = writeln!(std::io::stdout(), "wraex {}: ok", env!("CARGO_PKG_VERSION"));
+            std::process::ExitCode::SUCCESS
+        }
+        Some(icon) => {
+            _ = writeln!(std::io::stderr(), "wraex {}: missing {}", env!("CARGO_PKG_VERSION"), icon.display());
+            std::process::ExitCode::FAILURE
+        }
+        None => {
+            _ = writeln!(std::io::stderr(), "wraex {}: no assets directory", env!("CARGO_PKG_VERSION"));
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// `--install-update`: the helper copy that replaces the running app once it has quit.
+/// Also before Rune parses anything, and touches no config, log, window or network.
+fn install_update(arguments: &[String]) -> std::process::ExitCode {
+    let Some(plan) = wraex_core::updates::install::parse_helper_args(arguments) else {
+        // A helper invoked without a complete plan is a bug, not an install.
+        return std::process::ExitCode::from(2);
+    };
+    match wraex_platform::updater::run_helper(&plan) {
+        wraex_core::updates::install::Outcome::Installed => std::process::ExitCode::SUCCESS,
+        wraex_core::updates::install::Outcome::RolledBack { reason } => {
+            _ = writeln!(std::io::stderr(), "wraex: update rolled back: {reason}");
+            std::process::ExitCode::FAILURE
+        }
+        wraex_core::updates::install::Outcome::NotStarted { reason } => {
+            _ = writeln!(std::io::stderr(), "wraex: update not started: {reason}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
 /// Runs the app: a window, or a headless render with Rune's `--snap`/`--scene`/`--tree`.
-pub fn main() {
+pub fn main() -> std::process::ExitCode {
+    // The self-updater's two modes run before Rune parses anything: `--self-test` is the
+    // smoke test of a freshly installed executable; `--install-update` is the helper copy.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.iter().any(|arg| arg == "--self-test") {
+        return self_test();
+    }
+    if arguments.iter().any(|arg| arg == "--install-update") {
+        return install_update(&arguments);
+    }
     // Read `--game` and `--scene` before the window exists: the game picks the config and the
     // data, and a settings scene is a window of its own size. Rune parses the same flags again
     // when it builds the window.
     let args = rune::tooling::Args::parse();
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
     let game = shell::game_from_args(&arguments);
     let live = !rune::is_headless() && args.scene.is_none();
     // Rune's Win32 windows present only the rectangles a frame changed (`Present1` dirty
@@ -880,13 +975,13 @@ pub fn main() {
                 #[expect(clippy::use_debug, reason = "the startup message names the game variant, as its `Debug` does")]
                 let result = writeln!(std::io::stderr(), "wraex: {game:?} already has a live instance");
                 drop(result);
-                return;
+                return std::process::ExitCode::SUCCESS;
             }
             Err(error) => {
                 #[expect(clippy::use_debug, reason = "the startup message names the game variant, as its `Debug` does")]
                 let result = writeln!(std::io::stderr(), "wraex: cannot lock the {game:?} instance: {error}");
                 drop(result);
-                return;
+                return std::process::ExitCode::SUCCESS;
             }
         }
     } else {
@@ -907,7 +1002,7 @@ pub fn main() {
     // scene, a snapshot, a scripted run — is the port's screenshot mode, unchanged.
     if live {
         shell::run(game);
-        return;
+        return std::process::ExitCode::SUCCESS;
     }
     let _ = game;
     let size = scene_size(args.scene.as_deref());
@@ -924,6 +1019,7 @@ pub fn main() {
         min_size: Some(size),
         ..AppSpec::new("Wraex", size, App::default, view)
     });
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -992,11 +1088,30 @@ mod tests {
         // PoE2's window on its own corpus (`poe2-ee2-rare-item` →
         // `corpus/poe2/ee2-rare-item.txt`); everything else is PoE1's, as before.
         let size = scene_size(Some(slug));
+        // The rate-limited scenes: the same windows with the search limit full, so the
+        // error box is up instead of the listings.
+        if slug == "adv-rare-ring-mirrored-catalyst-rate-limited" {
+            let mut app = App::replay("adv-rare-ring-mirrored-catalyst");
+            app.load_and_search_rate_limited("adv-rare-ring-mirrored-catalyst");
+            return runtime_app(app, size);
+        }
+        if slug == "poe2-ee2-rare-item-rate-limited" {
+            let mut app = App::with_mode_poe2(&corpus_poe2("ee2-rare-item"), Mode::Replay);
+            app.load_and_search_rate_limited_poe2("ee2-rare-item");
+            return runtime_app(app, size);
+        }
         if let Some((game, kind)) = widgets::scene(slug) {
             return runtime_app(App::widgets_scene(game, kind), size);
         }
         if let Some((game, page)) = settings_scene(slug) {
-            return runtime_app(App::settings_scene(game, page), size);
+            let mut app = App::settings_scene(game, page);
+            if slug.ends_with("-ready") {
+                // The `-ready` variant: the same page with a verified download behind it.
+                if let Some(settings) = &mut app.settings {
+                    settings.update = UpdateInfo::UpdateDownloaded { version: READY_VERSION.to_owned() };
+                }
+            }
+            return runtime_app(app, size);
         }
         if let Some(case) = slug.strip_prefix("poe2-map-check-").or_else(|| slug.strip_prefix("poe2-item-check-")) {
             return runtime_app(App::item_check_scene(GameId::Poe2, case), size);
@@ -1131,6 +1246,7 @@ mod tests {
         assert_eq!(settings::HEIGHT.to_bits(), 608.0_f32.to_bits(), "`max-height: 38rem`");
         assert_eq!(scene_size(Some("settings-poe1-hotkeys")), (settings::WIDTH, settings::HEIGHT));
         assert_eq!(scene_size(Some("settings-poe2-about")), (settings::WIDTH, settings::HEIGHT));
+        assert_eq!(scene_size(Some("settings-poe1-about-ready")), (settings::WIDTH, settings::HEIGHT));
         assert_eq!(scene_size(Some("currency-divine-orb")), (WIDTH, HEIGHT));
         assert_eq!(scene_size(None), (WIDTH, HEIGHT));
 
@@ -1144,6 +1260,24 @@ mod tests {
             [window.rect[2].to_bits(), window.rect[3].to_bits()],
             [settings::WIDTH.to_bits(), settings::HEIGHT.to_bits()]
         );
+    }
+
+    /// `settings-poe1-about-ready`: the About page draws the downloaded state, and its
+    /// "Install now" only records the request — a scene has no shell to install it.
+    #[test]
+    fn the_about_page_offers_a_ready_update() {
+        let mut runtime = runtime("settings-poe1-about-ready");
+        assert_eq!(text_of(&runtime, "about-update-name").as_deref(), Some("Update available: 0.2.0"));
+        assert_eq!(
+            text_of(&runtime, "about-update-state").as_deref(),
+            Some("It will be installed automatically on exit")
+        );
+        assert_eq!(text_of(&runtime, "about-install-label").as_deref(), Some("Install now"));
+
+        click(&mut runtime, "about-update-action");
+        let settings = runtime.state.settings.as_ref().expect("the settings window");
+        assert!(settings.requests.install, "the button asks the shell to install");
+        assert!(settings.open, "a scene cannot quit");
     }
 
     /// A stackable currency: it searches straight away (`filters.preset_bulk`), so the
@@ -1228,6 +1362,29 @@ mod tests {
         assert_eq!(text_of(&runtime, "listing-0-date").as_deref(), Some("2 days ago"));
         assert_eq!(text_of(&runtime, "listing-19-price").as_deref(), Some("3 chaos"));
         assert!(runtime.find("listing-20-price").is_none(), "twenty rows, no more");
+    }
+
+    /// The rate-limited scenes: the client refuses the search (`Retry after 60 seconds`), so
+    /// `TradeListing.vue`/`TradeBulk.vue` draw their error box, and Browser opens the search's
+    /// query on the trade site — the link Rune used to refuse for its raw `{"query":…}`.
+    #[test]
+    fn the_rate_limited_scenes_offer_the_query_on_the_trade_site() {
+        for (slug, path) in [
+            ("adv-rare-ring-mirrored-catalyst-rate-limited", "/trade/search/Standard?q=%7B"),
+            ("poe2-ee2-rare-item-rate-limited", "/trade2/search/poe2/Standard?q=%7B"),
+        ] {
+            let mut runtime = runtime(slug);
+            let error = match runtime.state.game {
+                GameId::Poe1 => runtime.state.price_check.trade.error.clone(),
+                GameId::Poe2 => runtime.state.poe2.as_ref().and_then(|check| check.trade.error.clone()),
+            };
+            assert_eq!(error.as_deref(), Some("Retry after 60 seconds"), "{slug}");
+            assert!(runtime.find("trade-error").is_some(), "{slug}: the error box");
+            click(&mut runtime, "trade-browser");
+            let urls = runtime.take_url_requests();
+            assert_eq!(urls.len(), 1, "{slug}: {urls:?}");
+            assert!(urls[0].contains(path), "{slug}: {path} not in {}", urls[0]);
+        }
     }
 
     /// `OverlayWindow.vue`'s background sits *under* the widgets: a press inside a card is that

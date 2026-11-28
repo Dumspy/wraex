@@ -2,9 +2,10 @@
 //!
 //! Every request carries [`USER_AGENT`]; hosts are the trade proxy's
 //! [`ALLOWED_HOSTS`] plus the update check's [`UPDATE_HOST`], the item art's
-//! [`CDN_HOST`] and the map screenshots' [`SCREENSHOT_HOST`]. Non-2xx answers come
-//! back as responses (the trade site's errors are JSON bodies), and the body is
-//! decoded (gzip) like `net.request` does.
+//! [`CDN_HOST`] and the map screenshots' [`SCREENSHOT_HOST`]. A release setup is
+//! downloaded by [`Fetch::fetch`] from [`DOWNLOAD_HOSTS`] (plus [`UPDATE_HOST`]).
+//! Non-2xx answers come back as responses (the trade site's errors are JSON bodies),
+//! and the body is decoded (gzip) like `net.request` does.
 //!
 //! Cookies behave like Electron's persistent default session, which upstream's
 //! `net.request({ useSessionCookies: true })` uses: one jar for every request,
@@ -16,7 +17,9 @@
 //! headless replay runs) keeps the jar in memory.
 //!
 //! Item art is binary, so it goes through [`HttpTransport::get_bytes`] rather than
-//! [`Transport::send`], whose body is the decoded text the trade answers are.
+//! [`Transport::send`], whose body is the decoded text the trade answers are. A
+//! release's setup is larger still and must not sit in memory, so it is streamed
+//! through [`Fetch::fetch`].
 
 use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -28,7 +31,8 @@ use ureq::Agent;
 use url::Url;
 use wraex_core::images::{CDN_HOST, SCREENSHOT_HOST};
 use wraex_core::trade::api::{ALLOWED_HOSTS, HttpRequest, HttpResponse, Method, Transport, USER_AGENT};
-use wraex_core::updates::UPDATE_HOST;
+use wraex_core::updates::source::Fetch;
+use wraex_core::updates::{DOWNLOAD_HOSTS, UPDATE_HOST};
 
 /// One session's cookies, as a browser keeps them: RFC 6265 matching over
 /// [`CookieStore`], and optionally a JSON file the expiring ones are saved to.
@@ -141,6 +145,11 @@ pub struct HttpTransport {
     agent: Agent,
     cookies: Arc<CookieJar>,
 }
+
+/// Downloading a setup is a few tens of MB, which the agent's 30 s global timeout would
+/// cut off on a slow line; the download overrides it per request instead of raising the
+/// timeout for the trade requests too.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 
 impl Default for HttpTransport {
     /// No cookie file: the jar lives as long as the transport. Tests and the headless
@@ -280,6 +289,69 @@ impl Transport for HttpTransport {
     }
 }
 
+/// The hosts GitHub redirects a release download to. A `browser_download_url` on
+/// `github.com` answers with `release-assets.githubusercontent.com`, or with
+/// `objects.githubusercontent.com` for older uploads. The shared agent never follows a
+/// redirect, so [`Fetch::fetch`] follows this one hop itself and checks its target.
+const ASSET_REDIRECT_HOSTS: &[&str] = &["release-assets.githubusercontent.com", "objects.githubusercontent.com"];
+
+/// A download answers with one redirect; the bound only stops a redirect loop.
+const MAX_DOWNLOAD_REDIRECTS: usize = 5;
+
+/// Whether a release download may send to `host`. The first request starts at a release
+/// host ([`DOWNLOAD_HOSTS`], plus [`UPDATE_HOST`]); a redirect may also land on one of
+/// GitHub's asset hosts.
+fn download_host_allowed(host: &str, redirected: bool) -> bool {
+    DOWNLOAD_HOSTS.contains(&host) || host == UPDATE_HOST || (redirected && ASSET_REDIRECT_HOSTS.contains(&host))
+}
+
+/// Streams a release asset to `sink`. The host allowlist is the download's own
+/// ([`DOWNLOAD_HOSTS`], plus [`UPDATE_HOST`]) because `github.com` is not a trade host;
+/// the redirect GitHub answers with goes to `release-assets.githubusercontent.com` or
+/// `objects.githubusercontent.com`, which is followed here (the shared agent returns the
+/// 3xx instead), and the SHA-256 check in `wraex_core::updates::download` is what makes
+/// the bytes safe.
+impl Fetch for HttpTransport {
+    fn fetch(&self, url: &str, sink: &mut dyn Write) -> Result<u64, String> {
+        let mut url = url.to_owned();
+        let mut redirects = 0;
+        loop {
+            let host = host(&url).ok_or_else(|| format!("not an https URL: {url}"))?;
+            if !download_host_allowed(host, redirects > 0) {
+                return Err(format!("host not allowed: {host}"));
+            }
+            let mut request = self.agent.get(&url).config().timeout_global(Some(DOWNLOAD_TIMEOUT)).build();
+            request = request.header("accept", "application/octet-stream");
+            if let Some(cookies) = self.cookie_header(&url, &[]) {
+                request = request.header("cookie", cookies);
+            }
+            let mut response = request.call().map_err(|error| error.to_string())?;
+            self.remember_cookies(&url, &set_cookies(response.headers()));
+            let status = response.status();
+            if status.is_redirection() {
+                if redirects >= MAX_DOWNLOAD_REDIRECTS {
+                    return Err(format!("too many redirects downloading {url}"));
+                }
+                let location = response
+                    .headers()
+                    .get(ureq::http::header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or_else(|| format!("{status} from {url} without a Location"))?;
+                let base = Url::parse(&url).map_err(|error| error.to_string())?;
+                url = base.join(location).map_err(|error| error.to_string())?.to_string();
+                redirects = redirects.saturating_add(1);
+                continue;
+            }
+            if !status.is_success() {
+                return Err(format!("{status} from {url}"));
+            }
+            // `as_reader` streams; `read_to_vec` would stop at ureq's 10 MB body limit.
+            let mut body = response.body_mut().as_reader();
+            return std::io::copy(&mut body, sink).map_err(|error| error.to_string());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,6 +410,29 @@ mod tests {
             assert!(transport.cookies.header(location).is_none());
             responder.join().unwrap();
         }
+    }
+
+    /// A release download starts only at a release host, and the refusal comes before any
+    /// network call (this test has none). GitHub redirects to its asset hosts; that hop is
+    /// checked by [`download_host_allowed`] and then by the SHA-256.
+    #[test]
+    fn a_download_starts_only_at_a_release_host() {
+        assert!(DOWNLOAD_HOSTS.contains(&"github.com"));
+        assert!(!allowed("github.com"), "the trade transport still does not send there");
+        assert!(!download_host_allowed("release-assets.githubusercontent.com", false));
+        assert!(download_host_allowed("release-assets.githubusercontent.com", true));
+        assert!(download_host_allowed("objects.githubusercontent.com", true));
+        assert!(!download_host_allowed("example.com", true));
+
+        let mut sink = Vec::new();
+        let error = HttpTransport::default()
+            .fetch("https://release-assets.githubusercontent.com/x/wraex-setup.exe", &mut sink)
+            .unwrap_err();
+        assert_eq!(error, "host not allowed: release-assets.githubusercontent.com");
+        assert!(sink.is_empty(), "nothing was written");
+
+        let error = HttpTransport::default().fetch("https://example.com/setup.exe", &mut sink).unwrap_err();
+        assert_eq!(error, "host not allowed: example.com");
     }
 
     /// Cloudflare's challenge cookie carries `Partitioned`, which upstream strips before

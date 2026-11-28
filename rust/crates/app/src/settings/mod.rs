@@ -358,6 +358,19 @@ impl std::fmt::Debug for Check {
     }
 }
 
+/// The window's one-shot requests for the shell, each taken once by
+/// [`crate::shell::Live::poll`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Requests {
+    /// The About page's "Check now": the shell's worker does the check.
+    pub check: bool,
+    /// The About page's "Install now": hand the downloaded update to the helper and quit. A
+    /// scene only sets it.
+    pub install: bool,
+    /// The sidebar's "Quit": quit through the shell, which installs a downloaded update first.
+    pub quit: bool,
+}
+
 /// The settings window's state.
 #[derive(Debug)]
 pub struct Settings {
@@ -386,6 +399,8 @@ pub struct Settings {
     pub update: UpdateInfo,
     /// The update check running off the UI thread; its answer lands in [`Settings::poll`].
     check: Check,
+    /// The About page's buttons and the sidebar's Quit, for a live window's shell.
+    pub requests: Requests,
     /// `settings-maps`' area mods, read from the game data the first time the page shows.
     pub area_mods: Option<Vec<pages::maps::AreaMod>>,
     /// `settings-maps`' search text and Only-selected toggle (view state, not config).
@@ -412,6 +427,7 @@ impl Settings {
             mode,
             update: UpdateInfo::Initial,
             check: Check(Latest::default()),
+            requests: Requests::default(),
             area_mods: None,
             maps_search: String::new(),
             maps_only_selected: false,
@@ -451,13 +467,20 @@ impl Settings {
         true
     }
 
-    /// `checkForUpdates`: [`UpdateInfo::CheckingForUpdate`] shows at once, and the one request
-    /// runs on a worker (the answer lands in [`Settings::poll`]).
+    /// `checkForUpdates`: [`UpdateInfo::CheckingForUpdate`] shows at once. A scene's window runs
+    /// the one request on its own worker (the answer lands in [`Settings::poll`]); a live window
+    /// asks the shell's update worker instead, whose answer arrives through the same `update`
+    /// state (`show_update`).
     pub fn begin_update_check(&mut self) {
         self.update = UpdateInfo::CheckingForUpdate;
-        let now = crate::trade::now(self.mode);
-        let mode = self.mode;
-        self.check.0.request((), move |()| update_check(mode, now));
+        match self.mode {
+            Mode::Live => self.requests.check = true,
+            Mode::Replay => {
+                let now = crate::trade::now(self.mode);
+                let mode = self.mode;
+                self.check.0.request((), move |()| update_check(mode, now));
+            }
+        }
     }
 
     /// `saveConfig()`: the working copy becomes the config, written as compact JSON.

@@ -110,8 +110,10 @@ texts from EE2's `specs/Parser/items.ts` and port its vitest assertions too.
 - Normalize JSON (key order, floats) so Rust and TS output compare as text.
 - Script: `golden regen` (TS, `devenv tasks run golden:regen`) and `golden check`
   (Rust, `wraex_golden::{cases, diff}` in each ported module's tests) → diff report.
-- Still open: map-check / item-check data (step 3 above), a real PoE1 corpus
-  (the current one is hand-written, see `tools/golden/corpus/README.md`),
+- Still open: map-check / item-check data (step 3 above), more real PoE1
+  items (31 real copies so far, the rest hand-written; see
+  `tools/golden/corpus/README.md`; still missing: rare weapons and jewellery,
+  influenced, synthesised and crafted mods, scarabs, awakened gems),
   non-English cases, and the rest of EE2's vitest assertions. Ported as Rust
   tests against the modules above: `Parser/{advanced-mod-desc, augment,
   fractureParsers, integration, magic-name, mapParser, modifiersParsers,
@@ -260,7 +262,9 @@ Agent loop per step: port module → `golden check` → fix diffs → repeat.
   **Client done** (2026-11-23): `core::trade::rate_limit` ports `RateLimiter.ts`,
   `adjustRateLimits` and `preventQueueCreation` as clock-free state;
   `core::trade::api::TradeClient` sends search, fetch and exchange requests
-  within those limits and caches results for 5 minutes, over a `Transport`
+  within those limits, stops sending while the server reports a penalty
+  (`Retry-After` or the third field of `X-Rate-Limit-*-State`; not in upstream,
+  decided 2026-11-27) and caches results for 5 minutes, over a `Transport`
   (`wraex_platform::http`, blocking `ureq`, upstream's proxy host allowlist,
   User-Agent `wraex/<version> (+repo URL)`). Leagues (`core::leagues`, both
   games), PoE1 result rows and bulk groups (`poe1::results`, with Luxon's
@@ -290,9 +294,15 @@ Agent loop per step: port module → `golden check` → fix diffs → repeat.
   `initConfig` and `getConfigForHost`, matched against `fixtures/config/poe1/`.
   **PoE2 done** (`poe2::config`); steps 3 to 16 are shared in
   `core::config_upgrade`.
-- Tray icon, auto-updater, logging. **Tray and update check done**
-  (`platform::tray`, `core::updates`): the update check only notifies; full
-  self-update is #3. Logging and wiring both into the app come with phase 5.
+- Tray icon, auto-updater, logging. **Tray and self-updater done**
+  (`platform::tray`, `core::updates`): the check and the download sit behind
+  `updates::source::ReleaseSource` (GitHub today), the setup is verified by its
+  SHA-256 twice, and `core::updates::install` replaces the running app from a helper
+  copy on quit, with a backup and a rollback. It only acts when the app runs from an
+  NSIS install; a portable copy reports the update. While the repository is private
+  GitHub answers `releases/latest` with 404, which the check reads as "no update", so
+  the self-updater stays inactive until releases are public. Logging and wiring both
+  into the app come with phase 5.
 - Later / optional: OCR (`main/src/vision`, Heist gem finder).
 
 ## Phase 5: UI in Rune (≈ 4–8 weeks)
@@ -320,7 +330,7 @@ Visual similarity, not pixel identity.
 
 ## Phase 6: release + upstream tracking
 
-- Windows installer + portable build, Linux AppImage.
+- Windows installer + portable build, Linux tarball.
   **Packaging done** (2026-11-24): `rust/crates/core/src/assets.rs` resolves one
   assets root (`WRAEX_ASSETS`, else next to the executable, else a macOS bundle's
   `Contents/Resources/assets`, else the source tree), and every runtime read (game
@@ -335,7 +345,8 @@ Visual similarity, not pixel identity.
   optional desktop shortcut, and an HKCU Add/Remove Programs entry. Uninstalling
   keeps `%APPDATA%\Wraex` (settings, log), and a setup started with `/S` installs
   over the previous version in the directory its uninstall entry records, which is
-  where the self-updater (#3) hooks in. The zip remains the portable build.
+  what the self-updater (`core::updates::install`) runs from a helper copy after the
+  app quits. The zip remains the portable build.
   Still open: code signing, and a macOS bundle (the packager writes a portable
   directory for now).
 - Per upstream or EE2 release: bump the `ref/` submodule → `golden regen` → diff
