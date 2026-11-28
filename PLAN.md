@@ -320,7 +320,7 @@ Visual similarity, not pixel identity.
 
 ## Phase 6: release + upstream tracking
 
-- Windows installer + portable build, Linux AppImage.
+- Windows installer + portable build, Linux tarball.
   **Packaging done** (2026-11-24): `rust/crates/core/src/assets.rs` resolves one
   assets root (`WRAEX_ASSETS`, else next to the executable, else a macOS bundle's
   `Contents/Resources/assets`, else the source tree), and every runtime read (game
