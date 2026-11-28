@@ -1,12 +1,12 @@
 //! Workers fetching the same league share one download and its freshness timestamp.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 type Entry<T> = Arc<Mutex<Option<(Instant, T)>>>;
 
 #[derive(Default)]
-pub(crate) struct MarketCache<T>(Mutex<HashMap<String, Entry<T>>>);
+pub struct MarketCache<T>(Mutex<HashMap<String, Entry<T>>>);
 
 impl<T: Clone> MarketCache<T> {
     pub(crate) fn get(
@@ -15,8 +15,11 @@ impl<T: Clone> MarketCache<T> {
         ttl_ms: u64,
         fetch: impl FnOnce() -> Result<T, String>,
     ) -> Result<T, String> {
-        let entry = self.0.lock().unwrap().entry(league.to_owned()).or_default().clone();
-        let mut entry = entry.lock().unwrap();
+        let entry = {
+            let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(cache.entry(league.to_owned()).or_default())
+        };
+        let mut entry = entry.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((loaded, value)) = &*entry
             && loaded.elapsed() < Duration::from_millis(ttl_ms)
         {
@@ -24,6 +27,7 @@ impl<T: Clone> MarketCache<T> {
         }
         let value = fetch()?;
         *entry = Some((Instant::now(), value.clone()));
+        drop(entry);
         Ok(value)
     }
 }

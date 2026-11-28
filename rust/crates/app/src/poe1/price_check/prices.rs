@@ -39,7 +39,7 @@ impl std::fmt::Debug for PriceList {
             .field("mode", &self.mode)
             .field("xchg_rate", &self.prices.xchg_rate)
             .field("empty", &self.prices.is_empty())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -78,9 +78,9 @@ impl PriceList {
                 Err(error) => self.apply(Err(error)),
             },
             Mode::Live => {
-                let transport = self.transport.clone();
                 static CACHE: std::sync::LazyLock<crate::market_cache::MarketCache<String>> =
                     std::sync::LazyLock::new(Default::default);
+                let transport = self.transport.clone();
                 self.answer.request((), move |()| {
                     CACHE.get(&request.url, wraex_poe1::prices::UPDATE_INTERVAL_MS, || {
                         let response = transport.send(&request)?;
@@ -109,12 +109,12 @@ impl PriceList {
     }
 
     /// `xchgRate`: chaos per divine, once a price for one arrived.
-    pub fn xchg_rate(&self) -> Option<f64> {
+    pub const fn xchg_rate(&self) -> Option<f64> {
         self.prices.xchg_rate
     }
 
     /// `initialLoading`: a request is out and nothing is cached yet.
-    pub fn initial_loading(&self) -> bool {
+    pub const fn initial_loading(&self) -> bool {
         self.loading && self.prices.is_empty()
     }
 
@@ -124,7 +124,7 @@ impl PriceList {
     }
 
     /// The loaded prices, for the arithmetic built on them (`autoCurrency`, ...).
-    pub fn prices(&self) -> &Prices {
+    pub const fn prices(&self) -> &Prices {
         &self.prices
     }
 }
