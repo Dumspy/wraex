@@ -1095,10 +1095,38 @@ impl Live {
 
     /// Re-read the config after the settings window closed (Save or Cancel) and apply what
     /// changed to the running app, as upstream's `updateConfig` does.
-    fn reload_config(&mut self) {
+    fn reload_config(&mut self, app: &mut App) {
         let Some(loaded) = settings::load_store(self.game, &self.startup.store) else { return };
         if loaded.save_temporary {
             return self.warn("the config could not be read back after the settings window");
+        }
+        // Apply the settings window's edits to the live widget objects too. The overlay
+        // can have its own pending move and runtime flags when that window closes.
+        if let Some(overlay) = &mut app.widgets {
+            let previous = widget_list(&self.startup.config);
+            for saved in widget_list(&loaded.config) {
+                let Value::Object(fields) = saved else { continue };
+                let Some(Value::Number(number)) = fields.get("wmId") else { continue };
+                let Some(id) = number.as_u64().and_then(|id| u32::try_from(id).ok()) else { continue };
+                let Some(old) = previous.iter().find_map(|old| match old {
+                    Value::Object(old)
+                        if old.get("wmId") == Some(&Value::from(id)) && old.get("wmType") == fields.get("wmType") =>
+                    {
+                        Some(old)
+                    }
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let Some(widget) = overlay.widget_mut(id) else { continue };
+                let Value::Object(current) = &mut widget.config else { continue };
+                current.retain(|key, _| !old.contains_key(key) || fields.contains_key(key));
+                for (key, value) in fields {
+                    if old.get(key) != Some(value) {
+                        current.insert(key.clone(), value.clone());
+                    }
+                }
+            }
         }
         self.startup.config = loaded.config;
         // `updateConfig` also carries the league: the next price check prices in it, and the
@@ -1629,7 +1657,6 @@ impl Live {
             changed = true;
             self.deliver(app, requests);
         }
-        self.save_widget_config(app);
 
         // Save or Cancel closes the settings window; either way the app re-reads its config so
         // the next hotkey press uses what the file now says, and the settings widget goes back
@@ -1637,10 +1664,11 @@ impl Live {
         let settings_open = app.settings.as_ref().is_some_and(|settings| settings.open);
         if self.settings_state.was_open && !settings_open {
             app.hide_settings_widget();
-            self.reload_config();
+            self.reload_config(app);
             changed = true;
         }
         self.settings_state.was_open = settings_open;
+        self.save_widget_config(app);
 
         self.drain_overlay_events(app);
         self.sync_window(app, tx);
@@ -2323,6 +2351,15 @@ impl App {
                 check.apply_price_overviews(&overviews);
             }
         }
+    }
+}
+
+/// The `widgets` array of a config, or an empty list when it holds another shape.
+fn widget_list(config: &Value) -> &[Value] {
+    let Value::Object(config) = config else { return &[] };
+    match config.get("widgets") {
+        Some(Value::Array(list)) => list,
+        _ => &[],
     }
 }
 

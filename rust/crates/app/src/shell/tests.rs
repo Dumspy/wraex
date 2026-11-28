@@ -995,12 +995,9 @@ fn the_track_area_is_the_card_in_screen_points() {
 #[test]
 fn the_price_check_hold_key_comes_from_the_config() {
     fn set_hold(config: &mut serde_json::Value, hold: serde_json::Value) {
-        let price_check = config["widgets"]
-            .as_array_mut()
-            .expect("widgets")
-            .iter_mut()
-            .find(|widget| widget["wmType"] == "price-check")
-            .expect("the price-check widget");
+        let serde_json::Value::Array(widgets) = &mut config["widgets"] else { panic!("widgets") };
+        let price_check =
+            widgets.iter_mut().find(|widget| widget["wmType"] == "price-check").expect("the price-check widget");
         price_check["hotkeyHold"] = hold;
     }
 
@@ -1442,6 +1439,15 @@ fn dragging_a_widgets_handle_moves_it_and_saves_the_anchor() {
     // The menu's "add widget…" (`wm.create`): a stopwatch, as `WidgetTimer.vue` mounts it.
     let timer = app.widgets.as_mut().expect("the overlay").create(widgets::Kind::Stopwatch.wm_type());
     poll(&mut app);
+    let price = widget_id(&app, "price-check");
+    let live = app.live.as_mut().unwrap();
+    let mut edited = live.startup.config.clone();
+    let Value::Array(widgets) = &mut edited["widgets"] else { panic!("the config's widgets") };
+    let price_config = widgets.iter_mut().find(|w| w["wmId"] == price).unwrap();
+    price_config["searchStatRange"] = serde_json::json!(37);
+    live.startup.store.save(&edited.to_string(), false).unwrap();
+    live.settings_state.was_open = true;
+    poll(&mut app);
     let menu = widget_id(&app, widgets::menu::WM_TYPE);
     // The overlay over the game is the game's client area in points, which is what a drag's
     // percentages are of (`Live::sync_window` sets it from the game every frame).
@@ -1480,6 +1486,7 @@ fn dragging_a_widgets_handle_moves_it_and_saves_the_anchor() {
     let mut restarted = live_app_in(&dir, TestClipboard::default());
     poll(&mut restarted);
     let overlay = restarted.widgets.as_ref().expect("the overlay");
+    assert_eq!(overlay.widget(price).unwrap().config["searchStatRange"], 37);
     let widget = overlay.widget(timer).expect("the stopwatch survived the restart");
     assert_eq!(widget.anchor_pos(), "cc");
     assert_eq!(widget.anchor(), (25.0, 25.0));
@@ -1500,12 +1507,9 @@ fn clicking_a_lower_widget_raises_it_and_saves_the_order() {
     // A config that opens with the image strip shown: `wm.show` raises a widget, so a card that
     // has to be *clicked* to come to the front starts shown in the file, as `ConfigStore` has it.
     let mut config = crate::settings::default_config(GameId::Poe1);
-    config["widgets"]
-        .as_array_mut()
-        .expect("widgets")
-        .iter_mut()
-        .find(|widget| widget["wmType"] == "image-strip")
-        .expect("the image strip")["wmWants"] = serde_json::json!("show");
+    let Value::Array(widgets) = &mut config["widgets"] else { panic!("widgets") };
+    let strip = widgets.iter_mut().find(|widget| widget["wmType"] == "image-strip").expect("the image strip");
+    strip["wmWants"] = serde_json::json!("show");
     std::fs::write(&path, config.to_string()).unwrap();
 
     let mut app = live_app_in(&dir, TestClipboard::default());
@@ -1541,6 +1545,41 @@ fn clicking_a_lower_widget_raises_it_and_saves_the_order() {
 fn asking_the_app_about_the_shell_from_inside_poll_panics() {
     let mut app = live_app("guard", TestClipboard::default());
     app.with_live(|app, _live| app.shown());
+}
+
+#[test]
+fn idle_widget_edits_survive_restart() {
+    let dir = live_dir("idle-edits");
+    let mut app = live_app_in(&dir, TestClipboard::default());
+    poll(&mut app);
+    let overlay = app.widgets.as_mut().unwrap();
+    let timer = overlay.create(widgets::Kind::Stopwatch.wm_type());
+    poll(&mut app);
+    let mut restarted = live_app_in(&dir, TestClipboard::default());
+    poll(&mut restarted);
+    let strip = widget_id(&restarted, "image-strip");
+    let overlay = restarted.widgets.as_mut().unwrap();
+    assert!(overlay.widget(timer).is_some());
+    overlay.remove(timer);
+    poll(&mut restarted);
+    let overlay = restarted.widgets.as_mut().unwrap();
+    overlay.set_title(strip, "Maps");
+    let Value::Array(images) = &overlay.widget(strip).unwrap().config["images"] else { panic!("the strip's images") };
+    let Some(Value::Number(image_id)) = images.first().map(|image| &image["id"]) else {
+        panic!("the first image's id")
+    };
+    let image_id = image_id.as_i64().unwrap();
+    overlay.remove_image(strip, image_id);
+    poll(&mut restarted);
+    let mut final_app = live_app_in(&dir, TestClipboard::default());
+    poll(&mut final_app);
+    let overlay = final_app.widgets.as_ref().unwrap();
+    assert!(overlay.widget(timer).is_none());
+    let widget = overlay.widget(strip).unwrap();
+    assert_eq!(widget.wm_title, "Maps");
+    let Value::Array(images) = &widget.config["images"] else { panic!("the strip's images") };
+    assert!(images.iter().all(|image| image["id"] != image_id));
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

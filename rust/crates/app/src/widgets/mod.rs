@@ -810,6 +810,7 @@ impl Overlay {
         let id = self.widgets.iter().map(|widget| widget.wm_id).max().map_or(1, |id| id.saturating_add(1));
         if let Some(widget) = Widget::from_config(&initialised(wm_type, id)) {
             self.widgets.push(widget);
+            self.config_dirty = true;
         }
         self.actions.push(Action::Create(wm_type.to_owned()));
         if wm_type == stopwatch::WM_TYPE {
@@ -822,7 +823,9 @@ impl Overlay {
 
     /// `wm.remove(wmId)`: `Widget.vue`'s delete button, held for a second upstream.
     pub fn remove(&mut self, wm_id: u32) {
+        let count = self.widgets.len();
         self.widgets.retain(|widget| widget.wm_id != wm_id);
+        self.config_dirty |= count != self.widgets.len();
         self.timers.remove(&wm_id);
         if self.hover == Some(wm_id) {
             self.hover = None;
@@ -910,7 +913,7 @@ impl Overlay {
         if let Some(widget) = self.widget_mut(wm_id)
             && let Value::Object(object) = &mut widget.config
         {
-            object.insert("alwaysShow".to_owned(), Value::Bool(on));
+            self.config_dirty |= object.insert("alwaysShow".to_owned(), Value::Bool(on)) != Some(Value::Bool(on));
         }
     }
 
@@ -919,7 +922,8 @@ impl Overlay {
         if let Some(widget) = self.widget_mut(wm_id) {
             title.clone_into(&mut widget.wm_title);
             if let Value::Object(object) = &mut widget.config {
-                object.insert("wmTitle".to_owned(), Value::String(title.to_owned()));
+                let previous = object.insert("wmTitle".to_owned(), Value::String(title.to_owned()));
+                self.config_dirty |= !matches!(previous, Some(Value::String(previous)) if previous == title);
             }
         }
     }
@@ -929,6 +933,7 @@ impl Overlay {
         let Some(widget) = self.widget_mut(wm_id) else { return };
         let Value::Object(object) = &mut widget.config else { return };
         let Some(Value::Array(images)) = object.get_mut("images") else { return };
+        let count = images.len();
         images.retain(|image| match image {
             Value::Object(image) => match image.get("id") {
                 Some(Value::Number(id)) => id.as_i64() != Some(image_id),
@@ -936,6 +941,7 @@ impl Overlay {
             },
             _ => true,
         });
+        self.config_dirty |= count != images.len();
     }
 
     /// The buttons' actions since the last call, emptied.
