@@ -79,7 +79,7 @@ use serde_json::Value;
 use wraex_core::GameId;
 use wraex_core::game_files::{self, Os, UserDirs};
 use wraex_core::leagues::{LeagueSource, Leagues};
-use wraex_core::num::{f64_to_f32, f64_to_i32, u64_to_f64};
+use wraex_core::num::{f64_to_f32, f64_to_i32, f64_to_u64, u64_to_f64};
 use wraex_core::trade::api::Clock;
 use wraex_core::updates::{NoDownloadReason, UpdateInfo};
 use wraex_platform::clipboard::{Clipboard, is_poe_item};
@@ -619,7 +619,7 @@ pub struct Live {
     pub window: GameWindow,
     pub clipboard: Box<dyn Clipboard>,
     pub keys: keys::OSSender,
-    pending_copy: Option<(ShortcutAction, Point)>,
+    pending_copy: Option<(ShortcutAction, Point, u64)>,
     pub handle: AppHandle<App>,
     pub tray: Option<Tray>,
     /// The OS layer that finds and follows the game's window (`electron-overlay-window`'s
@@ -953,6 +953,9 @@ impl Live {
                 MouseEvent::Wheel { point, rotation, ctrl } => {
                     let wheel = WheelEvent { point, rotation, ctrl };
                     self.shortcuts.on_wheel(&wheel, &self.window, &mut self.keys);
+                    if let Some(error) = self.keys.take_failure() {
+                        wraex_platform::log!("wraex: {error}");
+                    }
                 }
             }
         }
@@ -1054,7 +1057,7 @@ impl Live {
                     continue;
                 }
             };
-            let handler = move |app: &mut App, _tx: &mut Tx| app.on_hotkey(&entry);
+            let handler = move |app: &mut App, tx: &mut Tx| app.on_hotkey(&entry, tx.clock());
             match self.handle.register_shortcut(shortcut.clone(), handler) {
                 Ok(id) => self.registered.push(id),
                 Err(error) => {
@@ -1094,10 +1097,38 @@ impl Live {
 
     /// Re-read the config after the settings window closed (Save or Cancel) and apply what
     /// changed to the running app, as upstream's `updateConfig` does.
-    fn reload_config(&mut self) {
+    fn reload_config(&mut self, app: &mut App) {
         let Some(loaded) = settings::load_store(self.game, &self.startup.store) else { return };
         if loaded.save_temporary {
             return self.warn("the config could not be read back after the settings window");
+        }
+        // Apply the settings window's edits to the live widget objects too. The overlay
+        // can have its own pending move and runtime flags when that window closes.
+        if let Some(overlay) = &mut app.widgets {
+            let previous = widget_list(&self.startup.config);
+            for saved in widget_list(&loaded.config) {
+                let Value::Object(fields) = saved else { continue };
+                let Some(Value::Number(number)) = fields.get("wmId") else { continue };
+                let Some(id) = number.as_u64().and_then(|id| u32::try_from(id).ok()) else { continue };
+                let Some(old) = previous.iter().find_map(|old| match old {
+                    Value::Object(old)
+                        if old.get("wmId") == Some(&Value::from(id)) && old.get("wmType") == fields.get("wmType") =>
+                    {
+                        Some(old)
+                    }
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let Some(widget) = overlay.widget_mut(id) else { continue };
+                let Value::Object(current) = &mut widget.config else { continue };
+                current.retain(|key, _| !old.contains_key(key) || fields.contains_key(key));
+                for (key, value) in fields {
+                    if old.get(key) != Some(value) {
+                        current.insert(key.clone(), value.clone());
+                    }
+                }
+            }
         }
         let previous_market = self.market();
         self.startup.config = loaded.config;
@@ -1185,7 +1216,7 @@ impl Live {
 
     /// A press of one configured hotkey: upstream's `Shortcuts.press`, then whatever the
     /// press produced.
-    fn press(&mut self, app: &mut App, entry: &ShortcutAction) {
+    fn press(&mut self, app: &mut App, entry: &ShortcutAction, elapsed_ms: u64) {
         if self.pending_copy.is_some() && matches!(entry.action, Action::CopyItem { .. }) {
             return;
         }
@@ -1204,7 +1235,7 @@ impl Live {
                     position: cursor,
                     focus_overlay: *focus_overlay,
                 })];
-                self.deliver(app, dispatch::shortcut_requests(events));
+                self.deliver(app, dispatch::shortcut_requests(events, elapsed_ms));
                 self.after_press(app, entry, cursor);
                 self.sync_registration();
                 return;
@@ -1232,12 +1263,15 @@ impl Live {
                 },
             )
         };
+        if let Some(error) = self.keys.take_failure() {
+            return self.warn(error);
+        }
         if matches!(entry.action, Action::CopyItem { .. }) {
-            self.pending_copy = Some((entry.clone(), cursor));
+            self.pending_copy = Some((entry.clone(), cursor, elapsed_ms));
             self.handle.wake();
             return;
         }
-        self.deliver(app, dispatch::shortcut_requests(events));
+        self.deliver(app, dispatch::shortcut_requests(events, elapsed_ms));
         self.after_press(app, entry, cursor);
         // `focus-overlay` may have taken the focus from the game.
         self.sync_registration();
@@ -1301,7 +1335,7 @@ impl Live {
             dispatch::Request::StashSearch(text) => self.stash_search(&text),
             dispatch::Request::PriceCheck(text) => app.open_price_check(self, &text),
             dispatch::Request::ItemCheck { text, action } => app.open_item_check(self, &text, action),
-            dispatch::Request::WidgetAction(target) => app.widget_action(self, &target),
+            dispatch::Request::WidgetAction { target, elapsed_ms } => app.widget_action(self, &target, elapsed_ms),
             dispatch::Request::ShowWidget(wm_id) => app.open_widget(self, wm_id),
             dispatch::Request::Unsupported(what) => self.warn(format!("not wired yet: {what}")),
         }
@@ -1327,6 +1361,9 @@ impl Live {
                 show_mods_key: &show_mods,
             },
         );
+        if let Some(error) = self.keys.take_failure() {
+            self.warn(error);
+        }
         self.sync_registration();
     }
 
@@ -1562,7 +1599,7 @@ impl Live {
         changed |= self.poll_mouse();
         changed |= self.poll_keyboard();
         if let Some(result) = self.shortcuts.clipboard_mut().poll_capture(&mut *self.clipboard, LiveClock.now())
-            && let Some((entry, cursor)) = self.pending_copy.take()
+            && let Some((entry, cursor, elapsed_ms)) = self.pending_copy.take()
             && let Ok(text) = result
         {
             if let Some(event) = Shortcuts::finish_copy(
@@ -1575,7 +1612,7 @@ impl Live {
                     handle: &mut OverlayPanel::new(Arc::clone(&self.panel)),
                 },
             ) {
-                self.deliver(app, dispatch::shortcut_requests(vec![event]));
+                self.deliver(app, dispatch::shortcut_requests(vec![event], elapsed_ms));
             }
             self.after_press(app, &entry, cursor);
             self.sync_registration();
@@ -1626,7 +1663,6 @@ impl Live {
             changed = true;
             self.deliver(app, requests);
         }
-        self.save_widget_config(app);
 
         // Save or Cancel closes the settings window; either way the app re-reads its config so
         // the next hotkey press uses what the file now says, and the settings widget goes back
@@ -1634,10 +1670,11 @@ impl Live {
         let settings_open = app.settings.as_ref().is_some_and(|settings| settings.open);
         if self.settings_state.was_open && !settings_open {
             app.hide_settings_widget();
-            self.reload_config();
+            self.reload_config(app);
             changed = true;
         }
         self.settings_state.was_open = settings_open;
+        self.save_widget_config(app);
 
         self.drain_overlay_events(app);
         self.sync_window(app, tx);
@@ -2002,8 +2039,8 @@ impl App {
     }
 
     /// A global hotkey fired: one press, one action, as upstream's `Shortcuts.press`.
-    fn on_hotkey(&mut self, entry: &ShortcutAction) {
-        self.with_live(|app, live| live.press(app, entry));
+    fn on_hotkey(&mut self, entry: &ShortcutAction, clock: f64) {
+        self.with_live(|app, live| live.press(app, entry, f64_to_u64((clock * 1000.0).round())));
     }
 
     /// `AppSpec::on_focus`: whether the overlay window itself has the focus. The library's
@@ -2221,8 +2258,7 @@ impl App {
 
     /// `MAIN->CLIENT::widget-action`: a widget's hotkey (the delve grid's toggle, a timer's
     /// play/pause).
-    fn widget_action(&mut self, live: &mut Live, target: &str) {
-        let now = u64_to_f64(crate::trade::now(Mode::Live));
+    fn widget_action(&mut self, live: &mut Live, target: &str, elapsed_ms: u64) {
         let config = live.startup.config.clone();
         let overlay = self.widgets.get_or_insert_with(|| widgets::Overlay::live(live.game, &config));
         // A timer's own state has to exist before its toggle (the target names its `wmId`).
@@ -2231,7 +2267,7 @@ impl App {
         {
             overlay.focus(wm_id, Mode::Live);
         }
-        overlay.widget_action(target, now);
+        overlay.widget_action(target, u64_to_f64(elapsed_ms));
         // The widget whose type the target names is drawn at its own anchor; the overlay draws
         // it among the others, so it only needs to be on top.
         let wm_type = target.split(':').next().unwrap_or(target);
@@ -2331,6 +2367,15 @@ impl App {
                 check.apply_price_overviews(&overviews);
             }
         }
+    }
+}
+
+/// The `widgets` array of a config, or an empty list when it holds another shape.
+fn widget_list(config: &Value) -> &[Value] {
+    let Value::Object(config) = config else { return &[] };
+    match config.get("widgets") {
+        Some(Value::Array(list)) => list,
+        _ => &[],
     }
 }
 
@@ -2594,11 +2639,13 @@ impl OverlayHandle for OverlayPanel {
         }
     }
 
-    fn focus_game(&mut self) {
-        let Some(game) = self.panel.game.lock().ok().and_then(|game| *game) else { return };
-        if !window::focus_window(game) && cfg!(target_os = "windows") {
+    fn focus_game(&mut self) -> bool {
+        let Some(game) = self.panel.game.lock().ok().and_then(|game| *game) else { return false };
+        let focused = window::focus_window(game);
+        if !focused && cfg!(target_os = "windows") {
             wraex_platform::log!("wraex: could not give the game's window its focus back");
         }
+        focused
     }
 
     fn is_visible(&self) -> bool {

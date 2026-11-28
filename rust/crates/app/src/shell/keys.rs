@@ -48,11 +48,16 @@ pub struct OSSender {
     /// The game's window is followed, so hotkeys only exist while it is focused
     /// ([`OSSender::set_game_focus_tracking`]).
     game_focus_tracking: bool,
+    failure: Option<String>,
     #[cfg(target_os = "macos")]
     flags: u64,
 }
 
 impl OSSender {
+    pub const fn take_failure(&mut self) -> Option<String> {
+        self.failure.take()
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -366,65 +371,9 @@ mod platform {
 
 #[cfg(target_os = "windows")]
 mod platform {
-    #![expect(
-        unsafe_code,
-        reason = "`SendInput` and `GetCursorPos` are user32 calls: Win32 has no safe wrapper here, \
-                  and the structs are the SDK's `INPUT` layout"
-    )]
+    #![expect(unsafe_code, reason = "`GetCursorPos` is a user32 call: Win32 has no safe wrapper here")]
 
     use super::OSSender;
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct KeybdInput {
-        virtual_key: u16,
-        scan_code: u16,
-        flags: u32,
-        time: u32,
-        extra_info: usize,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct MouseInput {
-        dx: i32,
-        dy: i32,
-        mouse_data: u32,
-        flags: u32,
-        time: u32,
-        extra_info: usize,
-    }
-
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct HardwareInput {
-        message: u32,
-        param_low: u16,
-        param_high: u16,
-    }
-
-    #[repr(C)]
-    union InputUnion {
-        key: KeybdInput,
-        mouse: MouseInput,
-        hardware: HardwareInput,
-    }
-
-    #[repr(C)]
-    struct Input {
-        kind: u32,
-        data: InputUnion,
-    }
-
-    const INPUT_KEYBOARD: u32 = 1;
-    const KEY_UP: u32 = 0x0002;
-    /// Arrows, Home/End, Insert/Delete and the like are "extended" keys.
-    const EXTENDED: u32 = 0x0001;
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32;
-    }
 
     /// The virtual-key code for one of upstream's names (`KeyToCode` is exactly Windows'
     /// `VK_*` table), plus whether the key is an extended one.
@@ -456,30 +405,17 @@ mod platform {
         Some((code, extended))
     }
 
-    /// One `SendInput` of a keyboard event with `flags` (`KEY_UP` for the release).
-    fn send(virtual_key: u16, flags: u32) {
-        let input = Input {
-            kind: INPUT_KEYBOARD,
-            data: InputUnion { key: KeybdInput { virtual_key, scan_code: 0, flags, time: 0, extra_info: 0 } },
-        };
-        // `INPUT` is 40 bytes at most: the fallback never happens.
-        let size = i32::try_from(std::mem::size_of::<Input>()).unwrap_or(i32::MAX);
-        // SAFETY: `input` is a live, fully initialised `INPUT` of the size reported.
-        unsafe {
-            SendInput(1, &raw const input, size);
-        }
-    }
-
-    pub(super) fn key(_sender: &mut OSSender, name: &str, down: bool) {
-        let Some((virtual_key, extended)) = virtual_key(name) else {
-            wraex_platform::log!("wraex: cannot synthesize the key `{name}`");
+    pub(super) fn key(sender: &mut OSSender, name: &str, down: bool) {
+        if down && sender.failure.is_some() {
             return;
-        };
-        let mut flags = if down { 0 } else { KEY_UP };
-        if extended {
-            flags |= EXTENDED;
         }
-        send(virtual_key, flags);
+        let result = virtual_key(name).ok_or_else(|| format!("unknown key {name}")).and_then(|(vk, extended)| {
+            wraex_platform::keyboard::send_key(vk, extended, down)
+                .map_err(|error| format!("sending {name} failed: {error}"))
+        });
+        if let Err(error) = result {
+            sender.failure.get_or_insert(error);
+        }
     }
 
     /// `GetCursorPos`: the cursor in physical desktop pixels.
