@@ -853,6 +853,20 @@ fn account_status(online: Option<&Value>) -> AccountStatus {
     }
 }
 
+impl PricingResult {
+    /// Recalculate the display amount when newer exchange rates reach the price check.
+    pub fn normalize_price(&mut self, data: &Data, prices: &mut crate::prices::Prices) {
+        let query = currency_details_id(data, &self.price_currency);
+        let converted = prices.cached_currency_by_query(&query, self.price_amount);
+        self.normalized_price = converted.map(|n| crate::prices::display_rounding(n.min, false, false));
+        self.normalized_price_currency = if converted.is_some_and(|n| n.currency == "div") {
+            Some(crate::prices::div_currency())
+        } else {
+            prices.selected_core_currency().cloned()
+        };
+    }
+}
+
 /// `requestResults`' rows, for the user's `account_name` at `now`. A display
 /// item that fails to build is left out, as upstream logs and skips it.
 pub fn pricing_results(
@@ -885,14 +899,6 @@ pub fn pricing_results(
             let amount = price.and_then(|p| p.amount);
             let currency = currency.unwrap_or_else(|| "no price".to_owned());
 
-            let query = currency_details_id(d, &currency);
-            let normalized = prices.cached_currency_by_query(&query, amount.unwrap_or(0.0));
-            let normalized_price_currency = if normalized.is_some_and(|n| n.currency == "div") {
-                Some(crate::prices::div_currency())
-            } else {
-                prices.selected_core_currency().cloned()
-            };
-
             // `gemSockets.length`, else the fewest of the socketed items'.
             let len = |v: Option<&Vec<Value>>| v.map(Vec::len);
             let gem_sockets = len(item.gem_sockets.as_ref()).filter(|&n| n > 0).or_else(|| {
@@ -900,7 +906,7 @@ pub fn pricing_results(
                 socketed.iter().filter_map(|s| len(s.gem_sockets.as_ref())).min()
             });
 
-            PricingResult {
+            let mut row = PricingResult {
                 id: result.id.clone(),
                 item_level: property(item, 78).map_or_else(|| text(item.ilvl.as_ref()), |v| text(Some(&v))),
                 stack_size: item.stack_size.clone(),
@@ -916,8 +922,8 @@ pub fn pricing_results(
                 price_amount: amount.unwrap_or(0.0),
                 price_currency: currency,
                 price_currency_rank: rank,
-                normalized_price: normalized.map(|n| crate::prices::display_rounding(n.min, false, false)),
-                normalized_price_currency,
+                normalized_price: None,
+                normalized_price_currency: None,
                 is_mine: account.name.as_deref() == Some(account_name),
                 has_note: item.note.is_some(),
                 is_instant_buyout: listing.fee.is_some(),
@@ -927,7 +933,9 @@ pub fn pricing_results(
                 display_item: display_item(d, result).ok(),
                 in_demand: listing.in_demand.clone(),
                 gone: result.gone.clone(),
-            }
+            };
+            row.normalize_price(d, prices);
+            row
         })
         .collect()
 }

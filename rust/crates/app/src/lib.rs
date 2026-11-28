@@ -18,6 +18,7 @@
 
 pub mod client_log;
 mod instance;
+mod market_cache;
 pub mod poe1;
 pub mod poe2;
 pub mod replay;
@@ -411,18 +412,38 @@ impl App {
         {
             widget.set_wants(widgets::Wants::Hide);
         }
+        let market = self.shell().and_then(shell::Live::market);
+        let league = self.live.as_ref().map(|live| live.league.as_str());
+        let config = self.live.as_ref().map_or(&serde_json::Value::Null, |live| &live.startup.config);
         match picked {
             widgets::item_search::Picked::Poe1(item) => {
                 self.game = GameId::Poe1;
-                self.price_check = PriceCheck::with_item(*item, self.mode, Arc::clone(&self.price_check.trade.client));
+                self.price_check = PriceCheck::with_item(
+                    *item,
+                    self.mode,
+                    league.unwrap_or(&self.price_check.league),
+                    Arc::clone(&self.price_check.trade.client),
+                    config,
+                );
+                self.price_check.prices.queue_selected(market.as_ref(), false);
                 if let Some(waker) = &self.waker {
                     self.price_check.set_waker(Arc::clone(waker));
                 }
             }
             widgets::item_search::Picked::Poe2(item) => {
                 self.game = GameId::Poe2;
-                self.poe2 =
-                    Some(poe2::price_check::PriceCheck::with_item(*item, self.mode, self.poe2_client(self.mode)));
+                self.poe2 = Some(poe2::price_check::PriceCheck::with_item(
+                    *item,
+                    self.mode,
+                    league.unwrap_or_else(|| {
+                        self.poe2.as_ref().map_or(poe2::price_check::DEFAULT_LEAGUE, |check| check.league.as_str())
+                    }),
+                    self.poe2_client(self.mode),
+                    config,
+                ));
+                if let Some(check) = self.poe2.as_mut() {
+                    check.market = market;
+                }
                 self.attach_waker();
             }
         }

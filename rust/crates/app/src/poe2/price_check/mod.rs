@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use rune::{Latest, TextEdit, Waker};
+use serde::{Deserialize, Deserializer};
 use wraex_core::Rarity;
 use wraex_game::ParseError;
 use wraex_poe2::data::{Data, TradeData, source};
@@ -57,12 +58,29 @@ pub fn data(mode: Mode) -> &'static Data {
     static LIVE: OnceLock<Data> = OnceLock::new();
     match mode {
         Mode::Replay => REPLAY.get_or_init(|| load_with(Some(recorded_trade_data()))),
-        Mode::Live => LIVE.get_or_init(|| {
-            let trade = live_trade_data()
-                .inspect_err(|error| wraex_platform::log!("wraex: fetching the trade site's data failed ({error})"))
-                .ok();
-            load_with(trade)
-        }),
+        Mode::Live => {
+            static STARTED: std::sync::Once = std::sync::Once::new();
+            let data = LIVE.get_or_init(|| load_with(None));
+            STARTED.call_once(|| {
+                std::thread::spawn(move || {
+                    fetch_until_ready(data, live_trade_data, || std::thread::sleep(std::time::Duration::from_secs(60)));
+                });
+            });
+            data
+        }
+    }
+}
+
+fn fetch_until_ready(data: &Data, fetch: impl Fn() -> Result<TradeData, String>, retry: impl Fn()) {
+    loop {
+        match fetch() {
+            Ok(trade) => {
+                data.install_trade_data(trade);
+                return;
+            }
+            Err(error) => wraex_platform::log!("wraex: fetching trade metadata failed: {error}"),
+        }
+        retry();
     }
 }
 
@@ -140,6 +158,58 @@ pub fn preset_options_for(league: &str) -> CreatePresetsOptions {
 
 /// A poe.ninja overview: its kind (one of [`wraex_poe2::prices::NINJA_TYPES`]) and the body.
 pub type Overview = (&'static str, String);
+
+/// The `price-check` widget's settings the window reads (`PriceCheckWidget.initInstance`), each
+/// leniently: a value of another JSON type is the fallback the old `?.field` reads gave.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WidgetConfig {
+    /// `searchStatRange`.
+    #[serde(default, deserialize_with = "lenient")]
+    search_stat_range: Option<f64>,
+    /// `activateStockFilter`.
+    #[serde(default, deserialize_with = "lenient")]
+    activate_stock_filter: Option<bool>,
+    /// `collapseListings`.
+    #[serde(default, deserialize_with = "lenient")]
+    collapse_listings: Option<String>,
+    /// `defaultAllSelected`.
+    #[serde(default, deserialize_with = "lenient")]
+    default_all_selected: Option<bool>,
+    /// `apiLatencySeconds`.
+    #[serde(default, deserialize_with = "lenient")]
+    api_latency_seconds: Option<f64>,
+}
+
+impl WidgetConfig {
+    /// The `price-check` widget of `config`, or the defaults when the config does not list one.
+    fn read(config: &serde_json::Value) -> Self {
+        crate::settings::widget(config, "price-check")
+            .and_then(|widget| Self::deserialize(widget).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// One config field read as upstream reads it: a value of another JSON type is the same as a
+/// missing one, and the other fields of the same view still read.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let value: serde_json::Value = Deserialize::deserialize(deserializer)?;
+    Ok(T::deserialize(value).ok())
+}
+
+/// What a window is built from besides the item: the league it prices in, the client its
+/// requests go through, the settings its filters read and the poe.ninja overviews it opens with.
+pub(crate) struct BuildRequest<'a> {
+    pub(crate) mode: Mode,
+    pub(crate) league: &'a str,
+    pub(crate) client: crate::trade::Shared,
+    pub(crate) config: &'a serde_json::Value,
+    pub(crate) overviews: &'a [Overview],
+}
 
 /// The price-check widget's state.
 ///
@@ -219,30 +289,45 @@ impl PriceCheck {
 
     /// [`PriceCheck::with_mode`] in the league the app selected from the trade site's list.
     pub fn with_mode_league(text: &str, mode: Mode, league: &str) -> Self {
-        Self::with_client(text, mode, league, Self::new_client(mode))
+        Self::with_client(
+            text,
+            BuildRequest {
+                mode,
+                league,
+                client: Self::new_client(mode),
+                config: &serde_json::Value::Null,
+                overviews: &[],
+            },
+        )
     }
 
     pub(crate) fn new_client(mode: Mode) -> crate::trade::Shared {
         crate::trade::shared_site(mode, TRADE_HOST, Site::Poe2, API_LATENCY_SECONDS)
     }
 
-    pub(crate) fn with_client(text: &str, mode: Mode, league: &str, client: crate::trade::Shared) -> Self {
+    pub(crate) fn with_client(text: &str, request: BuildRequest<'_>) -> Self {
         // Item art follows the window's switch: a live window fetches from the CDN, a
         // replay reads the screenshot harness's recordings.
-        crate::ui::art::set_mode(mode);
-        let data = data(mode);
+        crate::ui::art::set_mode(request.mode);
+        let data = data(request.mode);
         let item = parse_clipboard(data, text).map_err(|fail| ParseError::Rejected { key: fail.0 });
-        Self::build(text.to_owned(), item, mode, league, client)
+        Self::build(text.to_owned(), item, request)
     }
 
     /// `MAIN->CLIENT::item-text` with the item already parsed: what the item search sends when
     /// one of its picked entries is pressed (`WidgetItemSearch.vue`'s `starredItemClick`, which
     /// builds a `createVirtualItem` and `Host.selfDispatch`es it). `parseClipboard` is skipped;
     /// the text is the virtual item's own `rawText`.
-    pub(crate) fn with_item(item: Item, mode: Mode, client: crate::trade::Shared) -> Self {
+    pub(crate) fn with_item(
+        item: Item,
+        mode: Mode,
+        league: &str,
+        client: crate::trade::Shared,
+        config: &serde_json::Value,
+    ) -> Self {
         crate::ui::art::set_mode(mode);
         let text = item.raw_text.clone();
-        Self::build(text, Ok(item), mode, DEFAULT_LEAGUE, client)
+        Self::build(text, Ok(item), BuildRequest { mode, league, client, config, overviews: &[] })
     }
 
     /// A window with no item: the live app's idle state before a hotkey brings one. Nothing is
@@ -252,21 +337,30 @@ impl PriceCheck {
         Self::build(
             String::new(),
             Err(ParseError::Rejected { key: "no item".into() }),
-            mode,
-            league,
-            Self::new_client(mode),
+            BuildRequest {
+                mode,
+                league,
+                client: Self::new_client(mode),
+                config: &serde_json::Value::Null,
+                overviews: &[],
+            },
         )
     }
 
     /// The window over a parsed item, whatever produced it.
-    fn build(
-        text: String,
-        item: Result<Item, ParseError>,
-        mode: Mode,
-        league: &str,
-        client: crate::trade::Shared,
-    ) -> Self {
-        let presets = item.as_ref().ok().map(|item| create_presets(data(mode), item, &preset_options_for(league)));
+    fn build(text: String, item: Result<Item, ParseError>, request: BuildRequest<'_>) -> Self {
+        let BuildRequest { mode, league, client, config, overviews } = request;
+        let widget = WidgetConfig::read(config);
+        let mut options = preset_options_for(league);
+        options.search_stat_range = widget.search_stat_range.unwrap_or(options.search_stat_range);
+        options.filters.activate_stock_filter = widget.activate_stock_filter.unwrap_or(false);
+        if let Some(collapse) = widget.collapse_listings {
+            options.filters.collapse_listings = collapse;
+        }
+        options.filters.use_en =
+            (config["language"] == "cmn-Hant" && config["realm"] == "pc-ggg") || config["preferredTradeSite"] == "www";
+        options.default_all_selected = widget.default_all_selected.unwrap_or(false);
+        let presets = item.as_ref().ok().map(|item| create_presets(data(mode), item, &options));
         let do_search = match (&item, &presets) {
             (Ok(item), Some(Ok(presets))) => initial_do_search(item, presets),
             _ => false,
@@ -301,6 +395,8 @@ impl PriceCheck {
         {
             "online".clone_into(&mut filters.trade.listing_type);
         }
+        check.trade.latency = widget.api_latency_seconds.unwrap_or(API_LATENCY_SECONDS);
+        check.apply_price_overviews(overviews);
         check.sync_inputs();
         // `CheckedItem.vue`'s `watch(..., { immediate: true })` starts the search the
         // reference makes by itself (a unique, a trial coin, ...).
@@ -332,12 +428,22 @@ impl PriceCheck {
         let overviews: Vec<(&str, &str)> = overviews.iter().map(|(kind, body)| (*kind, body.as_str())).collect();
         let now = crate::trade::now(self.mode);
         self.prices.loaded(data(self.mode), &overviews, now);
+        self.normalize_rows();
+    }
+
+    fn normalize_rows(&mut self) {
+        for row in &mut self.trade.rows {
+            row.normalize_price(data(self.mode), &mut self.prices);
+        }
     }
 
     /// `AppSpec::poll`: applies a landed search or price answer and the blur rule; true
     /// when something changed.
     pub fn poll(&mut self) -> bool {
         let landed = self.trade.poll();
+        if landed && self.prices_requested {
+            self.normalize_rows();
+        }
         let priced = self.poll_prices();
         let blurred = self.sync_input_focus();
         landed || priced || blurred
@@ -360,12 +466,7 @@ impl PriceCheck {
             return false;
         };
         match answer {
-            Ok(overviews) => {
-                let overviews: Vec<(&str, &str)> =
-                    overviews.iter().map(|(kind, body)| (*kind, body.as_str())).collect();
-                let now = crate::trade::now(self.mode);
-                self.prices.loaded(data(self.mode), &overviews, now);
-            }
+            Ok(overviews) => self.apply_price_overviews(&overviews),
             Err(error) => wraex_platform::log!("wraex: fetching poe.ninja prices failed: {error}"),
         }
         true
@@ -476,7 +577,7 @@ impl PriceCheck {
                 self.trade.lazy_request = None;
                 let request =
                     create_trade_request(data(self.mode), &filters, &stats, &item).map_err(|error| error.to_string());
-                trade::Query::Trade { league, request, prices: self.prices.clone() }
+                trade::Query::Trade { league, request: request.map(Box::new), prices: self.prices.clone() }
             }
             Api::Bulk => {
                 // `CheckedItem.vue` forces online listings before a bulk search.
@@ -484,9 +585,8 @@ impl PriceCheck {
                 "online".clone_into(&mut filters.trade.listing_type);
                 let ref_name = item.info().ref_name.clone().unwrap_or_default();
                 let request = create_bulk_request(&filters, &item, optimistic_have(&ref_name));
-                self.trade.lazy_request =
-                    Some(trade::LazyBulk { league: league.clone(), filters, item, prices: self.prices.clone() });
-                trade::Query::Bulk { league, request, prices: self.prices.clone() }
+                self.trade.lazy_request = Some(trade::LazyBulk { league: league.clone(), filters, item });
+                trade::Query::Bulk { league, request }
             }
         };
         self.trade.begin(query);
@@ -1046,5 +1146,37 @@ mod tests {
         check.set_listing_type("any");
         assert!(check.do_search, "the trade option change re-searched");
         assert!(!check.trade.rows.is_empty() || check.trade.error.is_some(), "a new request went out");
+    }
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+
+    #[test]
+    fn local_data_remains_readable_while_a_failed_fetch_retries() {
+        let data = load_with(None);
+        let (failed, wait_for_failure) = std::sync::mpsc::channel();
+        let (resume, wait_for_resume) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let data = &data;
+            scope.spawn(move || {
+                let attempts = std::cell::Cell::new(0);
+                fetch_until_ready(
+                    data,
+                    || {
+                        if attempts.replace(1) == 0 { Err("offline".into()) } else { Ok(recorded_trade_data()) }
+                    },
+                    || {
+                        failed.send(()).unwrap();
+                        wait_for_resume.recv().unwrap();
+                    },
+                );
+            });
+            wait_for_failure.recv().unwrap();
+            assert!(data.trade().is_none());
+            resume.send(()).unwrap();
+        });
+        assert!(data.trade().is_some());
     }
 }

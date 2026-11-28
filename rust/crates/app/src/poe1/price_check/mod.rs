@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use rune::{TextEdit, Waker};
+use serde::{Deserialize, Deserializer};
 use wraex_core::Rarity;
 use wraex_game::ParseError;
 use wraex_poe1::data::{Data, source};
@@ -81,6 +82,69 @@ pub fn preset_options_for(league: &str) -> CreatePresetsOptions {
         },
         search_stat_range: 10.0,
     }
+}
+
+/// The `price-check` widget's settings the window reads (`PriceCheckWidget.initInstance`), each
+/// leniently: a value of another JSON type is the fallback the old `?.field` reads gave.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WidgetConfig {
+    /// `searchStatRange`.
+    #[serde(default, deserialize_with = "lenient")]
+    search_stat_range: Option<f64>,
+    /// `activateStockFilter`.
+    #[serde(default, deserialize_with = "lenient")]
+    activate_stock_filter: Option<bool>,
+    /// `collapseListings`.
+    #[serde(default, deserialize_with = "lenient")]
+    collapse_listings: Option<String>,
+    /// `merchantOnly`.
+    #[serde(default, deserialize_with = "lenient")]
+    merchant_only: Option<bool>,
+    /// `defaultCurrency`.
+    #[serde(default, deserialize_with = "lenient")]
+    default_currency: Option<String>,
+    /// `apiLatencySeconds`.
+    #[serde(default, deserialize_with = "lenient")]
+    api_latency_seconds: Option<f64>,
+}
+
+impl WidgetConfig {
+    /// The `price-check` widget of `config`, or the defaults when the config does not list one.
+    fn read(config: &serde_json::Value) -> Self {
+        crate::settings::widget(config, "price-check")
+            .and_then(|widget| Self::deserialize(widget).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// The config fields the window reads outside the widget (`AppConfig()`), each leniently.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigView {
+    /// `useIntlSite`.
+    #[serde(default, deserialize_with = "lenient")]
+    use_intl_site: Option<bool>,
+}
+
+/// One config field read as upstream reads it: a value of another JSON type is the same as a
+/// missing one, and the other fields of the same view still read.
+fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let value: serde_json::Value = Deserialize::deserialize(deserializer)?;
+    Ok(T::deserialize(value).ok())
+}
+
+/// What a window is built from besides the item: the league it prices in, the client its
+/// requests go through, and the settings its filters read.
+struct BuildRequest<'a> {
+    mode: Mode,
+    league: &'a str,
+    client: crate::trade::Shared,
+    config: &'a serde_json::Value,
 }
 
 /// The price-check widget's state.
@@ -151,30 +215,42 @@ impl PriceCheck {
 
     /// [`PriceCheck::with_mode`] in the league the app selected from the trade site's list.
     pub fn with_mode_league(text: &str, mode: Mode, league: &str) -> Self {
-        Self::with_client(text, mode, league, Self::new_client(mode))
+        Self::with_client(text, mode, league, Self::new_client(mode), &serde_json::Value::Null)
     }
 
     pub(crate) fn new_client(mode: Mode) -> crate::trade::Shared {
         crate::trade::shared(mode, TRADE_HOST, API_LATENCY_SECONDS)
     }
 
-    pub(crate) fn with_client(text: &str, mode: Mode, league: &str, client: crate::trade::Shared) -> Self {
+    pub(crate) fn with_client(
+        text: &str,
+        mode: Mode,
+        league: &str,
+        client: crate::trade::Shared,
+        config: &serde_json::Value,
+    ) -> Self {
         // Item art follows the window's switch: a live window fetches from the CDN, a
         // replay reads the screenshot harness's recordings.
         crate::ui::art::set_mode(mode);
         let data = data();
         let item = parse_clipboard(data, text).map_err(|fail| ParseError::Rejected { key: fail.0.into() });
-        Self::build(text.to_owned(), item, mode, league, client)
+        Self::build(text.to_owned(), item, BuildRequest { mode, league, client, config })
     }
 
     /// `MAIN->CLIENT::item-text` with the item already parsed: what the item search sends when
     /// one of its picked entries is pressed (`WidgetItemSearch.vue`'s `selectedItemClick`, which
     /// builds a `createVirtualItem` and `Host.selfDispatch`es it). `parseClipboard` is skipped;
     /// the text is the virtual item's own `rawText`.
-    pub(crate) fn with_item(item: Item, mode: Mode, client: crate::trade::Shared) -> Self {
+    pub(crate) fn with_item(
+        item: Item,
+        mode: Mode,
+        league: &str,
+        client: crate::trade::Shared,
+        config: &serde_json::Value,
+    ) -> Self {
         crate::ui::art::set_mode(mode);
         let text = item.raw_text.clone();
-        Self::build(text, Ok(item), mode, DEFAULT_LEAGUE, client)
+        Self::build(text, Ok(item), BuildRequest { mode, league, client, config })
     }
 
     /// A window with no item: the live app's idle state before a hotkey brings one. Nothing is
@@ -184,21 +260,24 @@ impl PriceCheck {
         Self::build(
             String::new(),
             Err(ParseError::Rejected { key: "no item".into() }),
-            mode,
-            league,
-            Self::new_client(mode),
+            BuildRequest { mode, league, client: Self::new_client(mode), config: &serde_json::Value::Null },
         )
     }
 
     /// The window over a parsed item, whatever produced it.
-    fn build(
-        text: String,
-        item: Result<Item, ParseError>,
-        mode: Mode,
-        league: &str,
-        client: crate::trade::Shared,
-    ) -> Self {
-        let presets = item.as_ref().ok().map(|item| create_presets(data(), item, &preset_options_for(league)));
+    fn build(text: String, item: Result<Item, ParseError>, request: BuildRequest<'_>) -> Self {
+        let BuildRequest { mode, league, client, config } = request;
+        let widget = WidgetConfig::read(config);
+        let mut options = preset_options_for(league);
+        options.search_stat_range = widget.search_stat_range.unwrap_or(options.search_stat_range);
+        options.filters.activate_stock_filter = widget.activate_stock_filter.unwrap_or(false);
+        if let Some(collapse) = widget.collapse_listings {
+            options.filters.collapse_listings = collapse;
+        }
+        options.filters.merchant_only = widget.merchant_only.unwrap_or(true);
+        options.filters.currency = widget.default_currency;
+        options.filters.use_en = ConfigView::deserialize(config).unwrap_or_default().use_intl_site.unwrap_or(false);
+        let presets = item.as_ref().ok().map(|item| create_presets(data(), item, &options));
         let do_search = match (&item, &presets) {
             (Ok(item), Some(Ok(presets))) => initial_do_search(item, presets),
             _ => false,
@@ -221,6 +300,7 @@ impl PriceCheck {
             source_hover: None,
             focused_field: None,
         };
+        check.trade.latency = widget.api_latency_seconds.unwrap_or(API_LATENCY_SECONDS);
         check.sync_inputs();
         // `PriceCheckWindow.vue`'s `if (item.value.isOk()) queuePricesFetch()`: the trend
         // row, the title bar's rate and the market ratio all need the prices.
