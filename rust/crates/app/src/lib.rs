@@ -613,11 +613,11 @@ const FIRST_SCENE: &str = "currency-divine-orb";
 /// The version the "update ready" About scene shows as downloaded.
 pub const READY_VERSION: &str = "0.2.0";
 
-/// The PoE1 corpus cases the reference screenshots render
-/// (`tools/golden/screens/cases.mjs`), plus a text that isn't an item and three cases that
-/// exercise the other kinds of filter row: a magic flask (explicit stats), a cluster jewel
-/// (enchant and hidden stats, two presets) and an anointed amulet (pseudo stats and the oil
-/// row).
+/// The PoE1 corpus cases the reference screenshots render (`tools/golden/screens/cases.mjs`).
+///
+/// Plus a text that isn't an item and three cases that exercise the other kinds of filter row:
+/// a magic flask (explicit stats), a cluster jewel (enchant and hidden stats, two presets) and
+/// an anointed amulet (pseudo stats and the oil row).
 pub const SCENES: &[Scene] = &[
     (FIRST_SCENE, |app| app.load(FIRST_SCENE)),
     // `tools/golden/screens/cases.mjs` marks these two `search: true`.
@@ -765,47 +765,56 @@ pub fn scene_size(scene: Option<&str>) -> (f32, f32) {
     }
 }
 
-/// Runs the app: a window, or a headless render with Rune's `--snap`/`--scene`/`--tree`.
-pub fn main() {
-    // The self-updater's two modes run before Rune parses anything, and touch no config,
-    // log, window or network (issue #3). `--self-test` is the smoke test of a freshly
-    // installed executable; `--install-update` is the helper copy that replaces the running
-    // app once it has quit.
-    let arguments: Vec<String> = std::env::args().skip(1).collect();
-    if arguments.iter().any(|arg| arg == "--self-test") {
-        let assets = wraex_core::assets::Assets::get();
-        match assets.path("poe1/icon.png") {
-            Some(icon) if icon.is_file() => {
-                println!("wraex {}: ok", env!("CARGO_PKG_VERSION"));
-                std::process::exit(0);
-            }
-            Some(icon) => {
-                eprintln!("wraex {}: missing {}", env!("CARGO_PKG_VERSION"), icon.display());
-                std::process::exit(1);
-            }
-            None => {
-                eprintln!("wraex {}: no assets directory", env!("CARGO_PKG_VERSION"));
-                std::process::exit(1);
-            }
+/// `--self-test`: the smoke test of a freshly installed executable, which checks that its
+/// assets came with it. Touches no config, log, window or network.
+fn self_test() -> std::process::ExitCode {
+    let assets = wraex_core::assets::Assets::get();
+    match assets.path("poe1/icon.png") {
+        Some(icon) if icon.is_file() => {
+            _ = writeln!(std::io::stdout(), "wraex {}: ok", env!("CARGO_PKG_VERSION"));
+            std::process::ExitCode::SUCCESS
+        }
+        Some(icon) => {
+            _ = writeln!(std::io::stderr(), "wraex {}: missing {}", env!("CARGO_PKG_VERSION"), icon.display());
+            std::process::ExitCode::FAILURE
+        }
+        None => {
+            _ = writeln!(std::io::stderr(), "wraex {}: no assets directory", env!("CARGO_PKG_VERSION"));
+            std::process::ExitCode::FAILURE
         }
     }
+}
+
+/// `--install-update`: the helper copy that replaces the running app once it has quit.
+/// Also before Rune parses anything, and touches no config, log, window or network.
+fn install_update(arguments: &[String]) -> std::process::ExitCode {
+    let Some(plan) = wraex_core::updates::install::parse_helper_args(arguments) else {
+        // A helper invoked without a complete plan is a bug, not an install.
+        return std::process::ExitCode::from(2);
+    };
+    match wraex_platform::updater::run_helper(&plan) {
+        wraex_core::updates::install::Outcome::Installed => std::process::ExitCode::SUCCESS,
+        wraex_core::updates::install::Outcome::RolledBack { reason } => {
+            _ = writeln!(std::io::stderr(), "wraex: update rolled back: {reason}");
+            std::process::ExitCode::FAILURE
+        }
+        wraex_core::updates::install::Outcome::NotStarted { reason } => {
+            _ = writeln!(std::io::stderr(), "wraex: update not started: {reason}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs the app: a window, or a headless render with Rune's `--snap`/`--scene`/`--tree`.
+pub fn main() -> std::process::ExitCode {
+    // The self-updater's two modes run before Rune parses anything: `--self-test` is the
+    // smoke test of a freshly installed executable; `--install-update` is the helper copy.
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if arguments.iter().any(|arg| arg == "--self-test") {
+        return self_test();
+    }
     if arguments.iter().any(|arg| arg == "--install-update") {
-        let code = match wraex_core::updates::install::parse_helper_args(&arguments) {
-            Some(plan) => match wraex_platform::updater::run_helper(&plan) {
-                wraex_core::updates::install::Outcome::Installed => 0,
-                wraex_core::updates::install::Outcome::RolledBack { reason } => {
-                    eprintln!("wraex: update rolled back: {reason}");
-                    1
-                }
-                wraex_core::updates::install::Outcome::NotStarted { reason } => {
-                    eprintln!("wraex: update not started: {reason}");
-                    1
-                }
-            },
-            // A helper invoked without a complete plan is a bug, not an install.
-            None => 2,
-        };
-        std::process::exit(code);
+        return install_update(&arguments);
     }
     // Read `--game` and `--scene` before the window exists: the game picks the config and the
     // data, and a settings scene is a window of its own size. Rune parses the same flags again
@@ -835,13 +844,13 @@ pub fn main() {
                 #[expect(clippy::use_debug, reason = "the startup message names the game variant, as its `Debug` does")]
                 let result = writeln!(std::io::stderr(), "wraex: {game:?} already has a live instance");
                 drop(result);
-                return;
+                return std::process::ExitCode::SUCCESS;
             }
             Err(error) => {
                 #[expect(clippy::use_debug, reason = "the startup message names the game variant, as its `Debug` does")]
                 let result = writeln!(std::io::stderr(), "wraex: cannot lock the {game:?} instance: {error}");
                 drop(result);
-                return;
+                return std::process::ExitCode::SUCCESS;
             }
         }
     } else {
@@ -862,7 +871,7 @@ pub fn main() {
     // scene, a snapshot, a scripted run — is the port's screenshot mode, unchanged.
     if live {
         shell::run(game);
-        return;
+        return std::process::ExitCode::SUCCESS;
     }
     let _ = game;
     let size = scene_size(args.scene.as_deref());
@@ -879,6 +888,7 @@ pub fn main() {
         min_size: Some(size),
         ..AppSpec::new("Wraex", size, App::default, view)
     });
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -1116,7 +1126,7 @@ mod tests {
 
         click(&mut runtime, "about-update-action");
         let settings = runtime.state.settings.as_ref().expect("the settings window");
-        assert!(settings.install_requested, "the button asks the shell to install");
+        assert!(settings.requests.install, "the button asks the shell to install");
         assert!(settings.open, "a scene cannot quit");
     }
 

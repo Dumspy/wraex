@@ -52,7 +52,7 @@ const RENAME_ATTEMPTS: u32 = 60;
 /// The pause between rename attempts.
 const RENAME_DELAY: Duration = Duration::from_millis(500);
 /// How long the silent setup may run before it is killed and treated as a failure.
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const INSTALL_TIMEOUT: Duration = Duration::from_mins(5);
 /// How long the new executable's `--self-test` may take.
 const SELF_TEST_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -389,7 +389,7 @@ mod tests {
         fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
             self.calls.borrow_mut().push(format!("rename {} -> {}", from.display(), to.display()));
             if self.rename_failures.get() > 0 {
-                self.rename_failures.set(self.rename_failures.get() - 1);
+                self.rename_failures.set(self.rename_failures.get().saturating_sub(1));
                 return Err(io::Error::other("in use"));
             }
             let mut existing = self.existing.borrow_mut();
@@ -429,10 +429,9 @@ mod tests {
 
         fn sha256(&self, path: &Path) -> io::Result<String> {
             self.calls.borrow_mut().push(format!("sha256 {}", path.display()));
-            match &*self.sha256.borrow() {
-                Some(digest) => Ok(digest.clone()),
-                None => Err(io::Error::other("unreadable")),
-            }
+            (*self.sha256.borrow())
+                .as_ref()
+                .map_or_else(|| Err(io::Error::other("unreadable")), |digest| Ok(digest.clone()))
         }
 
         fn run(&self, program: &Path, args: &[&str], _timeout: Duration) -> io::Result<Option<i32>> {
@@ -464,7 +463,7 @@ mod tests {
 
         fn sleep(&self, _duration: Duration) {
             self.calls.borrow_mut().push("sleep".to_owned());
-            self.sleeps.set(self.sleeps.get() + 1);
+            self.sleeps.set(self.sleeps.get().saturating_add(1));
         }
 
         fn log(&self, line: &str) {
@@ -530,7 +529,7 @@ mod tests {
         fake.add_install();
 
         assert_eq!(apply(&fake, &plan), Outcome::Installed);
-        assert!(fake.spawned().is_empty());
+        assert!(fake.spawned().is_empty(), "nothing is relaunched");
     }
 
     #[test]
@@ -604,7 +603,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(fake.has(&plan.install_dir.join(EXE)));
-        assert!(fake.spawned().is_empty());
+        assert!(fake.spawned().is_empty(), "nothing is relaunched");
     }
 
     #[test]
@@ -698,7 +697,7 @@ mod tests {
         }
         assert_eq!(fake.calls(), [format!("exists {}", plan.setup.display())]);
         assert!(fake.has(&plan.install_dir.join(EXE)));
-        assert!(fake.spawned().is_empty());
+        assert!(fake.spawned().is_empty(), "nothing is relaunched");
     }
 
     /// The setup waited in a user-writable folder between the download and the quit: a file
@@ -719,7 +718,7 @@ mod tests {
         assert!(!fake.has(&plan.setup), "the bad setup is deleted");
         assert!(fake.has(&plan.install_dir.join(EXE)), "the install is untouched");
         assert!(fake.calls().iter().all(|call| !call.starts_with("rename ") && !call.starts_with("run ")));
-        assert!(fake.spawned().is_empty());
+        assert!(fake.spawned().is_empty(), "nothing is relaunched");
     }
 
     /// A setup that cannot be read at all is as bad as a swapped one.
@@ -738,7 +737,7 @@ mod tests {
         }
         assert!(!fake.has(&plan.setup));
         assert!(fake.has(&plan.install_dir.join(EXE)));
-        assert!(fake.spawned().is_empty());
+        assert!(fake.spawned().is_empty(), "nothing is relaunched");
     }
 
     #[test]

@@ -1704,10 +1704,11 @@ impl Live {
         // The sidebar's "Quit" goes the tray's way, so a downloaded update installs on exit.
         let (install_requested, quit_requested) = match &mut app.settings {
             Some(settings) => {
-                if std::mem::take(&mut settings.check_requested) {
+                let requests = std::mem::take(&mut settings.requests);
+                if requests.check {
                     self.updates.check_now();
                 }
-                (std::mem::take(&mut settings.install_requested), std::mem::take(&mut settings.quit_requested))
+                (requests.install, requests.quit)
             }
             None => (false, false),
         };
@@ -2830,7 +2831,7 @@ pub fn run(game: GameId) {
     });
 
     spawn_startup_work(handle.clone(), game, configured_league, realm);
-    spawn_update_check(handle.clone());
+    spawn_update_check(&handle);
     app.run();
 }
 
@@ -2897,7 +2898,7 @@ fn spawn_startup_work(handle: AppHandle<App>, game: GameId, configured: Option<S
 /// The update worker: one check at launch, then one per [`updates::CHECK_INTERVAL_MS`] or when
 /// the About page asks. An installed Windows build downloads the setup as it checks; a
 /// portable copy (or a macOS one) only reports it.
-fn spawn_update_check(handle: AppHandle<App>) {
+fn spawn_update_check(handle: &AppHandle<App>) {
     let installed = cfg!(windows)
         && std::env::current_exe().ok().and_then(|exe| wraex_platform::updater::installed_dir(&exe)).is_some();
     let arguments: Vec<String> = std::env::args().skip(1).collect();

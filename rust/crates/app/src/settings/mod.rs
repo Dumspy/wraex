@@ -349,6 +349,19 @@ impl std::fmt::Debug for Check {
     }
 }
 
+/// The window's one-shot requests for the shell, each taken once by
+/// [`crate::shell::Live::poll`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Requests {
+    /// The About page's "Check now": the shell's worker does the check.
+    pub check: bool,
+    /// The About page's "Install now": hand the downloaded update to the helper and quit. A
+    /// scene only sets it.
+    pub install: bool,
+    /// The sidebar's "Quit": quit through the shell, which installs a downloaded update first.
+    pub quit: bool,
+}
+
 /// The settings window's state.
 #[derive(Debug)]
 pub struct Settings {
@@ -377,15 +390,8 @@ pub struct Settings {
     pub update: UpdateInfo,
     /// The update check running off the UI thread; its answer lands in [`Settings::poll`].
     check: Check,
-    /// The About page's "Check now" in a live window: the shell's worker does the check, and
-    /// [`crate::shell::Live::poll`] takes this once.
-    pub check_requested: bool,
-    /// The About page's "Install now": the shell hands the downloaded update to the helper and
-    /// quits ([`crate::shell::Live::poll`] takes this once). A scene only sets it.
-    pub install_requested: bool,
-    /// The sidebar's "Quit" in a live window: the shell quits through its own path, which
-    /// installs a downloaded update first ([`crate::shell::Live::poll`] takes this once).
-    pub quit_requested: bool,
+    /// The About page's buttons and the sidebar's Quit, for a live window's shell.
+    pub requests: Requests,
     /// `settings-maps`' area mods, read from the game data the first time the page shows.
     pub area_mods: Option<Vec<pages::maps::AreaMod>>,
     /// `settings-maps`' search text and Only-selected toggle (view state, not config).
@@ -412,9 +418,7 @@ impl Settings {
             mode,
             update: UpdateInfo::Initial,
             check: Check(Latest::default()),
-            check_requested: false,
-            install_requested: false,
-            quit_requested: false,
+            requests: Requests::default(),
             area_mods: None,
             maps_search: String::new(),
             maps_only_selected: false,
@@ -461,7 +465,7 @@ impl Settings {
     pub fn begin_update_check(&mut self) {
         self.update = UpdateInfo::CheckingForUpdate;
         match self.mode {
-            Mode::Live => self.check_requested = true,
+            Mode::Live => self.requests.check = true,
             Mode::Replay => {
                 let now = crate::trade::now(self.mode);
                 let mode = self.mode;

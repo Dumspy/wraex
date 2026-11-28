@@ -42,7 +42,7 @@ pub struct OsSystem {
 
 impl OsSystem {
     /// A system whose log also goes to `log_file` (`None` keeps it on stderr and the app log).
-    pub fn new(log_file: Option<PathBuf>) -> Self {
+    pub const fn new(log_file: Option<PathBuf>) -> Self {
         Self { log_file }
     }
 }
@@ -77,19 +77,20 @@ impl System for OsSystem {
             .stderr(Stdio::null())
             .spawn()?;
         let start = Instant::now();
-        loop {
+        let status = loop {
             if let Some(status) = child.try_wait()? {
-                // A process killed by a signal has no code; report it like any other abnormal
-                // exit instead of pretending it succeeded.
-                return Ok(Some(status.code().unwrap_or(-1)));
+                break status;
             }
             if start.elapsed() >= timeout {
-                let _ = child.kill();
-                let _ = child.wait();
+                _ = child.kill();
+                _ = child.wait();
                 return Ok(None);
             }
             thread::sleep(Duration::from_millis(100));
-        }
+        };
+        // A process killed by a signal has no code; report it like any other abnormal exit
+        // instead of pretending it succeeded.
+        Ok(Some(status.code().unwrap_or(-1)))
     }
 
     fn spawn(&self, program: &Path, args: &[&str]) -> io::Result<()> {
@@ -115,10 +116,10 @@ impl System for OsSystem {
         crate::log!("wraex updater: {line}");
         let Some(path) = &self.log_file else { return };
         if let Some(folder) = path.parent() {
-            let _ = fs::create_dir_all(folder);
+            _ = fs::create_dir_all(folder);
         }
         if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
+            _ = writeln!(file, "{line}");
         }
     }
 }
@@ -144,8 +145,10 @@ pub fn installed_dir(exe: &Path) -> Option<PathBuf> {
 }
 
 /// Copies the running executable to the updates directory as [`HELPER_EXE`] and starts it
-/// detached with `plan`'s arguments. The app exits right after, so the copy can replace the
-/// old executable once Windows lets go of it.
+/// detached with `plan`'s arguments.
+///
+/// The app exits right after, so the copy can replace the old executable once Windows lets
+/// go of it.
 pub fn start_helper(plan: &Plan) -> io::Result<()> {
     let dir = updates_dir().ok_or_else(|| io::Error::other("no updates directory"))?;
     fs::create_dir_all(&dir)?;
@@ -171,7 +174,7 @@ mod tests {
     /// previous run cannot interfere.
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wraex-updater-test-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("a temporary directory");
         dir
     }
@@ -186,7 +189,7 @@ mod tests {
         fs::write(dir.join("Uninstall.exe"), b"").expect("the uninstaller");
         assert_eq!(installed_dir(&exe), Some(dir.clone()));
 
-        let _ = fs::remove_dir_all(dir);
+        _ = fs::remove_dir_all(dir);
     }
 
     #[cfg(unix)]

@@ -58,9 +58,10 @@ pub enum MenuEntry {
     Separator,
 }
 
-/// The menu, `AppTray.ts`'s template order minus "Open in Browser". With a downloaded update
-/// the first entry says so and installs it on a restart; upstream shows that state only on the
-/// About page, so this entry is Wraex's own.
+/// The menu, `AppTray.ts`'s template order minus "Open in Browser".
+///
+/// With a downloaded update the first entry says so and installs it on a restart; upstream
+/// shows that state only on the About page, so this entry is Wraex's own.
 pub fn menu_items(update_ready: Option<&str>) -> Vec<MenuEntry> {
     let mut items = Vec::new();
     if let Some(version) = update_ready {

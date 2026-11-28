@@ -110,7 +110,7 @@ fn menu<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     }
 
     // `App.quit`: the tray's Quit action. A live window hands it to the shell, which installs a
-    // downloaded update on the way out (`Settings::quit_requested`); a scene quits at once.
+    // downloaded update on the way out (`Settings::requests`); a scene quits at once.
     column = column.child(
         row()
             .key("settings-quit")
@@ -127,7 +127,7 @@ fn menu<S: 'static>(settings: &Settings, project: Project<S>) -> El {
             .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
                 let settings = project(s);
                 match settings.mode {
-                    Mode::Live => settings.quit_requested = true,
+                    Mode::Live => settings.requests.quit = true,
                     Mode::Replay => tx.quit(),
                 }
             })

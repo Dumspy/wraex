@@ -198,9 +198,9 @@ fn check_now(settings: &mut Settings, _tx: &mut rune::Tx) {
 }
 
 /// The "Install now" button: `autoUpdater.quitAndInstall(false)`, which the shell runs from
-/// [`Settings::install_requested`]. A scene only sets the flag.
-fn install_now(settings: &mut Settings, _tx: &mut rune::Tx) {
-    settings.install_requested = true;
+/// [`Settings::requests`]. A scene only sets the flag.
+const fn install_now(settings: &mut Settings, _tx: &mut rune::Tx) {
+    settings.requests.install = true;
 }
 
 /// `openDownloadPage`: the Wraex releases page, for a copy that cannot install the update

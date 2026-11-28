@@ -61,7 +61,7 @@ impl Updates {
     /// The About page's "Check now": wake the sleeping worker, which checks straight away.
     pub fn check_now(&self) {
         if let Some(wake) = &self.wake {
-            let _ = wake.send(());
+            _ = wake.send(());
         }
     }
 
@@ -82,13 +82,14 @@ impl Updates {
             let transport = wraex_platform::http::HttpTransport::default();
             let source = GitHubReleases::new(&transport);
             loop {
-                let downloaded =
-                    cycle(&source, env!("CARGO_PKG_VERSION"), no_download, dir.as_deref(), now(), &mut |info| {
-                        if let Ok(mut latest) = worker.latest.lock() {
-                            *latest = Some(info.clone());
-                        }
-                        on_landed(info);
-                    });
+                let request =
+                    Request { current: env!("CARGO_PKG_VERSION"), no_download, dir: dir.as_deref(), now: now() };
+                let downloaded = cycle(&source, &request, &mut |info| {
+                    if let Ok(mut latest) = worker.latest.lock() {
+                        *latest = Some(info.clone());
+                    }
+                    on_landed(info);
+                });
                 if let Some(downloaded) = downloaded
                     && let Ok(mut ready) = worker.ready.lock()
                 {
@@ -116,25 +117,34 @@ pub fn check(transport: &impl Transport, no_download: Option<NoDownloadReason>) 
     updates::check(transport, now(), no_download)
 }
 
+/// One [`cycle`]'s inputs besides the source: the version to compare against, whether Wraex may
+/// install the update itself, where the setup goes, and the wall clock.
+#[derive(Debug, Clone, Copy)]
+pub struct Request<'a> {
+    pub current: &'a str,
+    pub no_download: Option<NoDownloadReason>,
+    pub dir: Option<&'a Path>,
+    pub now: u64,
+}
+
 /// One worker cycle: check, publish the answer, and download a newer release when Wraex may
-/// install it itself. Every state the About page shows goes through `publish`, in order; the
-/// verified download is returned for [`Updates::ready`] (and the next quit).
+/// install it itself.
+///
+/// Every state the About page shows goes through `publish`, in order; the verified download is
+/// returned for [`Updates::ready`] (and the next quit).
 ///
 /// A failed download publishes [`UpdateInfo::Error`]: upstream's `error` event covers the
 /// download too, so the page says the check did not work rather than claiming a download that
 /// will never arrive. An older download that is already `ready` stays as it is.
 pub fn cycle(
     source: &impl ReleaseSource,
-    current: &str,
-    no_download: Option<NoDownloadReason>,
-    dir: Option<&Path>,
-    now: u64,
+    request: &Request<'_>,
     publish: &mut dyn FnMut(UpdateInfo),
 ) -> Option<Downloaded> {
-    let (info, release) = updates::check_source(source, current, no_download, now);
+    let (info, release) = updates::check_source(source, request.current, request.no_download, request.now);
     let downloadable = matches!(&info, UpdateInfo::UpdateAvailable { no_download_reason: None, .. });
     publish(info);
-    let (Some(release), Some(dir)) = (release, dir) else { return None };
+    let (Some(release), Some(dir)) = (release, request.dir) else { return None };
     if !downloadable {
         return None;
     }
@@ -145,7 +155,7 @@ pub fn cycle(
         }
         Err(error) => {
             wraex_platform::log!("wraex: the update download failed: {error}");
-            publish(UpdateInfo::Error { checked_at: now });
+            publish(UpdateInfo::Error { checked_at: request.now });
             None
         }
     }
@@ -235,8 +245,17 @@ mod tests {
     /// The setup's bytes the fake release serves.
     const BYTES: &[u8] = b"the setup's bytes";
 
+    /// A test string's length as the release announces it.
+    fn bytes_len(bytes: &[u8]) -> u64 {
+        u64::try_from(bytes.len()).expect("a test string fits in u64")
+    }
+
     fn digest(bytes: &[u8]) -> String {
-        Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+        use std::fmt::Write as _;
+        Sha256::digest(bytes).iter().fold(String::new(), |mut text, byte| {
+            _ = write!(text, "{byte:02x}");
+            text
+        })
     }
 
     /// A release source answering from memory: the newest release, and the setup's bytes. No
@@ -267,9 +286,9 @@ mod tests {
         }
 
         fn download(&self, _: &Asset, sink: &mut dyn Write) -> Result<u64, String> {
-            self.downloads.set(self.downloads.get() + 1);
+            self.downloads.set(self.downloads.get().saturating_add(1));
             sink.write_all(&self.bytes).map_err(|error| error.to_string())?;
-            Ok(self.bytes.len() as u64)
+            Ok(bytes_len(&self.bytes))
         }
     }
 
@@ -281,7 +300,7 @@ mod tests {
             assets: vec![Asset {
                 name: download::setup_name(version, WINDOWS_TARGET),
                 url: "https://github.com/Dumspy/wraex/releases/download/v0.2.0/setup.exe".into(),
-                size: BYTES.len() as u64,
+                size: bytes_len(BYTES),
                 sha256,
             }],
         }
@@ -290,7 +309,7 @@ mod tests {
     /// A directory of this test's own under the temp dir; a rerun starts empty.
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wraex-updates-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
         dir
     }
 
@@ -301,7 +320,8 @@ mod tests {
         dir: Option<&Path>,
     ) -> (Vec<UpdateInfo>, Option<Downloaded>) {
         let mut published = Vec::new();
-        let downloaded = cycle(source, "0.1.0", no_download, dir, 42, &mut |info| published.push(info));
+        let request = Request { current: "0.1.0", no_download, dir, now: 42 };
+        let downloaded = cycle(source, &request, &mut |info| published.push(info));
         (published, downloaded)
     }
 
@@ -324,7 +344,7 @@ mod tests {
             ]
         );
         assert_eq!(source.downloads(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -366,7 +386,7 @@ mod tests {
         let files: Vec<_> =
             std::fs::read_dir(&dir).map(|entries| entries.flatten().map(|e| e.path()).collect()).unwrap_or_default();
         assert!(files.is_empty(), "the corrupt bytes are deleted: {files:?}");
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,7 +1,9 @@
-//! Where releases come from. electron-updater reads a provider (`publish:` in upstream's
-//! `electron-builder.yml`, GitHub for both references); Wraex puts the same question behind
-//! [`ReleaseSource`], so the check, the download and the tests do not care whether the
-//! releases live on GitHub, on another repository or on a static host.
+//! Where releases come from.
+//!
+//! electron-updater reads a provider (`publish:` in upstream's `electron-builder.yml`, GitHub
+//! for both references); Wraex puts the same question behind [`ReleaseSource`], so the check,
+//! the download and the tests do not care whether the releases live on GitHub, on another
+//! repository or on a static host.
 //!
 //! [`GitHubReleases`] is the real source: it reuses the update check's `/releases/latest`
 //! request ([`crate::updates::latest_release_request`]), so one [`Transport`] serves both
@@ -68,7 +70,7 @@ impl<T> std::fmt::Debug for GitHubReleases<'_, T> {
 
 impl<'a, T> GitHubReleases<'a, T> {
     /// Reads releases and files through `transport`.
-    pub fn new(transport: &'a T) -> Self {
+    pub const fn new(transport: &'a T) -> Self {
         Self { transport }
     }
 }
@@ -145,6 +147,7 @@ impl<T: Transport + Fetch> ReleaseSource for GitHubReleases<'_, T> {
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_macros, reason = "expected JSON written as literals")]
 mod tests {
     use std::cell::RefCell;
 
@@ -195,7 +198,7 @@ mod tests {
         fn fetch(&self, url: &str, sink: &mut dyn Write) -> Result<u64, String> {
             self.fetched.borrow_mut().push(url.to_owned());
             sink.write_all(&self.file).map_err(|error| error.to_string())?;
-            Ok(self.file.len() as u64)
+            Ok(u64::try_from(self.file.len()).expect("a test file fits in u64"))
         }
     }
 
@@ -247,7 +250,7 @@ mod tests {
         let github = FakeGitHub::new(200, json!({ "tag_name": "0.2.0" }).to_string());
         let release = GitHubReleases::new(&github).latest().expect("an answer").expect("a release");
         assert_eq!(release.version, "0.2.0");
-        assert!(release.assets.is_empty());
+        assert_eq!(release.assets, []);
     }
 
     #[test]

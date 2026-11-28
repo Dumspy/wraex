@@ -1,8 +1,9 @@
-//! The update check: upstream's `AppUpdater.ts` runs electron-updater, which checks
-//! for, downloads and installs the new version. Wraex splits that job in three pieces
-//! behind the [`source::ReleaseSource`] trait: [`check_source`] asks whether a newer
-//! release exists, [`download`] fetches its setup and verifies the release's SHA-256,
-//! and [`install`] runs the setup on quit with a rollback (Dumspy/wraex#3).
+//! The update check: upstream's `AppUpdater.ts` runs electron-updater.
+//!
+//! Wraex splits that job in three pieces behind the [`source::ReleaseSource`] trait:
+//! [`check_source`] asks whether a newer release exists, [`download`] fetches its setup and
+//! verifies the release's SHA-256, and [`install`] runs the setup on quit with a rollback
+//! (Dumspy/wraex#3).
 //!
 //! [`UpdateInfo`] mirrors the `UpdateInfo` union of `ipc/types.ts`; [`check`] is the
 //! notify-only path the settings page still uses, one request through the app's
@@ -24,8 +25,10 @@ use self::source::{Release, ReleaseSource};
 /// The update API's host. Not part of [`crate::trade::api::ALLOWED_HOSTS`].
 pub const UPDATE_HOST: &str = "api.github.com";
 
-/// The hosts a release asset download may start at. A `browser_download_url` is on
-/// `github.com`, which redirects to `release-assets.githubusercontent.com` or
+/// The hosts a release asset download may start at.
+///
+/// A `browser_download_url` is on `github.com`, which redirects to
+/// `release-assets.githubusercontent.com` or
 /// `objects.githubusercontent.com`; the transport follows that hop itself and checks the
 /// target against its asset hosts, and the SHA-256 still has to match the digest the
 /// release API announced. That catches a corrupt or swapped file, not a compromised
@@ -80,10 +83,12 @@ pub fn latest_release_request() -> HttpRequest {
     }
 }
 
-/// Why Wraex cannot download an update itself, if it cannot. `installed` is whether the app
-/// runs from an install directory: a portable copy (and any macOS build) cannot be replaced in
-/// place, which upstream reports before the flag, so `--no-updates` only matters to an
-/// installed app. Otherwise the answer is `None`: the download is Wraex's own job.
+/// Why Wraex cannot download an update itself, if it cannot.
+///
+/// `installed` is whether the app runs from an install directory: a portable copy (and any
+/// macOS build) cannot be replaced in place, which upstream reports before the flag, so
+/// `--no-updates` only matters to an installed app. Otherwise the answer is `None`: the
+/// download is Wraex's own job.
 pub fn no_download_reason(args: &[String], installed: bool) -> Option<NoDownloadReason> {
     if !installed {
         Some(NoDownloadReason::NotSupported)
@@ -185,9 +190,10 @@ pub fn check(transport: &impl Transport, now: Millis, no_download_reason: Option
     }
 }
 
-/// Checks through a [`ReleaseSource`] instead of a bare [`Transport`], and hands the
-/// [`Release`] back when it is newer: its assets are what [`download`] fetches. A source
-/// that cannot answer is an [`UpdateInfo::Error`], like a failed request; a version
+/// Checks through a [`ReleaseSource`] instead of a bare [`Transport`].
+///
+/// Hands the [`Release`] back when it is newer: its assets are what [`download`] fetches. A
+/// source that cannot answer is an [`UpdateInfo::Error`], like a failed request; a version
 /// semver cannot read is one too, and no release is offered then.
 pub fn check_source(
     source: &impl ReleaseSource,
@@ -363,7 +369,7 @@ mod tests {
         }
 
         fn download(&self, _: &source::Asset, _: &mut dyn std::io::Write) -> Result<u64, String> {
-            unreachable!("a check never downloads")
+            Err("a check never downloads".to_owned())
         }
     }
 

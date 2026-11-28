@@ -135,13 +135,15 @@ pub fn download(
 pub fn sha256_file(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
+    let mut buffer = vec![0u8; 64 * 1024];
     loop {
         let read = file.read(&mut buffer)?;
         if read == 0 {
             break;
         }
-        hasher.update(&buffer[..read]);
+        // `read` is a count from this buffer, so it can never pass its end.
+        let chunk = buffer.get(..read).ok_or_else(|| io::Error::other("read past the buffer"))?;
+        hasher.update(chunk);
     }
     Ok(hex(&hasher.finalize()))
 }
@@ -155,10 +157,13 @@ struct HashingFile {
 }
 
 impl Write for HashingFile {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let written = self.file.write(buffer)?;
-        self.hasher.update(&buffer[..written]);
-        self.written += written as u64;
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.file.write(buf)?;
+        // `written` is a count from this buffer, so it can never pass its end.
+        let chunk = buf.get(..written).ok_or_else(|| io::Error::other("wrote past the buffer"))?;
+        self.hasher.update(chunk);
+        let counted = u64::try_from(written).map_err(io::Error::other)?;
+        self.written = self.written.saturating_add(counted);
         Ok(written)
     }
 
@@ -169,6 +174,10 @@ impl Write for HashingFile {
 
 /// Removes earlier downloads from `dir`: another version's `*-setup.exe` and any leftover
 /// `.part`, but never `keep` (the file just written) and never another kind of file.
+#[expect(
+    clippy::case_sensitive_file_extension_comparisons,
+    reason = "the names compared are the ones Wraex writes; a user's `x.PART` or `X-Setup.exe` is not ours to delete"
+)]
 fn remove_stale(dir: &Path, keep: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
@@ -186,12 +195,16 @@ fn remove_stale(dir: &Path, keep: &Path) {
 /// Deletes `path`, ignoring a file that is already gone: the caller is already reporting
 /// the error that made the cleanup necessary.
 fn remove_if_present(path: &Path) {
-    let _ = std::fs::remove_file(path);
+    _ = std::fs::remove_file(path);
 }
 
 /// The digest as lower-case hex, which is how GitHub publishes it.
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        _ = write!(text, "{byte:02x}");
+        text
+    })
 }
 
 #[cfg(test)]
@@ -225,27 +238,32 @@ mod tests {
 
     impl ReleaseSource for FakeSource {
         fn latest(&self) -> Result<Option<Release>, String> {
-            unreachable!("the download tests never check for a release")
+            Ok(None)
         }
 
         fn download(&self, _: &Asset, sink: &mut dyn Write) -> Result<u64, String> {
-            self.downloads.set(self.downloads.get() + 1);
+            self.downloads.set(self.downloads.get().saturating_add(1));
             if let Some(error) = self.fail {
                 return Err(error.to_owned());
             }
             sink.write_all(&self.bytes).map_err(|error| error.to_string())?;
-            Ok(self.bytes.len() as u64)
+            Ok(bytes_len(&self.bytes))
         }
     }
 
     /// A directory of this test's own under the temp dir; a rerun starts empty.
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("wraex-download-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
         dir
     }
 
     const BYTES: &[u8] = b"the setup's bytes";
+
+    /// A test string's length as the release announces it.
+    fn bytes_len(bytes: &[u8]) -> u64 {
+        u64::try_from(bytes.len()).expect("a test string fits in u64")
+    }
 
     fn digest(bytes: &[u8]) -> String {
         hex(&Sha256::digest(bytes))
@@ -277,7 +295,7 @@ mod tests {
         let dir = temp_dir("happy");
         let source = FakeSource::serving(BYTES);
         let expected = digest(BYTES);
-        let release = release(asset(Some(expected.clone()), BYTES.len() as u64));
+        let release = release(asset(Some(expected.clone()), bytes_len(BYTES)));
 
         let downloaded = download(&source, &release, WINDOWS_TARGET, &dir).expect("the setup");
 
@@ -289,43 +307,43 @@ mod tests {
         assert_eq!(sha256_file(&downloaded.path).unwrap(), expected);
         assert_eq!(files(&dir), [release.assets[0].name.clone()], "the .part file is gone");
         assert_eq!(source.downloads(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_checksum_mismatch_leaves_nothing_behind() {
         let dir = temp_dir("checksum");
         let source = FakeSource::serving(BYTES);
-        let release = release(asset(Some("00".repeat(32)), BYTES.len() as u64));
+        let release = release(asset(Some("00".repeat(32)), bytes_len(BYTES)));
 
         let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
 
         assert!(matches!(error, DownloadError::ChecksumMismatch { .. }), "{error:?}");
         assert!(files(&dir).is_empty(), "no setup and no .part: {:?}", files(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_size_mismatch_is_refused() {
         let dir = temp_dir("size");
         let source = FakeSource::serving(BYTES);
-        let release = release(asset(Some(digest(BYTES)), BYTES.len() as u64 + 1));
+        let release = release(asset(Some(digest(BYTES)), bytes_len(BYTES).saturating_add(1)));
 
         let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
 
         assert!(
-            matches!(error, DownloadError::SizeMismatch { expected, actual } if expected == BYTES.len() as u64 + 1 && actual == BYTES.len() as u64),
+            matches!(error, DownloadError::SizeMismatch { expected, actual } if expected == bytes_len(BYTES).saturating_add(1) && actual == bytes_len(BYTES)),
             "{error:?}"
         );
         assert!(files(&dir).is_empty(), "the truncated file is deleted");
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_release_without_a_checksum_is_not_downloaded() {
         let dir = temp_dir("no-checksum");
         let source = FakeSource::serving(BYTES);
-        let release = release(asset(None, BYTES.len() as u64));
+        let release = release(asset(None, bytes_len(BYTES)));
 
         let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
 
@@ -356,14 +374,14 @@ mod tests {
         let name = setup_name("0.2.0", WINDOWS_TARGET);
         std::fs::write(dir.join(&name), BYTES).unwrap();
         let source = FakeSource::serving(b"a different file");
-        let release = release(asset(Some(expected.clone()), BYTES.len() as u64));
+        let release = release(asset(Some(expected.clone()), bytes_len(BYTES)));
 
         let downloaded = download(&source, &release, WINDOWS_TARGET, &dir).expect("the setup");
 
         assert_eq!(downloaded.sha256, expected);
         assert_eq!(source.downloads(), 0, "a verified file is not fetched again");
         assert_eq!(std::fs::read(&downloaded.path).unwrap(), BYTES);
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -373,14 +391,14 @@ mod tests {
         let name = setup_name("0.2.0", WINDOWS_TARGET);
         std::fs::write(dir.join(&name), b"half a setup").unwrap();
         let source = FakeSource::serving(BYTES);
-        let release = release(asset(Some(digest(BYTES)), BYTES.len() as u64));
+        let release = release(asset(Some(digest(BYTES)), bytes_len(BYTES)));
 
         download(&source, &release, WINDOWS_TARGET, &dir).expect("the setup");
 
         assert_eq!(source.downloads(), 1);
         assert_eq!(std::fs::read(dir.join(&name)).unwrap(), BYTES);
         assert_eq!(files(&dir), [name]);
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -394,7 +412,7 @@ mod tests {
         let notes = dir.join("notes.txt");
         std::fs::write(&notes, b"keep me").unwrap();
         let source = FakeSource::serving(BYTES);
-        let release = release(asset(Some(digest(BYTES)), BYTES.len() as u64));
+        let release = release(asset(Some(digest(BYTES)), bytes_len(BYTES)));
 
         let downloaded = download(&source, &release, WINDOWS_TARGET, &dir).expect("the setup");
 
@@ -402,20 +420,20 @@ mod tests {
         assert!(!leftover.exists(), "a stray .part is gone");
         assert!(notes.exists(), "another kind of file is left alone");
         assert!(downloaded.path.exists());
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_failed_download_cleans_up_its_part_file() {
         let dir = temp_dir("source-error");
         let source = FakeSource::failing("connection reset");
-        let release = release(asset(Some(digest(BYTES)), BYTES.len() as u64));
+        let release = release(asset(Some(digest(BYTES)), bytes_len(BYTES)));
 
         let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
 
         assert!(matches!(&error, DownloadError::Source(message) if message == "connection reset"), "{error:?}");
         assert!(files(&dir).is_empty(), "the .part file is deleted: {:?}", files(&dir));
-        let _ = std::fs::remove_dir_all(&dir);
+        _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
