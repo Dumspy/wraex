@@ -10,6 +10,22 @@ use super::*;
 use crate::App;
 use crate::theme;
 
+/// The `ultimatum` decisions in the settings window's working config.
+#[derive(Debug, Default, Deserialize)]
+struct UltimatumWidgetView {
+    #[serde(default)]
+    ultimatum: Option<wraex_poe1::ultimatum_check::UltimatumCheckConfig>,
+}
+
+/// The working copy's `ultimatum`, as the item check widget holds it.
+fn ultimatum_config(app: &App) -> wraex_poe1::ultimatum_check::UltimatumCheckConfig {
+    let config = &app.settings.as_ref().expect("the settings window").config;
+    crate::settings::widget(config, "item-check")
+        .and_then(|widget| UltimatumWidgetView::deserialize(widget).ok())
+        .and_then(|view| view.ultimatum)
+        .unwrap_or_default()
+}
+
 fn runtime(app: App) -> Runtime<App> {
     let text = TextSystem::new(theme::FONTS, theme::FAMILIES);
     let mut runtime = Runtime::with_text(app, crate::view, (WIDTH, HEIGHT), Env::new(true, 1.0), text);
@@ -376,6 +392,44 @@ fn a_map_stat_takes_a_decision() {
         .and_then(|element| element.text)
         .expect("the row's stat text");
     assert_eq!(selected(&runtime, &text).as_deref(), Some("d--"));
+}
+
+/// The Ultimatum page: every decision the item check has an entry for, one chip per tier. A
+/// chip sets that tier alone (the item check's own click marks the higher ones too), and
+/// Remove forgets the modifier.
+#[test]
+fn an_ultimatum_modifier_sets_one_tier_at_a_time() {
+    let mut app = App::settings_scene(GameId::Poe1, Page::Ultimatum);
+    let settings = app.settings.as_mut().expect("the settings window");
+    crate::settings::widget_mut(&mut settings.config, "item-check").unwrap()["ultimatum"] = serde_json::json!({
+        "showNewMods": false,
+        "selectedMods": [{ "name": "Razor Dance", "tiers": ["---", "---", "---", "---"] }]
+    });
+    let mut runtime = page_runtime(app);
+    assert!(has_text(&runtime, "Razor Dance"), "{:?}", texts(&runtime));
+    assert!(runtime.find("ultimatum-empty").is_none());
+    assert_eq!(text_of(&runtime, "ultimatum-profile").as_deref(), Some("Profile I"));
+
+    let tiers = |runtime: &Runtime<App>| -> Vec<String> {
+        ultimatum_config(&runtime.state).selected_mods.first().map_or_else(Vec::new, |modifier| modifier.tiers.to_vec())
+    };
+    assert_eq!(tiers(&runtime), ["---", "---", "---", "---"]);
+
+    // Tier I cycles to deadly and the higher tiers stay undecided.
+    click(&mut runtime, "ultimatum-0-tier-1");
+    assert_eq!(tiers(&runtime), ["d--", "---", "---", "---"]);
+
+    // Tier III is its own chip.
+    click(&mut runtime, "ultimatum-0-tier-3");
+    assert_eq!(tiers(&runtime), ["d--", "---", "d--", "---"]);
+
+    // The chip cycles that tier's own decision: the second press is a warning.
+    click(&mut runtime, "ultimatum-0-tier-3");
+    assert_eq!(tiers(&runtime), ["d--", "---", "w--", "---"]);
+
+    click(&mut runtime, "ultimatum-0-remove");
+    assert_eq!(ultimatum_config(&runtime.state).selected_mods, []);
+    assert!(runtime.find("ultimatum-empty").is_some(), "the empty page explains itself");
 }
 
 /// `findAllAreaMods()` reads every area modifier from the game data.

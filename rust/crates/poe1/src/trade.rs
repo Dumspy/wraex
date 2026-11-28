@@ -296,6 +296,22 @@ fn map_option_filters(f: &mut Map<String, Value>, filters: &ItemFilters) {
     }
 }
 
+/// The `ultimatum_filters` options: the challenge, reward, sacrifice and output an
+/// Inscribed Ultimatum offers (upstream has no Ultimatum support).
+fn ultimatum_option_filters(f: &mut Map<String, Value>, filters: &ItemFilters) {
+    let Some(ultimatum) = &filters.ultimatum else { return };
+    for (id, filter) in [
+        ("ultimatum_challenge", ultimatum.challenge.as_ref()),
+        ("ultimatum_reward", ultimatum.reward.as_ref()),
+        ("ultimatum_input", ultimatum.input.as_ref()),
+        ("ultimatum_output", ultimatum.output.as_ref()),
+    ] {
+        if let Some(filter) = filter.filter(|filter| !filter.disabled) {
+            prop_set(f, &format!("ultimatum_filters.filters.{id}.option"), Some(Value::from(filter.value.as_str())));
+        }
+    }
+}
+
 /// The numeric `misc_filters`, `socket_filters` and `map_filters` minimums and
 /// maximums.
 fn numeric_filters(f: &mut Map<String, Value>, filters: &ItemFilters) {
@@ -527,6 +543,7 @@ pub fn create_trade_request(d: &Data, filters: &ItemFilters, stats: &[FilterOrGr
     misc_flag_filters(&mut q.filters, filters);
     numeric_filters(&mut q.filters, filters);
     map_option_filters(&mut q.filters, filters);
+    ultimatum_option_filters(&mut q.filters, filters);
     if filters.unidentified.as_ref().is_some_and(|u| !u.disabled) {
         prop_set(&mut q.filters, "misc_filters.filters.identified.option", Some(bool_text(false)));
     }
