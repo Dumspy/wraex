@@ -1409,6 +1409,43 @@ mod tests {
     }
 
     #[test]
+    fn stash_shortcuts_go_ahead_off_windows_where_focus_cannot_be_confirmed() {
+        let mut window = GameWindow::new();
+        window.set_active(true);
+        let clock = FakeClock::default();
+        for interactable in [false, true] {
+            for hotkey in [false, true] {
+                let mut shortcuts = Shortcuts::new(GameId::Poe1, Os::MacOs);
+                let mut keys = FakeKeySender::default();
+                let mut clipboard = FakeClipboard::scripted(&["old"]);
+                let mut controller = OverlayController::new(GameId::Poe1, Os::MacOs);
+                let mut handle = FakeOverlay::default();
+                handle.deny_focus = true;
+                if interactable {
+                    controller.toggle_active_state(&mut window, &mut handle);
+                }
+                let ctx = PressContext {
+                    keys: &mut keys,
+                    system_clipboard: &mut clipboard,
+                    clock: &clock,
+                    window: &mut window,
+                    overlay: &mut controller,
+                    overlay_handle: &mut handle,
+                    cursor: Point { x: 0., y: 0. },
+                    show_mods_key: "Alt",
+                };
+                if hotkey {
+                    shortcuts.press(&entry("Meta + 1", Action::StashSearch { text: "search".into() }, true), ctx);
+                } else {
+                    shortcuts.user_stash_search("search", ctx);
+                }
+                assert!(!keys.steps().is_empty(), "interactable {interactable}, hotkey {hotkey}");
+                assert_eq!(clipboard.written(), vec!["search".to_owned()]);
+            }
+        }
+    }
+
+    #[test]
     fn the_stash_search_widget_sends_the_same_sequence_without_releasing_keys() {
         let mut shortcuts = windows(GameId::Poe1);
         let mut keys = FakeKeySender::default();

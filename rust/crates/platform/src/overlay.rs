@@ -364,8 +364,11 @@ impl OverlayController {
     }
 
     /// A stash shortcut must confirm native focus even if the last window event said active.
+    /// Only Windows reports whether the focus took: elsewhere `focus_game` cannot tell, so the
+    /// shortcut goes ahead.
     pub fn focus_for_stash(&mut self, window: &mut GameWindow, handle: &mut dyn OverlayHandle) -> bool {
-        if self.is_interactable { self.assert_game_active(window, handle) } else { handle.focus_game() }
+        let focused = if self.is_interactable { self.assert_game_active(window, handle) } else { handle.focus_game() };
+        focused || self.os != Os::Windows
     }
 
     /// `toggleActiveState`: the overlay key.
