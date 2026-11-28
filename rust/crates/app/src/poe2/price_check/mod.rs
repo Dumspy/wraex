@@ -13,7 +13,7 @@ pub mod trade;
 pub mod view;
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use rune::{Latest, TextEdit, Waker};
 use wraex_core::Rarity;
@@ -66,11 +66,20 @@ pub fn data(mode: Mode) -> &'static Data {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the app's own `en` game data ships in the assets root; a missing or malformed copy is a broken install, as upstream's failed `TradeData.load`"
+)]
 fn load_with(trade: Option<TradeData>) -> Data {
     Data::load(&source(), "en", trade).expect("load `en` game data from the assets root")
 }
 
 /// `www.pathofexile.com/api/trade2/data/{items,stats}`, as the screenshots recorded them.
+#[expect(
+    clippy::panic,
+    clippy::expect_used,
+    reason = "the screenshot corpus is a checked-in recording; a missing or malformed answer is a broken checkout, not a runtime case"
+)]
 fn recorded_trade_data() -> TradeData {
     let dir = format!("{}/poe2/proxy", crate::replay::CORPUS);
     let read = |what: &str| {
@@ -101,7 +110,8 @@ fn live_trade_data() -> Result<TradeData, String> {
     TradeData::from_json(&get("items")?, &get("stats")?).map_err(|e| e.to_string())
 }
 
-/// The options `CheckedItem.vue` hands `createPresets`, at a fresh install's defaults:
+/// The options `CheckedItem.vue` hands `createPresets`, at a fresh install's defaults.
+///
 /// `PriceCheckWidget.initInstance`'s `collapseListings: 'api'`, `activateStockFilter: false`,
 /// `searchStatRange: 10`, `defaultAllSelected: false`, `rememberCurrency`/`rememberListingType`
 /// off (so no currency and the `securable` listing type), plus `AppConfig().useIntlSite`
@@ -128,10 +138,17 @@ pub fn preset_options_for(league: &str) -> CreatePresetsOptions {
     }
 }
 
+/// A poe.ninja overview: its kind (one of [`wraex_poe2::prices::NINJA_TYPES`]) and the body.
+pub type Overview = (&'static str, String);
+
 /// The price-check widget's state.
 ///
 /// Built from the item text the game's copy key produced (`MAIN->CLIENT::item-text` in the
 /// reference), so a scene or a test is just [`PriceCheck::from_text`].
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "mirrors the state of `CheckedItem.vue`, `FiltersBlock.vue` and `OnlineFilter.vue` field for field (`doSearch`, `statsVisibility.disabled`, `showHidden`, `showFilterSources`, the online popover)"
+)]
 pub struct PriceCheck {
     /// The clipboard text the window was opened with: the raw block the error view shows.
     pub text: String,
@@ -161,7 +178,8 @@ pub struct PriceCheck {
     /// `usePoeninja`: the prices the trend row and the normalised price column read.
     pub prices: Prices,
     /// A live download of poe.ninja's overviews, landing in `poll`.
-    prices_latest: Latest<Result<Vec<(&'static str, String)>, String>>,
+    prices_latest: Latest<Result<Vec<Overview>, String>>,
+    pub(crate) market: Option<wraex_core::leagues::SelectedLeague>,
     prices_requested: bool,
     /// `OnlineFilter.vue`'s popover is open.
     pub online_open: bool,
@@ -182,7 +200,7 @@ impl std::fmt::Debug for PriceCheck {
             .field("open", &self.open)
             .field("rows", &self.trade.rows.len())
             .field("prices", &self.prices.xchg_rate)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -201,33 +219,53 @@ impl PriceCheck {
 
     /// [`PriceCheck::with_mode`] in the league the app selected from the trade site's list.
     pub fn with_mode_league(text: &str, mode: Mode, league: &str) -> Self {
+        Self::with_client(text, mode, league, Self::new_client(mode))
+    }
+
+    pub(crate) fn new_client(mode: Mode) -> crate::trade::Shared {
+        crate::trade::shared_site(mode, TRADE_HOST, Site::Poe2, API_LATENCY_SECONDS)
+    }
+
+    pub(crate) fn with_client(text: &str, mode: Mode, league: &str, client: crate::trade::Shared) -> Self {
         // Item art follows the window's switch: a live window fetches from the CDN, a
         // replay reads the screenshot harness's recordings.
         crate::ui::art::set_mode(mode);
         let data = data(mode);
         let item = parse_clipboard(data, text).map_err(|fail| ParseError::Rejected { key: fail.0 });
-        Self::build(text.to_owned(), item, mode, league)
+        Self::build(text.to_owned(), item, mode, league, client)
     }
 
     /// `MAIN->CLIENT::item-text` with the item already parsed: what the item search sends when
     /// one of its picked entries is pressed (`WidgetItemSearch.vue`'s `starredItemClick`, which
     /// builds a `createVirtualItem` and `Host.selfDispatch`es it). `parseClipboard` is skipped;
     /// the text is the virtual item's own `rawText`.
-    pub fn with_item(item: Item, mode: Mode) -> Self {
+    pub(crate) fn with_item(item: Item, mode: Mode, client: crate::trade::Shared) -> Self {
         crate::ui::art::set_mode(mode);
         let text = item.raw_text.clone();
-        Self::build(text, Ok(item), mode, DEFAULT_LEAGUE)
+        Self::build(text, Ok(item), mode, DEFAULT_LEAGUE, client)
     }
 
     /// A window with no item: the live app's idle state before a hotkey brings one. Nothing is
     /// parsed, so the trade data is not fetched either.
     pub fn empty(mode: Mode, league: &str) -> Self {
         crate::ui::art::set_mode(mode);
-        Self::build(String::new(), Err(ParseError::Rejected { key: "no item".into() }), mode, league)
+        Self::build(
+            String::new(),
+            Err(ParseError::Rejected { key: "no item".into() }),
+            mode,
+            league,
+            Self::new_client(mode),
+        )
     }
 
     /// The window over a parsed item, whatever produced it.
-    fn build(text: String, item: Result<Item, ParseError>, mode: Mode, league: &str) -> Self {
+    fn build(
+        text: String,
+        item: Result<Item, ParseError>,
+        mode: Mode,
+        league: &str,
+        client: crate::trade::Shared,
+    ) -> Self {
         let presets = item.as_ref().ok().map(|item| create_presets(data(mode), item, &preset_options_for(league)));
         let do_search = match (&item, &presets) {
             (Ok(item), Some(Ok(presets))) => initial_do_search(item, presets),
@@ -245,12 +283,10 @@ impl PriceCheck {
             show_hidden: false,
             show_sources: false,
             inputs: HashMap::new(),
-            trade: trade::Trade::new(
-                mode,
-                crate::trade::shared_site(mode, TRADE_HOST, Site::Poe2, API_LATENCY_SECONDS),
-            ),
+            trade: trade::Trade::new(mode, client),
             prices,
             prices_latest: Latest::default(),
+            market: None,
             prices_requested: false,
             online_open: false,
             source_hover: None,
@@ -263,7 +299,7 @@ impl PriceCheck {
             .is_some_and(|item| api_to_satisfy_search(item, check.item_stats(), check.filters()) == Api::Bulk)
             && let Some(filters) = check.filters_mut()
         {
-            filters.trade.listing_type = "online".to_owned();
+            "online".clone_into(&mut filters.trade.listing_type);
         }
         check.sync_inputs();
         // `CheckedItem.vue`'s `watch(..., { immediate: true })` starts the search the
@@ -275,20 +311,20 @@ impl PriceCheck {
     }
 
     /// The transport this window was built with.
-    pub fn mode(&self) -> Mode {
+    pub const fn mode(&self) -> Mode {
         self.mode
     }
 
     /// The waker a landed live answer uses to run `AppSpec::poll`.
     pub fn set_waker(&self, waker: Waker) {
-        self.trade.set_waker(waker.clone());
+        self.trade.set_waker(Arc::clone(&waker));
         self.prices_latest.set_waker(waker);
     }
 
     /// The startup prefetch's answer, applied before the window asks: the shell fetches
     /// poe.ninja once at launch (`usePoeninja` does it for the whole app), so a price check that
     /// opens later shows its rates without waiting for its own request.
-    pub fn apply_price_overviews(&mut self, overviews: &[(&'static str, String)]) {
+    pub fn apply_price_overviews(&mut self, overviews: &[Overview]) {
         if overviews.is_empty() {
             return;
         }
@@ -312,9 +348,13 @@ impl PriceCheck {
     fn poll_prices(&mut self) -> bool {
         let Some(answer) = self.prices_latest.take() else {
             // Nothing landed. A live window asks once; a replay loaded its prices up front.
-            if self.mode == Mode::Live && !self.prices_requested && self.prices.is_empty() && self.item().is_some() {
+            if self.mode == Mode::Live
+                && !self.prices_requested
+                && self.prices.is_empty()
+                && self.item().is_some()
+                && let Some(league) = self.market.clone()
+            {
                 self.prices_requested = true;
-                let league = self.league.clone();
                 self.prices_latest.request(league, |league| prices::fetch(&league));
             }
             return false;
@@ -370,7 +410,7 @@ impl PriceCheck {
     }
 
     /// `CheckedItem.vue`'s `@reset`: hide the results, back to the Search row.
-    pub fn reset_search(&mut self) {
+    pub const fn reset_search(&mut self) {
         self.do_search = false;
     }
 
@@ -378,19 +418,19 @@ impl PriceCheck {
     /// results are up, any change to the stats or the filters hides them again ("force user to
     /// press Search button on change"). A trade-option change is the exception: the next watch
     /// (see [`PriceCheck::after_trade_change`]) starts the search itself.
-    fn filters_changed(&mut self) {
+    const fn filters_changed(&mut self) {
         self.do_search = false;
     }
 
     /// `OnlineFilter.vue`'s popover.
-    pub fn toggle_online_filter(&mut self) {
+    pub const fn toggle_online_filter(&mut self) {
         self.online_open = !self.online_open;
     }
 
     /// `OnlineFilter.vue`'s listing-type radio (`filters.trade.listingType`).
     pub fn set_listing_type(&mut self, value: &str) {
         if let Some(filters) = self.filters_mut() {
-            filters.trade.listing_type = value.to_owned();
+            value.clone_into(&mut filters.trade.listing_type);
         }
         self.after_trade_change();
     }
@@ -441,7 +481,7 @@ impl PriceCheck {
             Api::Bulk => {
                 // `CheckedItem.vue` forces online listings before a bulk search.
                 let mut filters = filters.clone();
-                filters.trade.listing_type = "online".to_owned();
+                "online".clone_into(&mut filters.trade.listing_type);
                 let ref_name = item.info().ref_name.clone().unwrap_or_default();
                 let request = create_bulk_request(&filters, &item, optimistic_have(&ref_name));
                 self.trade.lazy_request =
@@ -505,7 +545,7 @@ impl PriceCheck {
     }
 
     /// The close button (`closePriceCheck`): upstream hides the widget.
-    pub fn close(&mut self) {
+    pub const fn close(&mut self) {
         self.open = false;
     }
 
@@ -516,7 +556,7 @@ impl PriceCheck {
         if !presets.presets.iter().any(|preset| preset.id == id) {
             return;
         }
-        presets.active = id.to_owned();
+        id.clone_into(&mut presets.active);
         self.sync_inputs();
         // `CheckedItem.vue`'s watch on the active preset: the results belong to the old
         // one, so the Search button comes back.
@@ -525,7 +565,7 @@ impl PriceCheck {
 
     /// `statsVisibility.disabled = !statsVisibility.disabled` (Collapse, and the chip with
     /// "N of M, stats").
-    pub fn toggle_stats_collapsed(&mut self) {
+    pub const fn toggle_stats_collapsed(&mut self) {
         self.stats_collapsed = !self.stats_collapsed;
     }
 
@@ -536,7 +576,7 @@ impl PriceCheck {
     }
 
     /// `showFilterSources = !showFilterSources`.
-    pub fn toggle_show_sources(&mut self) {
+    pub const fn toggle_show_sources(&mut self) {
         self.show_sources = !self.show_sources;
     }
 
@@ -555,7 +595,7 @@ impl PriceCheck {
         let Some(info) = data.elemental_info.as_ref() else { return };
         let roll = info.get(which.stat_ref()).cloned();
         if let Some(filter) = self.stat_mut(index) {
-            filter.option = Some(wraex_poe2::filters::FilterOption { value: Some(which as u8 as f64) });
+            filter.option = Some(wraex_poe2::filters::FilterOption { value: Some(which.value()) });
             filter.disabled = false;
             if let Some(roll) = roll {
                 filter.roll = Some(roll);
@@ -745,33 +785,42 @@ pub enum ItemFlag {
 /// `ItemIsElementalModifier`: which element an `item.elemental_dps` option selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ElementalOption {
-    Any = 0,
-    Fire = 1,
-    Cold = 2,
-    Lightning = 3,
+    Any,
+    Fire,
+    Cold,
+    Lightning,
 }
 
 impl ElementalOption {
-    pub const ALL: [ElementalOption; 4] =
-        [ElementalOption::Any, ElementalOption::Fire, ElementalOption::Cold, ElementalOption::Lightning];
+    pub const ALL: [Self; 4] = [Self::Any, Self::Fire, Self::Cold, Self::Lightning];
+
+    /// `ItemIsElementalModifier`'s number: the index `INTERNAL_TRADE_IDS[12 + value]` uses.
+    pub const fn value(self) -> f64 {
+        match self {
+            Self::Any => 0.0,
+            Self::Fire => 1.0,
+            Self::Cold => 2.0,
+            Self::Lightning => 3.0,
+        }
+    }
 
     /// The i18n key of its button (`FilterModifierItemIsElemental.vue`).
     pub const fn label(self) -> &'static str {
         match self {
-            ElementalOption::Any => "any",
-            ElementalOption::Fire => "fire",
-            ElementalOption::Cold => "cold",
-            ElementalOption::Lightning => "lightning",
+            Self::Any => "any",
+            Self::Fire => "fire",
+            Self::Cold => "cold",
+            Self::Lightning => "lightning",
         }
     }
 
     /// `INTERNAL_TRADE_IDS[12 + value]`: the affix pseudo stat whose roll the option selects.
     pub const fn stat_ref(self) -> &'static str {
         match self {
-            ElementalOption::Any => "item.has_elemental_affix",
-            ElementalOption::Fire => "item.has_elemental_fire_affix",
-            ElementalOption::Cold => "item.has_elemental_cold_affix",
-            ElementalOption::Lightning => "item.has_elemental_lightning_affix",
+            Self::Any => "item.has_elemental_affix",
+            Self::Fire => "item.has_elemental_fire_affix",
+            Self::Cold => "item.has_elemental_cold_affix",
+            Self::Lightning => "item.has_elemental_lightning_affix",
         }
     }
 }
@@ -798,40 +847,40 @@ pub enum NumericFilter {
 
 impl NumericFilter {
     /// The template's order.
-    pub const ALL: [NumericFilter; 14] = [
-        NumericFilter::SocketNumber,
-        NumericFilter::LinkedSockets,
-        NumericFilter::MapTier,
-        NumericFilter::AscendancyPoints,
-        NumericFilter::AreaLevel,
-        NumericFilter::WingsRevealed,
-        NumericFilter::SentinelCharge,
-        NumericFilter::ItemLevel,
-        NumericFilter::RequiresLevel,
-        NumericFilter::StackSize,
-        NumericFilter::WhiteSockets,
-        NumericFilter::AugmentSockets,
-        NumericFilter::GemLevel,
-        NumericFilter::Quality,
+    pub const ALL: [Self; 14] = [
+        Self::SocketNumber,
+        Self::LinkedSockets,
+        Self::MapTier,
+        Self::AscendancyPoints,
+        Self::AreaLevel,
+        Self::WingsRevealed,
+        Self::SentinelCharge,
+        Self::ItemLevel,
+        Self::RequiresLevel,
+        Self::StackSize,
+        Self::WhiteSockets,
+        Self::AugmentSockets,
+        Self::GemLevel,
+        Self::Quality,
     ];
 
     /// The key its chip and fields are named with.
     pub const fn key(self) -> &'static str {
         match self {
-            NumericFilter::SocketNumber => "gem_sockets",
-            NumericFilter::LinkedSockets => "linked_sockets",
-            NumericFilter::MapTier => "map_tier",
-            NumericFilter::AscendancyPoints => "ascendancy_points",
-            NumericFilter::AreaLevel => "area_level",
-            NumericFilter::WingsRevealed => "heist_wings_revealed",
-            NumericFilter::SentinelCharge => "sentinel_charge",
-            NumericFilter::ItemLevel => "item_level",
-            NumericFilter::RequiresLevel => "requires_level",
-            NumericFilter::StackSize => "stock",
-            NumericFilter::WhiteSockets => "white_sockets",
-            NumericFilter::AugmentSockets => "augment_sockets",
-            NumericFilter::GemLevel => "gem_level",
-            NumericFilter::Quality => "quality",
+            Self::SocketNumber => "gem_sockets",
+            Self::LinkedSockets => "linked_sockets",
+            Self::MapTier => "map_tier",
+            Self::AscendancyPoints => "ascendancy_points",
+            Self::AreaLevel => "area_level",
+            Self::WingsRevealed => "heist_wings_revealed",
+            Self::SentinelCharge => "sentinel_charge",
+            Self::ItemLevel => "item_level",
+            Self::RequiresLevel => "requires_level",
+            Self::StackSize => "stock",
+            Self::WhiteSockets => "white_sockets",
+            Self::AugmentSockets => "augment_sockets",
+            Self::GemLevel => "gem_level",
+            Self::Quality => "quality",
         }
     }
 }
@@ -860,8 +909,8 @@ pub enum NumericPart {
 impl NumericPart {
     const fn key(self) -> &'static str {
         match self {
-            NumericPart::Min => "min",
-            NumericPart::Max => "max",
+            Self::Min => "min",
+            Self::Max => "max",
         }
     }
 }
@@ -880,8 +929,8 @@ impl InputField {
     /// The element key and the [`PriceCheck::inputs`] key.
     pub fn key(self) -> String {
         match self {
-            InputField::Numeric(which, part) => format!("btn-{}-{}", which.key(), part.key()),
-            InputField::Stat(index, part) => format!("stat-{index}-{}", part.key()),
+            Self::Numeric(which, part) => format!("btn-{}-{}", which.key(), part.key()),
+            Self::Stat(index, part) => format!("stat-{index}-{}", part.key()),
         }
     }
 }
@@ -907,7 +956,7 @@ fn numeric(filters: &ItemFilters, which: NumericFilter) -> Option<&FilterNumeric
 }
 
 /// `!disabled` on an optional field.
-fn flip(disabled: Option<&mut bool>) {
+const fn flip(disabled: Option<&mut bool>) {
     if let Some(disabled) = disabled {
         *disabled = !*disabled;
     }
@@ -946,8 +995,7 @@ fn optimistic_have(ref_name: &str) -> Vec<String> {
 /// A unique, anything the trade site cannot search by its category, an unidentified or a
 /// veiled item searches straight away; a rare bow or a waystone waits for the button.
 fn initial_do_search(item: &Item, presets: &Presets) -> bool {
-    let no_trade_category =
-        item.category.as_ref().map(|category| category_to_trade_id(category).is_none()).unwrap_or(true);
+    let no_trade_category = item.category.as_ref().is_none_or(|category| category_to_trade_id(category).is_none());
     let category_is = |want: wraex_poe2::parser::meta::ItemCategory| item.category.as_ref() == Some(&want);
     let _ = presets;
     item.rarity == Some(Rarity::Unique)

@@ -39,7 +39,7 @@ impl std::fmt::Debug for PriceList {
             .field("mode", &self.mode)
             .field("xchg_rate", &self.prices.xchg_rate)
             .field("empty", &self.prices.is_empty())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -57,9 +57,15 @@ impl PriceList {
     /// `queuePricesFetch`: the user looked at an item, so keep the prices fresh and
     /// load them when they are missing or stale.
     pub fn queue(&mut self, league: &str, force: bool) {
+        if self.mode == Mode::Replay {
+            self.queue_selected(Some(&selected_league(league)), force);
+        }
+    }
+
+    pub fn queue_selected(&mut self, league: Option<&SelectedLeague>, force: bool) {
         let now = self.clock.now();
         self.prices.mark_interest(now);
-        let Some(request) = self.prices.request(Some(&selected_league(league)), force, now) else { return };
+        let Some(request) = self.prices.request(league, force, now) else { return };
         self.loading = true;
         match self.mode {
             // The blob is a file, so it lands now and the view that follows shows it.
@@ -89,12 +95,12 @@ impl PriceList {
     }
 
     /// `xchgRate`: chaos per divine, once a price for one arrived.
-    pub fn xchg_rate(&self) -> Option<f64> {
+    pub const fn xchg_rate(&self) -> Option<f64> {
         self.prices.xchg_rate
     }
 
     /// `initialLoading`: a request is out and nothing is cached yet.
-    pub fn initial_loading(&self) -> bool {
+    pub const fn initial_loading(&self) -> bool {
         self.loading && self.prices.is_empty()
     }
 
@@ -104,7 +110,7 @@ impl PriceList {
     }
 
     /// The loaded prices, for the arithmetic built on them (`autoCurrency`, ...).
-    pub fn prices(&self) -> &Prices {
+    pub const fn prices(&self) -> &Prices {
         &self.prices
     }
 }

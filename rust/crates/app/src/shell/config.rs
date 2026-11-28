@@ -29,7 +29,7 @@ pub enum Source {
 }
 
 /// What the shell needs to know about the settings it loaded.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Startup {
     pub game: GameId,
     pub store: ConfigStore,
@@ -54,8 +54,7 @@ impl Startup {
 pub fn load(game: GameId, app_data: &Path) -> Startup {
     let mut store = ConfigStore::new(settings::config_path_in(game, app_data));
     let upstream = upstream_config_path(game, app_data);
-    if let Some(contents) = store.load() {
-        let loaded = settings::load(game, Some(&contents));
+    if let Some(loaded) = settings::load_store(game, &store) {
         return Startup {
             game,
             store,
@@ -96,11 +95,10 @@ pub fn load(game: GameId, app_data: &Path) -> Startup {
 
 /// [`load`] for the running process.
 pub fn startup(game: GameId) -> Startup {
-    match settings::app_data_dir() {
-        Some(app_data) => load(game, &app_data),
-        // No `appData` in the environment: keep the app usable with the defaults, in the temp
-        // dir the settings scenes already use.
-        None => {
+    settings::app_data_dir().map_or_else(
+        || {
+            // No `appData` in the environment: keep the app usable with the defaults, in the temp
+            // dir the settings scenes already use.
             let store = settings::temp_store(game);
             Startup {
                 game,
@@ -110,8 +108,9 @@ pub fn startup(game: GameId) -> Startup {
                 source: Source::Defaults,
                 upstream: None,
             }
-        }
-    }
+        },
+        |app_data| load(game, &app_data),
+    )
 }
 
 /// `ConfigStore.save`: the imported copy, compact JSON as `saveConfig` writes it.
@@ -129,7 +128,7 @@ mod tests {
     impl Dir {
         fn new(name: &str) -> Self {
             let path = std::env::temp_dir().join(format!("wraex-shell-config-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&path);
+            drop(std::fs::remove_dir_all(&path));
             std::fs::create_dir_all(&path).unwrap();
             Self(path)
         }
@@ -141,7 +140,7 @@ mod tests {
 
     impl Drop for Dir {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            drop(std::fs::remove_dir_all(&self.0));
         }
     }
 
@@ -208,5 +207,20 @@ mod tests {
         assert!(startup.upstream.is_some());
         assert!(!settings::config_path_in(GameId::Poe1, dir.path()).exists(), "nothing imported");
         assert_eq!(std::fs::read_to_string(&upstream).unwrap(), "{\"configVersion\": \"not a number\"}");
+    }
+    #[test]
+    fn unreadable_wraex_file_prevents_upstream_import() {
+        let dir = Dir::new("invalid-utf8");
+        let game = GameId::Poe1;
+        let own = settings::config_path_in(game, dir.path());
+        let upstream = upstream_config_path(game, dir.path());
+        for (path, bytes) in [(&own, &[255][..]), (&upstream, &b"{}"[..])] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let mut startup = load(game, dir.path());
+        assert!(startup.save_temporary);
+        startup.store.save("{}", startup.save_temporary).unwrap();
+        assert_eq!(std::fs::read(own).unwrap(), [255]);
     }
 }

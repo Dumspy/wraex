@@ -44,24 +44,24 @@ pub enum LeagueSource {
 impl LeagueSource {
     pub fn request(self, host: &str) -> HttpRequest {
         let path = match self {
-            LeagueSource::Poe1 => "api/leagues?type=main&realm=pc",
-            LeagueSource::Poe2 => "api/trade2/data/leagues",
+            Self::Poe1 => "api/leagues?type=main&realm=pc",
+            Self::Poe2 => "api/trade2/data/leagues",
         };
         HttpRequest { method: Method::Get, url: format!("https://{host}/{path}"), headers: Vec::new(), body: None }
     }
 
     /// `TMP_CHALLENGE`: the temporary challenge league's place in the list.
-    fn challenge_index(self) -> usize {
+    const fn challenge_index(self) -> usize {
         match self {
-            LeagueSource::Poe1 => 1,
-            LeagueSource::Poe2 => 2,
+            Self::Poe1 => 1,
+            Self::Poe2 => 2,
         }
     }
 
     /// The leagues in a response body.
     pub fn parse(self, body: &str) -> Result<Vec<League>, String> {
         match self {
-            LeagueSource::Poe1 => {
+            Self::Poe1 => {
                 #[derive(Deserialize)]
                 struct Rule {
                     id: String,
@@ -87,7 +87,7 @@ impl LeagueSource {
                     .map(|l| League { id: l.id, is_popular: true, text: None })
                     .collect())
             }
-            LeagueSource::Poe2 => {
+            Self::Poe2 => {
                 #[derive(Deserialize)]
                 struct TradeLeague {
                     id: String,
@@ -128,7 +128,7 @@ pub struct Leagues {
 
 impl Leagues {
     /// `selectedId`: the configured league, once the list has loaded.
-    pub fn selected_id<'a>(&self, league_id: Option<&'a str>) -> Option<&'a str> {
+    pub const fn selected_id<'a>(&self, league_id: Option<&'a str>) -> Option<&'a str> {
         if self.list.is_empty() { None } else { league_id }
     }
 
@@ -174,12 +174,7 @@ impl Leagues {
     fn fetch(transport: &dyn Transport, source: LeagueSource, host: &str) -> Result<Vec<League>, String> {
         let response: HttpResponse = transport.send(&source.request(host))?;
         if !(200..300).contains(&response.status) {
-            // `JSON.stringify(Object.fromEntries(response.headers))`
-            let mut headers: Vec<(&String, &String)> = response.headers.iter().collect();
-            headers.sort();
-            let map: serde_json::Map<String, serde_json::Value> =
-                headers.into_iter().map(|(k, v)| (k.clone(), serde_json::Value::String(v.clone()))).collect();
-            return Err(serde_json::Value::Object(map).to_string());
+            return Err(format!("League request returned HTTP {}", response.status));
         }
         source.parse(&response.body)
     }
@@ -253,9 +248,9 @@ mod tests {
     fn failures_are_kept_as_errors() {
         let mut leagues = Leagues::default();
         let mut response = HttpResponse { status: 503, ..Default::default() };
-        response.headers.insert("retry-after".into(), "60".into());
+        response.headers.insert("set-cookie".into(), "session=dummy".into());
         assert_eq!(leagues.load(&Fixed(response), LeagueSource::Poe1, "x", None), None);
-        assert_eq!(leagues.error.as_deref(), Some(r#"{"retry-after":"60"}"#));
+        assert_eq!(leagues.error.as_deref(), Some("League request returned HTTP 503"));
         assert!(leagues.load(&ok("[]"), LeagueSource::Poe1, "x", None).is_none());
         assert!(leagues.error.is_some());
     }

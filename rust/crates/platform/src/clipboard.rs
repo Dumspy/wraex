@@ -75,6 +75,13 @@ struct PendingRestore {
     due: Millis,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Capture {
+    saved: String,
+    next_poll: Millis,
+    timeout: Millis,
+}
+
 /// `HostClipboard.ts`: the polling read, and the short-lived restore.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostClipboard {
@@ -83,7 +90,7 @@ pub struct HostClipboard {
     should_restore: bool,
     initial_delay: Millis,
     /// `this.pollPromise != null`: a read is in flight.
-    is_polling: bool,
+    capture: Option<Capture>,
     /// `this.isRestored`: no restore is pending, so the next
     /// [`Self::restore_shortly`] may run.
     is_restored: bool,
@@ -93,13 +100,13 @@ pub struct HostClipboard {
 impl HostClipboard {
     /// `new HostClipboard(logger)`, plus the game (the Linux placeholder and the
     /// item detector's language table) and the OS (the Linux workarounds).
-    pub fn new(game: GameId, os: Os) -> Self {
+    pub const fn new(game: GameId, os: Os) -> Self {
         Self {
             game,
             os,
             should_restore: false,
             initial_delay: POLL_DELAY,
-            is_polling: false,
+            capture: None,
             is_restored: true,
             pending_restore: None,
         }
@@ -107,23 +114,23 @@ impl HostClipboard {
 
     /// `updateOptions(restoreClipboard)`: whether the previous clipboard comes
     /// back after a copy.
-    pub fn update_options(&mut self, restore_clipboard: bool) {
+    pub const fn update_options(&mut self, restore_clipboard: bool) {
         self.should_restore = restore_clipboard;
     }
 
     /// EE2's `updateDelay(initialDelay)`: the wait before the first poll. PoE1
     /// always uses [`POLL_DELAY`].
-    pub fn update_delay(&mut self, initial_delay: Millis) {
+    pub const fn update_delay(&mut self, initial_delay: Millis) {
         self.initial_delay = initial_delay;
     }
 
     /// `isPolling`.
-    pub fn is_polling(&self) -> bool {
-        self.is_polling
+    pub const fn is_polling(&self) -> bool {
+        self.capture.is_some()
     }
 
     /// `shouldRestore`.
-    pub fn should_restore(&self) -> bool {
+    pub const fn should_restore(&self) -> bool {
         self.should_restore
     }
 
@@ -137,35 +144,25 @@ impl HostClipboard {
         format!("__{marker}_FORCE_EMPTY_{}", clock.now())
     }
 
-    /// `readItemText()`, in one blocking call: snapshot and blank the clipboard,
-    /// send the copy keys, then poll for item text.
-    ///
-    /// `press_keys` is where Ctrl+C goes out. Upstream calls `readItemText()` and
-    /// then presses the keys while the promise waits for its first poll; a
-    /// blocking port has to press first, and this argument keeps that order
-    /// explicit so the snapshot still happens before the game writes to the
-    /// clipboard.
-    ///
-    /// Upstream returns the in-flight promise when a read is already running. A
-    /// blocking port cannot be re-entered, so the caller must not start a second
-    /// read before this one returns; the app runs each hotkey action to
-    /// completion on one worker.
-    pub fn read_item_text(
-        &mut self,
-        clipboard: &mut dyn Clipboard,
-        clock: &dyn Clock,
-        press_keys: impl FnOnce(),
-    ) -> Result<String, ReadError> {
+    pub fn capture_deadline(&self) -> Option<Millis> {
+        self.capture.as_ref().map(|capture| capture.next_poll)
+    }
+
+    /// Snapshot before sending the copy chord. A pending capture owns the clipboard.
+    pub fn begin_capture(&mut self, clipboard: &mut dyn Clipboard, clock: &dyn Clock, press_keys: impl FnOnce()) {
+        if self.is_polling() {
+            return;
+        }
         let mut text_before = clipboard.read_text();
         if is_poe_item(&text_before, self.game) {
             // An item from the previous copy is not the previous clipboard.
             text_before.clear();
-            if self.os != Os::Linux {
-                clipboard.write_text("");
-            } else {
+            if self.os == Os::Linux {
                 // Workaround for KDE's "Prevent empty clipboard": Proton then
                 // reads a changed clipboard, not the item's text.
                 clipboard.write_text(&self.force_empty(clock));
+            } else {
+                clipboard.write_text("");
             }
         } else if self.os == Os::Linux {
             // Workaround for Proton 10+, which ignores an unchanged clipboard.
@@ -174,31 +171,34 @@ impl HostClipboard {
 
         press_keys();
 
-        self.is_polling = true;
-        clock.sleep(self.initial_delay);
-        let mut elapsed: Millis = 0;
-        let result = loop {
-            let text_after = clipboard.read_text();
-            if is_poe_item(&text_after, self.game) {
-                if self.should_restore {
-                    clipboard.write_text(&text_before);
-                }
-                break Ok(text_after);
-            }
+        let next_poll = clock.now().saturating_add(self.initial_delay);
+        // `POLL_LIMIT.div_ceil(POLL_DELAY) - 1` whole polls after the first, which are always
+        // at least one for these constants.
+        let poll_window = POLL_LIMIT.div_ceil(POLL_DELAY).saturating_sub(1).saturating_mul(POLL_DELAY);
+        let timeout = next_poll.saturating_add(poll_window);
+        self.capture = Some(Capture { saved: text_before, next_poll, timeout });
+    }
 
-            elapsed += POLL_DELAY;
-            if elapsed < POLL_LIMIT {
-                clock.sleep(POLL_DELAY);
-                continue;
-            }
-
-            if self.should_restore {
-                clipboard.write_text(&text_before);
-            }
-            break Err(ReadError::Timeout);
+    /// One clipboard read per deadline. Returning None leaves the event loop free until the next poll.
+    pub fn poll_capture(&mut self, clipboard: &mut dyn Clipboard, now: Millis) -> Option<Result<String, ReadError>> {
+        let capture = self.capture.as_mut()?;
+        if now < capture.next_poll {
+            return None;
+        }
+        let text = clipboard.read_text();
+        let result = if is_poe_item(&text, self.game) {
+            Ok(text)
+        } else if now >= capture.timeout {
+            Err(ReadError::Timeout)
+        } else {
+            capture.next_poll = now.saturating_add(POLL_DELAY).min(capture.timeout);
+            return None;
         };
-        self.is_polling = false;
-        result
+        if self.should_restore {
+            clipboard.write_text(&capture.saved);
+        }
+        self.capture = None;
+        Some(result)
     }
 
     /// `restoreShortly(cb)`: run `write` with the clipboard, then restore what was
@@ -212,14 +212,15 @@ impl HostClipboard {
         clock: &dyn Clock,
         write: impl FnOnce(&mut dyn Clipboard) -> T,
     ) -> Option<T> {
-        if !self.is_restored {
+        self.apply_pending_restore(clipboard, clock);
+        if !self.is_restored || self.is_polling() {
             return None;
         }
 
         self.is_restored = false;
         let saved = clipboard.read_text();
         let result = write(clipboard);
-        self.pending_restore = Some(PendingRestore { saved, due: clock.now() + RESTORE_AFTER });
+        self.pending_restore = Some(PendingRestore { saved, due: clock.now().saturating_add(RESTORE_AFTER) });
         Some(result)
     }
 
@@ -239,7 +240,9 @@ impl HostClipboard {
             return false;
         }
 
-        let pending = self.pending_restore.take().expect("checked above");
+        let Some(pending) = self.pending_restore.take() else {
+            return false;
+        };
         // `shouldRestore` is read here, not when the restore was scheduled.
         if self.should_restore {
             clipboard.write_text(&pending.saved);
@@ -310,7 +313,13 @@ mod tests {
         clock: &dyn Clock,
         presses: &mut usize,
     ) -> Result<String, ReadError> {
-        host.read_item_text(clipboard, clock, || *presses += 1)
+        host.begin_capture(clipboard, clock, || *presses = presses.saturating_add(1));
+        loop {
+            clock.sleep(host.capture_deadline().unwrap().saturating_sub(clock.now()));
+            if let Some(result) = host.poll_capture(clipboard, clock.now()) {
+                return result;
+            }
+        }
     }
 
     #[test]
@@ -351,13 +360,13 @@ mod tests {
         let clock = FakeClock::default();
         let mut presses = 0;
 
-        let _ = copy(&mut host, &mut clipboard, &clock, &mut presses);
+        _ = copy(&mut host, &mut clipboard, &clock, &mut presses);
         assert_eq!(clipboard.written(), vec!["__APT_FORCE_EMPTY_0"]);
 
         let mut host = HostClipboard::new(GameId::Poe2, Os::Linux);
         let mut clipboard = FakeClipboard::scripted(&["my password", ITEM]);
         let clock = FakeClock::default();
-        let _ = copy(&mut host, &mut clipboard, &clock, &mut presses);
+        _ = copy(&mut host, &mut clipboard, &clock, &mut presses);
         assert_eq!(clipboard.written(), vec!["__EE2_FORCE_EMPTY_0"]);
     }
 
@@ -368,7 +377,7 @@ mod tests {
         let mut clipboard = FakeClipboard::scripted(&["my password", ITEM]);
         let clock = FakeClock::default();
         let mut presses = 0;
-        let _ = copy(&mut host, &mut clipboard, &clock, &mut presses);
+        _ = copy(&mut host, &mut clipboard, &clock, &mut presses);
         assert_eq!(clipboard.written()[0], "__APT_FORCE_EMPTY_0");
 
         // On Windows a non-item clipboard is left alone, and with
@@ -376,7 +385,7 @@ mod tests {
         let mut host = HostClipboard::new(GameId::Poe1, Os::Windows);
         let mut clipboard = FakeClipboard::scripted(&["my password", ITEM]);
         let mut presses = 0;
-        let _ = copy(&mut host, &mut clipboard, &clock, &mut presses);
+        _ = copy(&mut host, &mut clipboard, &clock, &mut presses);
         assert_eq!(clipboard.written(), Vec::<String>::new());
     }
 
