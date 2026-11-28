@@ -332,7 +332,7 @@ mod tests {
             let transport = HttpTransport::default();
             let response = transport.agent.get(format!("http://{address}/original/item")).call().unwrap();
             assert_eq!(response.status().as_u16(), 302);
-            transport.remember_cookies("https://web.poecdn.com/original/item", set_cookies(response.headers()));
+            transport.remember_cookies("https://web.poecdn.com/original/item", &set_cookies(response.headers()));
             assert_eq!(transport.cookies.header("https://web.poecdn.com/original/other").as_deref(), Some("source=1"));
             assert!(transport.cookies.header("https://web.poecdn.com/next").is_none());
             assert!(transport.cookies.header(location).is_none());
