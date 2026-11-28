@@ -6,6 +6,6 @@
 // build keeps the console for `cargo run`.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-fn main() {
-    wraex_app::main();
+fn main() -> std::process::ExitCode {
+    wraex_app::main()
 }

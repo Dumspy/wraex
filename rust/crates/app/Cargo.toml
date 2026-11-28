@@ -34,5 +34,9 @@ dirs = "7"
 [target.'cfg(target_os = "macos")'.dependencies]
 image = { version = "0.25", default-features = false }
 
+[dev-dependencies]
+# The update worker's tests hash their in-memory setup the way a release publishes it.
+sha2 = { workspace = true }
+
 [lints]
 workspace = true
