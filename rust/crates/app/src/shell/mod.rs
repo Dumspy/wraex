@@ -713,7 +713,7 @@ struct ItemCheckValues {
 impl ItemCheckValues {
     /// Write the decisions into a widget object; true when one of them changed.
     fn write(&self, widget: &mut serde_json::Value) -> bool {
-        let Some(object) = widget.as_object_mut() else { return false };
+        let serde_json::Value::Object(object) = widget else { return false };
         let mut changed = set_config_value(object, "maps", &self.maps);
         if let Some(ultimatum) = &self.ultimatum {
             changed |= set_config_value(object, "ultimatum", ultimatum);
@@ -1226,7 +1226,7 @@ impl Live {
                 let Some(check) = app.item_check_poe2.as_ref().filter(|check| check.open) else { return };
                 (serde_json::to_value(&check.maps), None)
             }
-            _ => {
+            GameId::Poe1 => {
                 let Some(check) = app.item_check.as_ref().filter(|check| check.open) else { return };
                 (serde_json::to_value(&check.maps), Some(serde_json::to_value(&check.ultimatum)))
             }
@@ -1245,13 +1245,7 @@ impl Live {
         }
         // The next press builds its widget from this copy (`Live::press` →
         // `App::open_item_check_for`), so keep it in step even before the file is written.
-        if let Some(widget) = self
-            .startup
-            .config
-            .get_mut("widgets")
-            .and_then(serde_json::Value::as_array_mut)
-            .and_then(|widgets| widgets.iter_mut().find(|widget| widget["wmType"] == widgets::ITEM_CHECK))
-        {
+        if let Some(widget) = crate::settings::widget_mut(&mut self.startup.config, widgets::ITEM_CHECK) {
             values.write(widget);
         }
     }

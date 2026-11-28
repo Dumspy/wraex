@@ -199,9 +199,10 @@ pub struct MapCompletionReward {
     pub name_trade: String,
 }
 
-/// The `ultimatum_*` filters an Inscribed Ultimatum offers (`filters.ultimatum`). Upstream
-/// has no Ultimatum support, so this is the port's own shape; the trade request writes each
-/// enabled filter's `value` as its option.
+/// The `ultimatum_*` filters an Inscribed Ultimatum offers (`filters.ultimatum`).
+///
+/// Upstream has no Ultimatum support, so this is the port's own shape; the trade request writes
+/// each enabled filter's `value` as its option.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UltimatumFilters {
     /// `ultimatum_challenge`: off by default, since the challenge is not what a buyer prices.

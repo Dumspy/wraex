@@ -264,11 +264,14 @@ impl Prices {
     /// Inscribed Ultimatum's value estimate knows a unique only by name.
     pub fn find_price_any_variant(&self, ns: &str, name: &str) -> Option<NinjaPrice> {
         let search = format!("{{\"name\":{},", wraex_core::js::json_string(name));
-        let overview = self.database.iter().filter(|o| o.ns == ns).find(|o| o.lines.contains(&search))?;
-        let start = overview.lines.find(&search)?;
-        let end = overview.lines[start..].find('}').map(|i| start + i)?;
-        let info: NinjaDenseInfo = serde_json::from_str(&overview.lines[start..=end]).ok()?;
-        self.find_price(&DbQuery { ns, name, variant: info.variant.as_deref() })
+        for overview in self.database.iter().filter(|o| o.ns == ns) {
+            let Some(start) = overview.lines.find(&search) else { continue };
+            let tail = overview.lines.get(start..)?;
+            let end = tail.find('}').map(|i| start.saturating_add(i))?;
+            let info: NinjaDenseInfo = serde_json::from_str(overview.lines.get(start..=end)?).ok()?;
+            return self.find_price(&DbQuery { ns, name, variant: info.variant.as_deref() });
+        }
+        None
     }
 
     fn rate(&self) -> f64 {

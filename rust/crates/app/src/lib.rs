@@ -33,7 +33,10 @@ use std::io::Write as _;
 use std::sync::Arc;
 
 use rune::{AppSpec, Cx, El, Waker};
+use serde::Serialize;
 use wraex_core::GameId;
+use wraex_poe1::map_check::MapCheckConfig;
+use wraex_poe1::ultimatum_check::{UltimatumCheckConfig, UltimatumModDecision};
 
 use crate::poe1::price_check::{PriceCheck, WIDTH};
 use crate::settings::{Page, Settings};
@@ -344,11 +347,7 @@ impl App {
     /// no reference case, so the text is the parser's fixture and the decisions are the scene's
     /// own. The value line reads the replay's poe.ninja blob, which the scene's price check loads.
     pub fn ultimatum_check_scene(case: &str) -> Self {
-        let text = ULTIMATUM_CASES
-            .iter()
-            .find(|(slug, _)| *slug == case)
-            .map(|(_, text)| *text)
-            .unwrap_or_else(|| panic!("no Inscribed Ultimatum case `{case}`"));
+        let text = ULTIMATUM_CASES.iter().find(|(slug, _)| *slug == case).map_or(ULTIMATUM_TEXT, |(_, text)| *text);
         let mut app = Self::with_mode(text, Mode::Replay);
         app.price_check.reset_search();
         let mut check = poe1::item_check::ItemCheck::from_config(text, &ultimatum_check_config(case));
@@ -626,9 +625,10 @@ pub type Scene = (&'static str, fn(&mut App));
 /// The corpus case a window with no `--scene` opens, which is [`SCENES`]'s first entry.
 const FIRST_SCENE: &str = "currency-divine-orb";
 
-/// The port's Inscribed Ultimatum price check (`--scene ultimatum-survive-currency`): upstream
-/// has no Ultimatum support, so the fixture is the parser's own item text rather than a corpus
-/// case or a reference screenshot.
+/// The port's Inscribed Ultimatum price check (`--scene ultimatum-survive-currency`).
+///
+/// Upstream has no Ultimatum support, so the fixture is the parser's own item text rather than a
+/// corpus case or a reference screenshot.
 pub const ULTIMATUM_SCENE: &str = "ultimatum-survive-currency";
 
 const ULTIMATUM_TEXT: &str = include_str!("../../poe1/testdata/ultimatum/survive-currency.txt");
@@ -639,28 +639,54 @@ const ULTIMATUM_CASES: &[(&str, &str)] = &[
     ("altar-currency", include_str!("../../poe1/testdata/ultimatum/altar-currency.txt")),
 ];
 
-/// The item check widget's config a scene draws: the map profile both checks share, and the
-/// Ultimatum decisions. `survive-currency` marks `Stormcaller Runes` II and up deadly (its roll
-/// is tier II) and `Unlucky Criticals` a warning; `altar-currency` marks nothing and turns the
-/// unseen eye on.
-fn ultimatum_check_config(case: &str) -> serde_json::Value {
-    let (show_new_mods, selected_mods) = match case {
-        "altar-currency" => (true, serde_json::json!([])),
-        _ => (
-            false,
-            serde_json::json!([
-                { "name": "Stormcaller Runes", "tiers": ["---", "d--", "d--", "d--"] },
-                { "name": "Unlucky Criticals", "tiers": ["w--", "w--", "w--", "w--"] }
-            ]),
-        ),
+/// The item check's config a scene draws, as `defaultConfig()` writes it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemCheckSceneConfig {
+    language: &'static str,
+    widgets: Vec<ItemCheckWidgetScene>,
+}
+
+/// The `item-check` widget a scene draws.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemCheckWidgetScene {
+    wm_type: &'static str,
+    maps: MapCheckConfig,
+    ultimatum: UltimatumCheckConfig,
+}
+
+/// The Ultimatum decisions a scene draws. `survive-currency` marks `Stormcaller Runes` II and up
+/// deadly (its roll is tier II) and `Unlucky Criticals` a warning; `altar-currency` marks nothing
+/// and turns the unseen eye on.
+fn ultimatum_scene_decisions(case: &str) -> UltimatumCheckConfig {
+    let selected_mods = if case == "altar-currency" {
+        Vec::new()
+    } else {
+        vec![
+            UltimatumModDecision {
+                name: "Stormcaller Runes".to_owned(),
+                tiers: ["---", "d--", "d--", "d--"].map(str::to_owned),
+            },
+            UltimatumModDecision {
+                name: "Unlucky Criticals".to_owned(),
+                tiers: ["w--", "w--", "w--", "w--"].map(str::to_owned),
+            },
+        ]
     };
-    serde_json::json!({
-        "language": "en",
-        "widgets": [{
-            "wmType": "item-check",
-            "maps": { "profile": 1, "showNewStats": false, "selectedStats": [] },
-            "ultimatum": { "showNewMods": show_new_mods, "selectedMods": selected_mods }
-        }]
+    UltimatumCheckConfig { show_new_mods: case == "altar-currency", selected_mods }
+}
+
+/// The item check widget's config a scene draws: the map profile both checks share, and the
+/// Ultimatum decisions.
+fn ultimatum_check_config(case: &str) -> serde_json::Value {
+    wraex_core::js::json_value(&ItemCheckSceneConfig {
+        language: "en",
+        widgets: vec![ItemCheckWidgetScene {
+            wm_type: "item-check",
+            maps: MapCheckConfig { profile: 1, show_new_stats: false, selected_stats: Vec::new() },
+            ultimatum: ultimatum_scene_decisions(case),
+        }],
     })
 }
 
@@ -755,7 +781,7 @@ pub const SCENES: &[Scene] = &[
         if let Some(settings) = app.settings.as_mut()
             && let Some(widget) = crate::settings::widget_mut(&mut settings.config, "item-check")
         {
-            widget["ultimatum"] = ultimatum_check_config("survive-currency")["widgets"][0]["ultimatum"].clone();
+            widget["ultimatum"] = wraex_core::js::json_value(&ultimatum_scene_decisions("survive-currency"));
         }
     }),
     ("settings-poe1-item-check", |app| app.settings_page(GameId::Poe1, Page::ItemCheck)),

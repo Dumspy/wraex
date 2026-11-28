@@ -51,6 +51,11 @@ mod tests {
 
     use super::*;
 
+    /// One `filters.ultimatum` chip as `(value, label, disabled)`.
+    fn ultimatum_field(filter: &filters::UltimatumFilter) -> (&str, &str, bool) {
+        (filter.value.as_str(), filter.label.as_str(), filter.disabled)
+    }
+
     /// `options.json` of a corpus case: what the preset, trade and item-check
     /// comparisons read.
     #[derive(Debug, Deserialize)]
@@ -299,12 +304,9 @@ mod tests {
 
         let (filters, request) = check("survive-currency", include_str!("../testdata/ultimatum/survive-currency.txt"));
         let ultimatum = filters.ultimatum.as_ref().expect("ultimatum filters");
-        fn fields(filter: Option<&filters::UltimatumFilter>) -> Option<(&str, &str, bool)> {
-            filter.map(|filter| (filter.value.as_str(), filter.label.as_str(), filter.disabled))
-        }
-        assert_eq!(fields(ultimatum.challenge.as_ref()), Some(("Survival", "Survive", true)));
-        assert_eq!(fields(ultimatum.reward.as_ref()), Some(("DoubleCurrency", "Currency", false)));
-        assert_eq!(fields(ultimatum.input.as_ref()), Some(("Vaal Orb", "Vaal Orb", false)));
+        assert_eq!(ultimatum.challenge.as_ref().map(ultimatum_field), Some(("Survival", "Survive", true)));
+        assert_eq!(ultimatum.reward.as_ref().map(ultimatum_field), Some(("DoubleCurrency", "Currency", false)));
+        assert_eq!(ultimatum.input.as_ref().map(ultimatum_field), Some(("Vaal Orb", "Vaal Orb", false)));
         assert!(ultimatum.output.is_none());
         let ultimatum_filters = |request: &trade::TradeRequest| request.query.filters.get("ultimatum_filters").cloned();
         assert_eq!(
@@ -331,10 +333,16 @@ mod tests {
         let (filters, request) =
             check("survive-unique-swap", include_str!("../testdata/ultimatum/survive-unique-swap.txt"));
         let ultimatum = filters.ultimatum.as_ref().expect("ultimatum filters");
-        assert_eq!(fields(ultimatum.challenge.as_ref()), Some(("Survival", "Survive", true)));
-        assert_eq!(fields(ultimatum.reward.as_ref()), Some(("ExchangeUnique", "Unique Item", false)));
-        assert_eq!(fields(ultimatum.input.as_ref()), Some(("Prospero's Protection", "Prospero's Protection", false)));
-        assert_eq!(fields(ultimatum.output.as_ref()), Some(("Grasping Nightshade", "Grasping Nightshade", false)));
+        assert_eq!(ultimatum.challenge.as_ref().map(ultimatum_field), Some(("Survival", "Survive", true)));
+        assert_eq!(ultimatum.reward.as_ref().map(ultimatum_field), Some(("ExchangeUnique", "Unique Item", false)));
+        assert_eq!(
+            ultimatum.input.as_ref().map(ultimatum_field),
+            Some(("Prospero's Protection", "Prospero's Protection", false))
+        );
+        assert_eq!(
+            ultimatum.output.as_ref().map(ultimatum_field),
+            Some(("Grasping Nightshade", "Grasping Nightshade", false))
+        );
         assert_eq!(
             ultimatum_filters(&request),
             Some(serde_json::json!({"filters": {
@@ -346,9 +354,12 @@ mod tests {
 
         let (filters, request) = check("waves-div-cards", include_str!("../testdata/ultimatum/waves-div-cards.txt"));
         let ultimatum = filters.ultimatum.as_ref().expect("ultimatum filters");
-        assert_eq!(fields(ultimatum.challenge.as_ref()), Some(("Exterminate", "Defeat waves of enemies", true)));
-        assert_eq!(fields(ultimatum.reward.as_ref()), Some(("DoubleDivCards", "Divination Cards", false)));
-        assert_eq!(fields(ultimatum.input.as_ref()), Some(("Monochrome", "Monochrome", false)));
+        assert_eq!(
+            ultimatum.challenge.as_ref().map(ultimatum_field),
+            Some(("Exterminate", "Defeat waves of enemies", true))
+        );
+        assert_eq!(ultimatum.reward.as_ref().map(ultimatum_field), Some(("DoubleDivCards", "Divination Cards", false)));
+        assert_eq!(ultimatum.input.as_ref().map(ultimatum_field), Some(("Monochrome", "Monochrome", false)));
         assert!(ultimatum.output.is_none());
         assert_eq!(
             ultimatum_filters(&request),

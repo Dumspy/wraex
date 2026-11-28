@@ -20,6 +20,11 @@ use crate::ui::icon;
 /// The tier numerals the game writes after a modifier's name (`I` is left off).
 const TIERS: [&str; 4] = ["I", "II", "III", "IV"];
 
+/// A tier's numeral; tiers outside `I`..`IV` read as `IV`, as the game caps them.
+fn tier_numeral(tier: u8) -> &'static str {
+    TIERS.get(usize::from(tier.saturating_sub(1)).min(3)).copied().unwrap_or("IV")
+}
+
 /// The item check's Ultimatum card.
 pub fn view<S: 'static>(
     ultimatum: &Ultimatum,
@@ -80,11 +85,10 @@ fn header<S: 'static>(ultimatum: &Ultimatum, config: &UltimatumCheckConfig, prof
 
 /// The skull or warning badge; a fine roll gets no badge at all.
 fn verdict_badge(verdict: Verdict) -> Option<El> {
-    let (label, fill, glyph) = match verdict {
-        Verdict::Deadly => (i18n::t("ultimatum.dont_run"), theme::red(700), icon::skull as fn(f32, rune::Color) -> El),
-        Verdict::Warning => {
-            (i18n::t("ultimatum.careful"), theme::orange(600), icon::warning as fn(f32, rune::Color) -> El)
-        }
+    type Glyph = fn(f32, rune::Color) -> El;
+    let (label, fill, glyph): (String, rune::Color, Glyph) = match verdict {
+        Verdict::Deadly => (i18n::t("ultimatum.dont_run"), theme::red(700), icon::skull),
+        Verdict::Warning => (i18n::t("ultimatum.careful"), theme::orange(600), icon::warning),
         Verdict::Fine => return None,
     };
     Some(
@@ -148,15 +152,17 @@ fn info_line(key: &str, content: &str) -> El {
 
 /// `Vaal Orb ×20`; a unique has no stack count.
 fn sacrifice_text(ultimatum: &Ultimatum) -> String {
-    match ultimatum.sacrifice.count {
-        Some(count) => format!("{} \u{d7}{count}", ultimatum.sacrifice.name),
-        None => ultimatum.sacrifice.name.clone(),
-    }
+    ultimatum
+        .sacrifice
+        .count
+        .map_or_else(|| ultimatum.sacrifice.name.clone(), |count| format!("{} \u{d7}{count}", ultimatum.sacrifice.name))
 }
 
 /// The worth line, "Sacrifice worth 87c · Reward worth 174c", and under it the profit if the
-/// encounter is won, green or red. The item check and the price check both draw it; `prefix`
-/// keys the elements. Empty until the price list has loaded.
+/// encounter is won, green or red.
+///
+/// The item check and the price check both draw it; `prefix` keys the elements. Empty until the
+/// price list has loaded.
 pub fn value_lines(prefix: &str, value: UltimatumValue, prices: &Prices) -> Vec<El> {
     if prices.is_empty() {
         return Vec::new();
@@ -227,11 +233,12 @@ fn modifier_row<S: 'static>(
     profile: u32,
     project: Project<S>,
 ) -> El {
+    type Glyph = fn(f32, rune::Color) -> El;
     let current = rules::decision(config, profile, &modifier.name, modifier.tier);
-    let (fill, glyph) = match current {
-        Some('d') => (Some(theme::red(700)), Some(icon::skull as fn(f32, rune::Color) -> El)),
-        Some('w') => (Some(theme::orange(600)), Some(icon::warning as fn(f32, rune::Color) -> El)),
-        Some('g') => (Some(theme::green(700)), Some(icon::check as fn(f32, rune::Color) -> El)),
+    let (fill, glyph): (Option<rune::Color>, Option<Glyph>) = match current {
+        Some('d') => (Some(theme::red(700)), Some(icon::skull)),
+        Some('w') => (Some(theme::orange(600)), Some(icon::warning)),
+        Some('g') => (Some(theme::green(700)), Some(icon::check)),
         _ => (None, None),
     };
     let name = modifier.name.clone();
@@ -245,7 +252,7 @@ fn modifier_row<S: 'static>(
         .min_w(0.0)
         .focusable(true)
         .role("button")
-        .label(format!("{} {}", modifier.name, TIERS[usize::from(tier.saturating_sub(1)).min(3)]))
+        .label(format!("{} {}", modifier.name, tier_numeral(tier)))
         .on_press(move |s: &mut S| {
             let check = project(s);
             let profile = check.maps.profile;
@@ -306,7 +313,7 @@ fn modifier_text(modifier: &UltimatumModifier, index: usize, marked: bool) -> El
         );
     if modifier.tier > 1 {
         name = name.child(
-            text(TIERS[usize::from(modifier.tier.saturating_sub(1)).min(3)])
+            text(tier_numeral(modifier.tier))
                 .key(format!("ultimatum-mod-{index}-tier"))
                 .font(type_::XS)
                 .color(tier_color),

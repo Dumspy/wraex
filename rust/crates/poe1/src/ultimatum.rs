@@ -11,7 +11,7 @@ use crate::parser::item::Item;
 use crate::prices::{DbQuery, Prices};
 
 /// One Inscribed Ultimatum.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Ultimatum {
     pub challenge: Challenge,
@@ -27,7 +27,7 @@ pub struct Ultimatum {
 }
 
 /// The encounter's objective.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Challenge {
     Exterminate,
     Survival,
@@ -38,30 +38,30 @@ pub enum Challenge {
 
 impl Challenge {
     /// The trade site's `ultimatum_challenge` option id.
-    pub fn trade_id(&self) -> Option<&'static str> {
+    pub const fn trade_id(&self) -> Option<&'static str> {
         match self {
-            Challenge::Exterminate => Some("Exterminate"),
-            Challenge::Survival => Some("Survival"),
-            Challenge::Defense => Some("Defense"),
-            Challenge::Conquer => Some("Conquer"),
-            Challenge::Unknown(_) => None,
+            Self::Exterminate => Some("Exterminate"),
+            Self::Survival => Some("Survival"),
+            Self::Defense => Some("Defense"),
+            Self::Conquer => Some("Conquer"),
+            Self::Unknown(_) => None,
         }
     }
 
     /// The challenge's own text, as the item writes it (`Challenge: Survive`).
     pub fn label(&self) -> &str {
         match self {
-            Challenge::Exterminate => "Defeat waves of enemies",
-            Challenge::Survival => "Survive",
-            Challenge::Defense => "Protect the Altar",
-            Challenge::Conquer => "Stand in the Stone Circles",
-            Challenge::Unknown(text) => text,
+            Self::Exterminate => "Defeat waves of enemies",
+            Self::Survival => "Survive",
+            Self::Defense => "Protect the Altar",
+            Self::Conquer => "Stand in the Stone Circles",
+            Self::Unknown(text) => text,
         }
     }
 }
 
 /// What the item demands to start the encounter.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Sacrifice {
     pub name: String,
     /// `None` for a unique, which has no stack count.
@@ -70,7 +70,7 @@ pub struct Sacrifice {
 }
 
 /// What winning the encounter pays out.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Reward {
     DoubleCurrency,
     DoubleDivCards,
@@ -81,40 +81,40 @@ pub enum Reward {
 
 impl Reward {
     /// The trade site's `ultimatum_reward` option id.
-    pub fn trade_id(&self) -> Option<&'static str> {
+    pub const fn trade_id(&self) -> Option<&'static str> {
         match self {
-            Reward::DoubleCurrency => Some("DoubleCurrency"),
-            Reward::DoubleDivCards => Some("DoubleDivCards"),
-            Reward::MirrorRare => Some("MirrorRare"),
-            Reward::ExchangeUnique(_) => Some("ExchangeUnique"),
-            Reward::Unknown(_) => None,
+            Self::DoubleCurrency => Some("DoubleCurrency"),
+            Self::DoubleDivCards => Some("DoubleDivCards"),
+            Self::MirrorRare => Some("MirrorRare"),
+            Self::ExchangeUnique(_) => Some("ExchangeUnique"),
+            Self::Unknown(_) => None,
         }
     }
 
     /// The short name a filter chip shows (`Reward: Currency`); the trade site's wording.
     pub fn label(&self) -> &str {
         match self {
-            Reward::DoubleCurrency => "Currency",
-            Reward::DoubleDivCards => "Divination Cards",
-            Reward::MirrorRare => "Mirrored Rare Item",
-            Reward::ExchangeUnique(_) => "Unique Item",
-            Reward::Unknown(text) => text,
+            Self::DoubleCurrency => "Currency",
+            Self::DoubleDivCards => "Divination Cards",
+            Self::MirrorRare => "Mirrored Rare Item",
+            Self::ExchangeUnique(_) => "Unique Item",
+            Self::Unknown(text) => text,
         }
     }
 
     /// The reward as the item writes it (`Doubles sacrificed Currency`, or the unique's name).
     pub fn description(&self) -> &str {
         match self {
-            Reward::DoubleCurrency => "Doubles sacrificed Currency",
-            Reward::DoubleDivCards => "Doubles sacrificed Divination Cards",
-            Reward::MirrorRare => "Mirrored Rare Item",
-            Reward::ExchangeUnique(name) | Reward::Unknown(name) => name,
+            Self::DoubleCurrency => "Doubles sacrificed Currency",
+            Self::DoubleDivCards => "Doubles sacrificed Divination Cards",
+            Self::MirrorRare => "Mirrored Rare Item",
+            Self::ExchangeUnique(name) | Self::Unknown(name) => name,
         }
     }
 }
 
 /// One rolled modifier and its explanation.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UltimatumModifier {
     pub name: String,
@@ -192,8 +192,8 @@ pub fn parse(item: &Item, d: &Data) -> Option<Ultimatum> {
         for line in item.raw_text.split('\n').map(str::trim_end) {
             if line == "--------" {
                 sections.push(Vec::new());
-            } else {
-                sections.last_mut().unwrap().push(line);
+            } else if let Some(section) = sections.last_mut() {
+                section.push(line);
             }
         }
         sections
@@ -203,7 +203,7 @@ pub fn parse(item: &Item, d: &Data) -> Option<Ultimatum> {
     let mut area_level = None;
     let mut sacrifice = Sacrifice { name: String::new(), count: None };
     let mut reward_text = String::new();
-    for line in sections.get(1).map(Vec::as_slice).unwrap_or(&[]) {
+    for line in sections.get(1).map(Vec::as_slice).unwrap_or_default() {
         if let Some(text) = line.trim().strip_prefix("Challenge:") {
             challenge = challenge_from(text.trim());
         } else if let Some(text) = line.trim().strip_prefix("Area Level:") {
@@ -211,11 +211,12 @@ pub fn parse(item: &Item, d: &Data) -> Option<Ultimatum> {
         } else if let Some(text) = line.trim().strip_prefix("Requires Sacrifice:") {
             sacrifice = sacrifice_from(text.trim());
         } else if let Some(text) = line.trim().strip_prefix("Reward:") {
-            reward_text = text.trim().to_owned();
+            text.trim().clone_into(&mut reward_text);
         }
     }
 
-    let (modifiers, monster_damage, monster_life) = modifiers_from(sections.get(2).map(Vec::as_slice).unwrap_or(&[]));
+    let (modifiers, monster_damage, monster_life) =
+        modifiers_from(sections.get(2).map(Vec::as_slice).unwrap_or_default());
     let reward = reward_from(&reward_text, &sacrifice, d);
     Some(Ultimatum { challenge, area_level, sacrifice, reward, modifiers, monster_damage, monster_life })
 }
@@ -261,37 +262,35 @@ fn modifiers_from(lines: &[&str]) -> (Vec<UltimatumModifier>, Option<u32>, Optio
     let mut monster_damage = None;
     let mut monster_life = None;
     let mut i = 0;
-    while i < lines.len() {
-        let line = lines[i];
+    while let Some(line) = lines.get(i) {
         if line.is_empty() {
-            i += 1;
+            i = i.saturating_add(1);
         } else if let Some(value) = percent_value(line, " increased Monster Damage") {
             monster_damage = Some(value);
-            i += 1;
+            i = i.saturating_add(1);
         } else if let Some(value) = percent_value(line, " more Monster Life") {
             monster_life = Some(value);
-            i += 1;
+            i = i.saturating_add(1);
         } else if line.starts_with('(') {
             // A description with no modifier before it.
-            while i < lines.len() && !lines[i].ends_with(')') {
-                i += 1;
+            while lines.get(i).is_some_and(|line| !line.ends_with(')')) {
+                i = i.saturating_add(1);
             }
-            i += 1;
+            i = i.saturating_add(1);
         } else {
             let (name, tier) = split_tier(line);
-            i += 1;
+            i = i.saturating_add(1);
             let mut description = Vec::new();
-            while i < lines.len() && lines[i].starts_with('(') {
-                loop {
-                    let l = lines[i];
-                    description.push(l);
-                    i += 1;
-                    if l.ends_with(')') || i >= lines.len() {
+            while lines.get(i).is_some_and(|line| line.starts_with('(')) {
+                while let Some(line) = lines.get(i) {
+                    description.push(*line);
+                    i = i.saturating_add(1);
+                    if line.ends_with(')') || lines.get(i).is_none() {
                         break;
                     }
                 }
             }
-            modifiers.push(UltimatumModifier { name, tier, description: strip_parentheses(description.join("\n")) });
+            modifiers.push(UltimatumModifier { name, tier, description: strip_parentheses(&description.join("\n")) });
         }
     }
     (modifiers, monster_damage, monster_life)
@@ -315,9 +314,9 @@ fn split_tier(line: &str) -> (String, u8) {
     (name.to_owned(), tier)
 }
 
-fn strip_parentheses(text: String) -> String {
-    let text = text.strip_prefix('(').unwrap_or(&text).to_owned();
-    text.strip_suffix(')').unwrap_or(&text).to_owned()
+fn strip_parentheses(text: &str) -> String {
+    let text = text.strip_prefix('(').unwrap_or(text);
+    text.strip_suffix(')').unwrap_or(text).to_owned()
 }
 
 #[cfg(test)]

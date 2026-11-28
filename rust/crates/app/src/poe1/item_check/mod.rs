@@ -366,6 +366,7 @@ fn grouped(value: f64) -> String {
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_macros, reason = "expected JSON written as literals")]
 mod tests {
     use super::*;
 

@@ -944,48 +944,43 @@ pub enum UltimatumFilterKind {
 
 impl UltimatumFilterKind {
     /// The order the block draws them in.
-    pub const ALL: [UltimatumFilterKind; 4] = [
-        UltimatumFilterKind::Challenge,
-        UltimatumFilterKind::Reward,
-        UltimatumFilterKind::Input,
-        UltimatumFilterKind::Output,
-    ];
+    pub const ALL: [Self; 4] = [Self::Challenge, Self::Reward, Self::Input, Self::Output];
 
     /// The key its chip is named with (`ultimatum_challenge` in the trade request).
     pub const fn key(self) -> &'static str {
         match self {
-            UltimatumFilterKind::Challenge => "challenge",
-            UltimatumFilterKind::Reward => "reward",
-            UltimatumFilterKind::Input => "input",
-            UltimatumFilterKind::Output => "output",
+            Self::Challenge => "challenge",
+            Self::Reward => "reward",
+            Self::Input => "input",
+            Self::Output => "output",
         }
     }
 
     /// The i18n key of the chip's label; the output is a reward too.
     pub const fn label_key(self) -> &'static str {
         match self {
-            UltimatumFilterKind::Challenge => "ultimatum.challenge",
-            UltimatumFilterKind::Reward | UltimatumFilterKind::Output => "ultimatum.reward",
-            UltimatumFilterKind::Input => "ultimatum.sacrifice",
+            Self::Challenge => "ultimatum.challenge",
+            Self::Reward | Self::Output => "ultimatum.reward",
+            Self::Input => "ultimatum.sacrifice",
         }
     }
 
     /// This kind's filter, when the preset has it.
-    pub fn get(self, filters: &UltimatumFilters) -> Option<&UltimatumFilter> {
+    pub const fn get(self, filters: &UltimatumFilters) -> Option<&UltimatumFilter> {
         match self {
-            UltimatumFilterKind::Challenge => filters.challenge.as_ref(),
-            UltimatumFilterKind::Reward => filters.reward.as_ref(),
-            UltimatumFilterKind::Input => filters.input.as_ref(),
-            UltimatumFilterKind::Output => filters.output.as_ref(),
+            Self::Challenge => filters.challenge.as_ref(),
+            Self::Reward => filters.reward.as_ref(),
+            Self::Input => filters.input.as_ref(),
+            Self::Output => filters.output.as_ref(),
         }
     }
 
-    fn get_mut(self, filters: &mut UltimatumFilters) -> Option<&mut UltimatumFilter> {
+    const fn get_mut(self, filters: &mut UltimatumFilters) -> Option<&mut UltimatumFilter> {
         match self {
-            UltimatumFilterKind::Challenge => filters.challenge.as_mut(),
-            UltimatumFilterKind::Reward => filters.reward.as_mut(),
-            UltimatumFilterKind::Input => filters.input.as_mut(),
-            UltimatumFilterKind::Output => filters.output.as_mut(),
+            Self::Challenge => filters.challenge.as_mut(),
+            Self::Reward => filters.reward.as_mut(),
+            Self::Input => filters.input.as_mut(),
+            Self::Output => filters.output.as_mut(),
         }
     }
 }

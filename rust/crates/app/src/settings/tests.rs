@@ -10,6 +10,22 @@ use super::*;
 use crate::App;
 use crate::theme;
 
+/// The `ultimatum` decisions in the settings window's working config.
+#[derive(Debug, Default, Deserialize)]
+struct UltimatumWidgetView {
+    #[serde(default)]
+    ultimatum: Option<wraex_poe1::ultimatum_check::UltimatumCheckConfig>,
+}
+
+/// The working copy's `ultimatum`, as the item check widget holds it.
+fn ultimatum_config(app: &App) -> wraex_poe1::ultimatum_check::UltimatumCheckConfig {
+    let config = &app.settings.as_ref().expect("the settings window").config;
+    crate::settings::widget(config, "item-check")
+        .and_then(|widget| UltimatumWidgetView::deserialize(widget).ok())
+        .and_then(|view| view.ultimatum)
+        .unwrap_or_default()
+}
+
 fn runtime(app: App) -> Runtime<App> {
     let text = TextSystem::new(theme::FONTS, theme::FAMILIES);
     let mut runtime = Runtime::with_text(app, crate::view, (WIDTH, HEIGHT), Env::new(true, 1.0), text);
@@ -395,17 +411,7 @@ fn an_ultimatum_modifier_sets_one_tier_at_a_time() {
     assert_eq!(text_of(&runtime, "ultimatum-profile").as_deref(), Some("Profile I"));
 
     let tiers = |runtime: &Runtime<App>| -> Vec<String> {
-        runtime.state.settings.as_ref().unwrap().config["widgets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|widget| widget["wmType"] == "item-check")
-            .unwrap()["ultimatum"]["selectedMods"][0]["tiers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tier| tier.as_str().unwrap().to_owned())
-            .collect()
+        ultimatum_config(&runtime.state).selected_mods.first().map_or_else(Vec::new, |modifier| modifier.tiers.to_vec())
     };
     assert_eq!(tiers(&runtime), ["---", "---", "---", "---"]);
 
@@ -422,17 +428,7 @@ fn an_ultimatum_modifier_sets_one_tier_at_a_time() {
     assert_eq!(tiers(&runtime), ["d--", "---", "w--", "---"]);
 
     click(&mut runtime, "ultimatum-0-remove");
-    assert!(
-        runtime.state.settings.as_ref().unwrap().config["widgets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|widget| widget["wmType"] == "item-check")
-            .unwrap()["ultimatum"]["selectedMods"]
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(ultimatum_config(&runtime.state).selected_mods, []);
     assert!(runtime.find("ultimatum-empty").is_some(), "the empty page explains itself");
 }
 

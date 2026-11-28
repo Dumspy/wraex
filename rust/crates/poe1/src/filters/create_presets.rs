@@ -53,6 +53,19 @@ fn logbook_presets(d: &Data, item: &Item, exact: &CreateOptions, range: f64) -> 
     Ok(Presets { active: ROMAN_NUMERALS[0].to_owned(), presets })
 }
 
+/// `createPresets`'s Inscribed Ultimatum branch: the base type alone, since the modifier lines
+/// are the encounter's, not trade stats (upstream has no Ultimatum support).
+fn ultimatum_presets(d: &Data, item: &Item, exact: &CreateOptions) -> R<Presets> {
+    Ok(Presets {
+        active: "filters.preset_exact".to_owned(),
+        presets: vec![FilterPreset {
+            id: "filters.preset_exact".to_owned(),
+            filters: create_filters(d, item, exact)?,
+            stats: Vec::new(),
+        }],
+    })
+}
+
 /// `createPresets`
 pub fn create_presets(d: &Data, item: &Item, opts: &CreatePresetsOptions) -> R<Presets> {
     let exact = CreateOptions { exact: true, ..opts.filters.clone() };
@@ -64,14 +77,7 @@ pub fn create_presets(d: &Data, item: &Item, opts: &CreatePresetsOptions) -> R<P
     // An Inscribed Ultimatum's modifier lines are the encounter's, not trade stats, so it gets
     // one preset with nothing to tick (upstream has no Ultimatum support).
     if crate::ultimatum::is_ultimatum(item) {
-        return Ok(Presets {
-            active: "filters.preset_exact".to_owned(),
-            presets: vec![FilterPreset {
-                id: "filters.preset_exact".to_owned(),
-                filters: create_filters(d, item, &exact)?,
-                stats: Vec::new(),
-            }],
-        });
+        return ultimatum_presets(d, item, &exact);
     }
 
     if item.ref_name_is("Expedition Logbook") {

@@ -1,8 +1,11 @@
-//! The Ultimatum page: every modifier the player has a decision for, its four tiers, and
-//! Remove. There is no static list of Ultimatum modifiers, so a row exists only once the item
-//! check (or this page) created one, and each chip sets that one tier for the current profile.
+//! The Ultimatum page: every modifier the player has a decision for, its four tiers, and Remove.
+//!
+//! There is no static list of Ultimatum modifiers, so a row exists only once the item check (or
+//! this page) created one, and each chip sets that one tier for the current profile.
 
 use rune::{El, col, row, text};
+use serde::Deserialize;
+use serde_json::Value;
 use wraex_poe1::map_check;
 use wraex_poe1::ultimatum_check::{self, UltimatumCheckConfig, UltimatumModDecision};
 
@@ -16,23 +19,28 @@ const TIERS: [&str; 4] = ["I", "II", "III", "IV"];
 
 /// The `maps.profile` both checks decide for.
 fn profile(settings: &Settings) -> u32 {
-    Field::Maps("profile").read(&settings.config).as_u64().unwrap_or(1) as u32
+    u32::deserialize(Field::Maps("profile").read(&settings.config)).unwrap_or(1)
+}
+
+/// The parts of the `item-check` widget this page reads.
+#[derive(Debug, Default, Deserialize)]
+struct WidgetView {
+    #[serde(default)]
+    ultimatum: Option<UltimatumCheckConfig>,
 }
 
 /// The item check widget's `ultimatum`, or the defaults when it has none yet.
 fn config(settings: &Settings) -> UltimatumCheckConfig {
     crate::settings::widget(&settings.config, "item-check")
-        .and_then(|widget| widget.get("ultimatum"))
-        .and_then(|ultimatum| serde_json::from_value(ultimatum.clone()).ok())
+        .and_then(|widget| WidgetView::deserialize(widget).ok())
+        .and_then(|view| view.ultimatum)
         .unwrap_or_default()
 }
 
 /// Write the working copy's `ultimatum`, creating the key an old config lacks.
 fn store(settings: &mut Settings, config: &UltimatumCheckConfig) {
-    let value = serde_json::to_value(config).expect("the Ultimatum check is JSON");
-    if let Some(widget) = crate::settings::widget_mut(&mut settings.config, "item-check")
-        && let Some(object) = widget.as_object_mut()
-    {
+    let Ok(value) = serde_json::to_value(config) else { return };
+    if let Some(Value::Object(object)) = crate::settings::widget_mut(&mut settings.config, "item-check") {
         object.insert("ultimatum".to_owned(), value);
     }
 }
@@ -41,7 +49,7 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     let profile = profile(settings);
     let config = config(settings);
 
-    let numeral = TIERS[usize::try_from(profile.saturating_sub(1)).unwrap_or(0).min(3)];
+    let numeral = TIERS.get(usize::try_from(profile.saturating_sub(1)).unwrap_or(0).min(3)).copied().unwrap_or("I");
     let toolbar = row()
         .key("ultimatum-toolbar")
         .w_full()
@@ -95,7 +103,7 @@ fn entry<S: 'static>(
 ) -> El {
     let mut chips = row().key(format!("ultimatum-{index}-tiers")).gap(theme::rem(0.25)).items_center();
     for tier in 0..TIERS.len() {
-        chips = chips.child(chip(&modifier.name, tier, &modifier.tiers[tier], profile, index, project));
+        chips = chips.child(chip(modifier, tier, profile, index, project));
     }
 
     let name = modifier.name.clone();
@@ -133,8 +141,16 @@ fn entry<S: 'static>(
 }
 
 /// One tier's chip: its numeral on the decision's colour, cycling that tier alone.
-fn chip<S: 'static>(name: &str, tier: usize, set: &str, profile: u32, index: usize, project: Project<S>) -> El {
-    let at = set.chars().nth(profile.saturating_sub(1) as usize).unwrap_or('-');
+fn chip<S: 'static>(
+    modifier: &UltimatumModDecision,
+    tier: usize,
+    profile: u32,
+    index: usize,
+    project: Project<S>,
+) -> El {
+    let set = modifier.tiers.get(tier).map_or("---", String::as_str);
+    let at =
+        usize::try_from(profile.saturating_sub(1)).ok().and_then(|profile| set.chars().nth(profile)).unwrap_or('-');
     let fill = match at {
         'd' => theme::red(700),
         'w' => theme::orange(600),
@@ -142,9 +158,9 @@ fn chip<S: 'static>(name: &str, tier: usize, set: &str, profile: u32, index: usi
         's' => theme::gray(700),
         _ => theme::gray(800),
     };
-    let numeral = TIERS[tier];
-    let key = format!("ultimatum-{index}-tier-{}", tier + 1);
-    let name = name.to_owned();
+    let numeral = TIERS.get(tier).copied().unwrap_or("I");
+    let key = format!("ultimatum-{index}-tier-{}", tier.saturating_add(1));
+    let name = modifier.name.clone();
     let mut chip = row()
         .key(key.clone())
         .w(theme::rem(1.5))
@@ -159,7 +175,13 @@ fn chip<S: 'static>(name: &str, tier: usize, set: &str, profile: u32, index: usi
         .on_press(move |s: &mut S| {
             let mut config = config(project(s));
             let next = map_check::next_decision(&at.to_string());
-            ultimatum_check::set_tier_decision(&mut config, profile, &name, tier as u8 + 1, next);
+            ultimatum_check::set_tier_decision(
+                &mut config,
+                profile,
+                &name,
+                u8::try_from(tier).unwrap_or(0).saturating_add(1),
+                next,
+            );
             store(project(s), &config);
         })
         .child(text(numeral).key(format!("{key}-text")).font(type_::XS).color(theme::gray(200)));
@@ -170,7 +192,7 @@ fn chip<S: 'static>(name: &str, tier: usize, set: &str, profile: u32, index: usi
 }
 
 /// The chip's own words, for the accessibility label only.
-fn decision_label(at: char) -> &'static str {
+const fn decision_label(at: char) -> &'static str {
     match at {
         'd' => "deadly",
         'w' => "warning",

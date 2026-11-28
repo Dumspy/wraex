@@ -1,6 +1,8 @@
-//! The Inscribed Ultimatum check: the modifiers a player refuses, per profile. Upstream has no
-//! Ultimatum support, so the rules are the port's own; the decision characters and the profile
-//! are [`crate::map_check`]'s, which is why both live in the item check widget's config.
+//! The Inscribed Ultimatum check: the modifiers a player refuses, per profile.
+//!
+//! Upstream has no Ultimatum support, so the rules are the port's own; the decision characters
+//! and the profile are [`crate::map_check`]'s, which is why both live in the item check
+//! widget's config.
 //!
 //! A modifier's tier is part of the game's roll: marking `Razor Dance III` as deadly also marks
 //! its IV (the same modifier, rolled harder) and leaves I and II alone.
@@ -11,7 +13,7 @@ use crate::map_check::decision_create;
 use crate::ultimatum::Ultimatum;
 
 /// The item check widget's `ultimatum` object.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct UltimatumCheckConfig {
     /// Draw the eye column for modifiers the profile has not seen yet.
@@ -21,7 +23,7 @@ pub struct UltimatumCheckConfig {
 }
 
 /// One modifier's decisions, one map-check decision set per tier (`I`..`IV`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UltimatumModDecision {
     /// The modifier's name without its tier numeral (`Razor Dance`).
     pub name: String,
@@ -46,34 +48,39 @@ fn tier_index(tier: u8) -> Option<usize> {
 /// `g` good, `s` seen. `None` when the modifier has no entry or the profile is past its set.
 pub fn decision(config: &UltimatumCheckConfig, profile: u32, name: &str, tier: u8) -> Option<char> {
     let entry = config.selected_mods.iter().find(|entry| entry.name == name)?;
-    entry.tiers.get(tier_index(tier)?)?.chars().nth(profile.checked_sub(1)? as usize)
+    let profile = usize::try_from(profile.checked_sub(1)?).ok()?;
+    entry.tiers.get(tier_index(tier)?)?.chars().nth(profile)
 }
 
 /// The entry for `name`, created on first use: there is no static list of Ultimatum modifiers.
-fn entry_mut<'a>(config: &'a mut UltimatumCheckConfig, name: &str) -> &'a mut UltimatumModDecision {
-    let index = match config.selected_mods.iter().position(|entry| entry.name == name) {
-        Some(index) => index,
-        None => {
-            config.selected_mods.push(UltimatumModDecision { name: name.to_owned(), ..Default::default() });
-            config.selected_mods.len() - 1
-        }
+fn entry_mut<'a>(config: &'a mut UltimatumCheckConfig, name: &str) -> Option<&'a mut UltimatumModDecision> {
+    let index = if let Some(index) = config.selected_mods.iter().position(|entry| entry.name == name) {
+        index
+    } else {
+        config.selected_mods.push(UltimatumModDecision { name: name.to_owned(), ..Default::default() });
+        config.selected_mods.len().checked_sub(1)?
     };
-    &mut config.selected_mods[index]
+    config.selected_mods.get_mut(index)
 }
 
 /// One tier's decision, which the settings page sets: every tier stands on its own there.
 pub fn set_tier_decision(config: &mut UltimatumCheckConfig, profile: u32, name: &str, tier: u8, value: &str) {
     let Some(index) = tier_index(tier) else { return };
-    let entry = entry_mut(config, name);
-    entry.tiers[index] = decision_create(value, profile, &entry.tiers[index]);
+    let Some(entry) = entry_mut(config, name) else { return };
+    let Some(set) = entry.tiers.get(index) else { return };
+    let decision = decision_create(value, profile, set);
+    if let Some(slot) = entry.tiers.get_mut(index) {
+        *slot = decision;
+    }
 }
 
 /// A decision from the item check: marking a tier marks it and every higher one for `profile`,
 /// leaving the lower tiers as they were.
 pub fn set_decision(config: &mut UltimatumCheckConfig, profile: u32, name: &str, tier: u8, value: &str) {
     let Some(index) = tier_index(tier) else { return };
-    let entry = entry_mut(config, name);
-    for set in &mut entry.tiers[index..] {
+    let Some(entry) = entry_mut(config, name) else { return };
+    let Some(sets) = entry.tiers.get_mut(index..) else { return };
+    for set in sets {
         *set = decision_create(value, profile, set);
     }
 }
@@ -193,7 +200,7 @@ mod tests {
         let mut config = UltimatumCheckConfig::default();
         set_decision(&mut config, 1, "Razor Dance", 1, "d");
         remove(&mut config, "Razor Dance");
-        assert!(config.selected_mods.is_empty());
+        assert_eq!(config.selected_mods, []);
         assert_eq!(decision(&config, 1, "Razor Dance", 1), None);
     }
 
@@ -202,7 +209,7 @@ mod tests {
         let mut config = UltimatumCheckConfig::default();
         set_decision(&mut config, 1, "Razor Dance", 0, "d");
         set_decision(&mut config, 1, "Razor Dance", 5, "d");
-        assert!(config.selected_mods.is_empty());
+        assert_eq!(config.selected_mods, []);
         assert_eq!(decision(&config, 1, "Razor Dance", 0), None);
         assert_eq!(decision(&config, 1, "Razor Dance", 5), None);
     }

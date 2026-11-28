@@ -1200,15 +1200,26 @@ struct SavedWidgetId {
     wm_id: u32,
 }
 
+/// One saved widget's `wmType`, for finding the item check in the config's `widgets`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedWidgetType {
+    wm_type: String,
+}
+
 /// The saved `item-check` widget object, where the map and Ultimatum decisions live.
 fn saved_item_check(config: &serde_json::Value) -> serde_json::Value {
-    config["widgets"]
-        .as_array()
-        .expect("widgets")
-        .iter()
-        .find(|widget| widget["wmType"] == "item-check")
-        .expect("the saved item-check widget")
-        .clone()
+    SavedWidgets::deserialize(config)
+        .unwrap_or_default()
+        .widgets
+        .into_iter()
+        .find(|widget| SavedWidgetType::deserialize(widget).is_ok_and(|saved| saved.wm_type == "item-check"))
+        .unwrap_or_else(|| panic!("the saved item-check widget"))
+}
+
+/// Whether a saved widget's object carries `key`.
+fn has_key(widget: &serde_json::Value, key: &str) -> bool {
+    matches!(widget, serde_json::Value::Object(object) if object.contains_key(key))
 }
 
 /// The config's `toggle-overlay` hotkey (upstream's `overlayKey`, `Shift + Space`).
@@ -1599,7 +1610,7 @@ fn an_ultimatum_mark_made_in_the_item_check_is_saved() {
         game: GameId::Poe1,
         config: &config,
         mode: Mode::Replay,
-        text: text,
+        text,
         action: None,
     });
     assert!(app.item_check.as_ref().is_some_and(|check| check.open), "the Ultimatum parsed");
@@ -1622,7 +1633,7 @@ fn an_ultimatum_mark_made_in_the_item_check_is_saved() {
         game: GameId::Poe1,
         config: &config,
         mode: Mode::Replay,
-        text: text,
+        text,
         action: None,
     });
     let check = restarted.item_check.as_ref().expect("the item check");
@@ -1708,7 +1719,7 @@ fn a_poe2_map_decision_made_in_the_item_check_is_saved() {
     assert_eq!(maps.profile, 3, "the profile switch reached the file");
     let entry = maps.selected_stats.iter().find(|entry| entry.matcher == matcher).expect("the stat's decisions");
     assert_eq!(entry.decision, "d--", "the stat decision reached the file");
-    assert!(widget.get("ultimatum").is_none(), "EE2's item check has no Ultimatum key");
+    assert!(!has_key(&widget, "ultimatum"), "EE2's item check has no Ultimatum key");
 
     let mut restarted = live_app_poe2_in(&dir);
     let config = restarted.live.as_ref().expect("the live shell").startup.config.clone();
