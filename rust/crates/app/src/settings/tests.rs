@@ -491,9 +491,15 @@ fn a_config_without_the_quick_math_key_gets_its_default() {
         // Upstream's defaults know nothing about Wraex's bar.
         let upstream = match game {
             GameId::Poe2 => wraex_poe2::config::default_config(),
-            _ => wraex_poe1::config::default_config(),
+            GameId::Poe1 => wraex_poe1::config::default_config(),
         };
-        assert!(upstream.get(crate::quick_math::CONFIG_KEY).is_none(), "{game:?}");
+        assert!(
+            !matches!(
+                &upstream,
+                serde_json::Value::Object(config) if config.contains_key(crate::quick_math::CONFIG_KEY)
+            ),
+            "{game:?}"
+        );
         let loaded = load(game, Some(&upstream.to_string()));
         assert_eq!(
             loaded.config[crate::quick_math::CONFIG_KEY],

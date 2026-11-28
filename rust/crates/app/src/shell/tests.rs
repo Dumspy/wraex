@@ -800,13 +800,31 @@ fn the_quick_math_hotkey_comes_from_the_config() {
 /// keyboard hook exists, and the overlay does not hold the keyboard yet.
 #[test]
 fn the_typing_capture_is_armed_only_while_the_bar_waits_for_the_focus() {
-    // (bar open, hook, overlay focused, game in front, overlay asked for the focus)
-    assert!(capture_wanted(true, true, false, true, false), "the bar waits for its first key");
-    assert!(capture_wanted(true, true, false, false, true), "the hand-over is under way");
-    assert!(!capture_wanted(false, true, false, true, false), "a closed bar lets every key through");
-    assert!(!capture_wanted(true, false, false, true, false), "no hook to capture with");
-    assert!(!capture_wanted(true, true, true, false, true), "the overlay window already has the keyboard");
-    assert!(!capture_wanted(true, true, false, false, false), "another application's keys are never taken");
+    // (bar open, hook, the window a key would reach)
+    assert!(
+        capture_wanted(CaptureState { bar_open: true, has_watcher: true, owner: KeyOwner::Game }),
+        "the bar waits for its first key"
+    );
+    assert!(
+        capture_wanted(CaptureState { bar_open: true, has_watcher: true, owner: KeyOwner::OverlayPending }),
+        "the hand-over is under way"
+    );
+    assert!(
+        !capture_wanted(CaptureState { bar_open: false, has_watcher: true, owner: KeyOwner::Game }),
+        "a closed bar lets every key through"
+    );
+    assert!(
+        !capture_wanted(CaptureState { bar_open: true, has_watcher: false, owner: KeyOwner::Game }),
+        "no hook to capture with"
+    );
+    assert!(
+        !capture_wanted(CaptureState { bar_open: true, has_watcher: true, owner: KeyOwner::Overlay }),
+        "the overlay window already has the keyboard"
+    );
+    assert!(
+        !capture_wanted(CaptureState { bar_open: true, has_watcher: true, owner: KeyOwner::Elsewhere }),
+        "another application's keys are never taken"
+    );
 }
 
 /// The price-check hotkey's whole effect: `MAIN->CLIENT::item-text` opens the window on the
@@ -1581,7 +1599,7 @@ fn the_quick_math_hotkey_opens_the_bar_and_enter_copies_the_value() {
     press(&mut app, quick_math_hotkey);
     assert!(!app.quick_math.open);
     poll(&mut app);
-    assert!(drawn(&app).is_empty());
+    assert_eq!(drawn(&app), []);
 }
 
 /// `Widget.vue`'s move handles through the real path: a drag of the stopwatch's centre handle

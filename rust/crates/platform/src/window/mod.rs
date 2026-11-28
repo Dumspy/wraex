@@ -213,6 +213,15 @@ impl ModifierState {
     }
 }
 
+/// The modifiers held, as far as the typing capture cares: Ctrl or Alt makes the key a
+/// shortcut rather than a character (`AltGr` is Ctrl+Alt on Windows).
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct HeldModifiers {
+    pub(crate) ctrl: bool,
+    pub(crate) alt: bool,
+}
+
 /// Whether the armed typing capture takes this key: what a calculator is typed with, on any
 /// layout.
 ///
@@ -224,11 +233,11 @@ impl ModifierState {
 /// Everything else stays with the game: the other letters, Enter, Tab, the arrows, the F-keys,
 /// the modifiers and Delete.
 ///
-/// `ctrl` or `alt` held means no: they are shortcuts (and AltGr is Ctrl+Alt on Windows, so a
-/// character typed with it must not be swallowed either).
+/// A held `Ctrl` or `Alt` means no: they are shortcuts, so a character typed with them must not
+/// be swallowed either.
 #[cfg(any(windows, test))]
-pub(crate) fn is_capture_key(vk: u32, ctrl: bool, alt: bool) -> bool {
-    if ctrl || alt {
+pub(crate) const fn is_capture_key(vk: u32, held: HeldModifiers) -> bool {
+    if held.ctrl || held.alt {
         return false;
     }
     matches!(
@@ -648,7 +657,7 @@ mod tests {
     #[test]
     fn the_capture_key_takes_what_types_a_sum() {
         for vk in CAPTURED_VKS {
-            assert!(is_capture_key(vk, false, false), "vk {vk:#x} types into the bar");
+            assert!(is_capture_key(vk, HeldModifiers { ctrl: false, alt: false }), "vk {vk:#x} types into the bar");
         }
         for vk in [
             0x09, // Tab
@@ -662,18 +671,18 @@ mod tests {
             0x70, 0x77, // F1, F8
             0x5B, // the left Windows key
         ] {
-            assert!(!is_capture_key(vk, false, false), "vk {vk:#x} stays with the game");
+            assert!(!is_capture_key(vk, HeldModifiers { ctrl: false, alt: false }), "vk {vk:#x} stays with the game");
         }
     }
 
-    /// A held Ctrl or Alt is a shortcut, not a character: nothing is captured then (AltGr is
+    /// A held Ctrl or Alt is a shortcut, not a character: nothing is captured then (`AltGr` is
     /// Ctrl+Alt on Windows).
     #[test]
     fn a_held_ctrl_or_alt_keeps_every_key() {
         for vk in CAPTURED_VKS {
-            assert!(!is_capture_key(vk, true, false), "Ctrl+{vk:#x} is a shortcut");
-            assert!(!is_capture_key(vk, false, true), "Alt+{vk:#x} is a shortcut");
-            assert!(!is_capture_key(vk, true, true), "AltGr+{vk:#x} types a character");
+            assert!(!is_capture_key(vk, HeldModifiers { ctrl: true, alt: false }), "Ctrl+{vk:#x} is a shortcut");
+            assert!(!is_capture_key(vk, HeldModifiers { ctrl: false, alt: true }), "Alt+{vk:#x} is a shortcut");
+            assert!(!is_capture_key(vk, HeldModifiers { ctrl: true, alt: true }), "AltGr+{vk:#x} types a character");
         }
     }
 }

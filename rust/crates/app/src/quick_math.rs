@@ -18,7 +18,8 @@
 //! the plain value through the shell's clipboard, not `restoreClipboard`.
 
 use rune::{Color, El, col, row, text, text_input};
-use wraex_core::quick_math::{Error, format_grouped};
+use serde::Deserialize;
+use wraex_core::quick_math::{QuickMathError, format_grouped};
 
 use crate::theme::{self, text as type_};
 
@@ -35,26 +36,38 @@ pub const DEFAULT_KEY: &str = "Alt + M";
 /// `null` or `""` is the user clearing it (the settings recorder writes `null` on Backspace),
 /// and is kept.
 pub fn fill_defaults(config: &mut serde_json::Value) {
-    if let Some(object) = config.as_object_mut() {
+    if let serde_json::Value::Object(object) = config {
         object.entry(CONFIG_KEY.to_owned()).or_insert_with(|| serde_json::Value::String(DEFAULT_KEY.to_owned()));
     }
 }
 
+/// The config fields the bar reads: Wraex's own, which neither reference has.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigView {
+    /// `quickMathKey`; missing until [`fill_defaults`] adds it, and `null` when cleared.
+    #[serde(default)]
+    quick_math_key: Option<String>,
+}
+
 /// The configured hotkey, if the config has a non-empty one.
 pub fn configured_key(config: &serde_json::Value) -> Option<String> {
-    config.get(CONFIG_KEY).and_then(serde_json::Value::as_str).filter(|key| !key.is_empty()).map(str::to_owned)
+    let view = ConfigView::deserialize(config).ok()?;
+    view.quick_math_key.filter(|key| !key.is_empty())
 }
 
 /// How many submitted expressions ArrowUp/ArrowDown walk; older ones fall off the front.
 pub const HISTORY: usize = 20;
 
-/// The card's width: 24 rem, the item search's minimum too (`theme::rem(24.0)`, which is not
-/// `const`).
+/// The card's width: 24 rem, the item search's minimum too.
+///
+/// It is [`theme::rem(24.0)`](theme::rem), which is not `const`, so the value is spelled out.
 pub const WIDTH: f32 = 24.0 * theme::REM;
 
-/// The card's height: its content at [`WIDTH`] — the 0.75 rem padding twice (24 pt), the XL
-/// field's line (28 pt), the 0.5 rem gap (8 pt), the LG result line (28 pt) and the 1 pt border
-/// on each side, inside the box (`border_layout`).
+/// The card's height: its content at [`WIDTH`].
+///
+/// The 0.75 rem padding twice (24 pt), the XL field's line (28 pt), the 0.5 rem gap (8 pt), the
+/// LG result line (28 pt) and the 1 pt border on each side, inside the box (`border_layout`).
 pub const HEIGHT: f32 = 90.0;
 
 /// What the empty field hints at: Enter copies the value, Escape closes the bar.
@@ -93,7 +106,7 @@ impl QuickMath {
     }
 
     /// Dismiss the bar. The field keeps what was typed, as a hidden widget's state does.
-    pub fn close(&mut self) {
+    pub const fn close(&mut self) {
         self.open = false;
     }
 
@@ -118,7 +131,7 @@ impl QuickMath {
     }
 
     /// The field's value, or why it is not a number yet.
-    pub fn result(&self) -> Result<f64, Error> {
+    pub fn result(&self) -> Result<f64, QuickMathError> {
         evaluate(self.text())
     }
 
@@ -145,37 +158,39 @@ impl QuickMath {
     }
 
     /// The value Enter produced, once.
-    pub fn take_copied(&mut self) -> Option<String> {
+    pub const fn take_copied(&mut self) -> Option<String> {
         self.copied.take()
     }
 
-    /// ArrowUp: the previous expression into the field. The first Up saves the draft; Up at the
-    /// oldest entry does nothing and answers false.
+    /// `ArrowUp`: the previous expression into the field. The first Up saves the draft; Up at
+    /// the oldest entry does nothing and answers false.
     pub fn history_back(&mut self) -> bool {
         let next = match self.browsing {
-            Some(index) if index > 0 => index - 1,
+            Some(index) if index > 0 => index.saturating_sub(1),
             Some(_) => return false,
             None if self.history.is_empty() => return false,
             None => {
                 self.draft = self.text().to_owned();
-                self.history.len() - 1
+                self.history.len().saturating_sub(1)
             }
         };
         self.browsing = Some(next);
-        let expression = self.history[next].clone();
+        let Some(expression) = self.history.get(next).cloned() else {
+            return false;
+        };
         self.input.replace_text(expression);
         true
     }
 
-    /// ArrowDown: the next expression, or the draft after the newest one. False while the walk
-    /// has not started.
+    /// `ArrowDown`: the next expression, or the draft after the newest one. False while the
+    /// walk has not started.
     pub fn history_forward(&mut self) -> bool {
         let Some(index) = self.browsing else {
             return false;
         };
-        if index + 1 < self.history.len() {
-            self.browsing = Some(index + 1);
-            let expression = self.history[index + 1].clone();
+        let next = index.saturating_add(1);
+        if let Some(expression) = self.history.get(next).cloned() {
+            self.browsing = Some(next);
             self.input.replace_text(expression);
         } else {
             self.browsing = None;
@@ -198,7 +213,7 @@ impl QuickMath {
 }
 
 /// The one place an expression is evaluated: #9's snippet lookup and #7's units plug in here.
-fn evaluate(text: &str) -> Result<f64, Error> {
+fn evaluate(text: &str) -> Result<f64, QuickMathError> {
     wraex_core::quick_math::evaluate(text)
 }
 
@@ -265,9 +280,9 @@ fn result(state: &QuickMath) -> El {
     let key = "quick-math-result";
     let line = match state.result() {
         Ok(value) => text(format!("= {}", format_grouped(value))).key(key).font(type_::LG).color(theme::gray(100)),
-        Err(Error::Empty) => text(HINT).key(key).font(type_::SM).color(theme::gray(500)),
+        Err(QuickMathError::Empty) => text(HINT).key(key).font(type_::SM).color(theme::gray(500)),
         // `5 +` and `(1 + 2`: the user is mid-expression, which is not an error yet.
-        Err(Error::UnexpectedEnd | Error::UnclosedParen { .. }) => {
+        Err(QuickMathError::UnexpectedEnd | QuickMathError::UnclosedParen { .. }) => {
             text("\u{2026}").key(key).font(type_::SM).color(theme::gray(500))
         }
         Err(error) => text(error.to_string()).key(key).font(type_::SM).color(theme::red(400)),
@@ -276,6 +291,7 @@ fn result(state: &QuickMath) -> El {
 }
 
 #[cfg(test)]
+#[expect(clippy::disallowed_macros, reason = "expected JSON written as literals")]
 mod tests {
     use super::*;
 
@@ -317,12 +333,13 @@ mod tests {
         bar.set_input("5 / 0");
         assert_eq!(bar.submit(), None);
         assert!(bar.open, "the bar stays up so the expression can be fixed");
-        assert!(bar.history().is_empty());
+        let empty: &[String] = &[];
+        assert_eq!(bar.history(), empty);
         assert_eq!(bar.take_copied(), None);
 
         bar.set_input("");
         assert_eq!(bar.submit(), None);
-        assert!(bar.history().is_empty());
+        assert_eq!(bar.history(), empty);
     }
 
     #[test]

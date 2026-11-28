@@ -72,8 +72,8 @@ use windows::core::w;
 use wraex_core::num::f64_to_i32;
 
 use super::{
-    Bounds, CapturedKey, GameWindowEvents, KeyEvent, ModifierState, MouseEvent, Point, WakeFn, WatchError,
-    WindowTarget, is_capture_key, matches_target,
+    Bounds, CapturedKey, GameWindowEvents, HeldModifiers, KeyEvent, ModifierState, MouseEvent, Point, WakeFn,
+    WatchError, WindowTarget, is_capture_key, matches_target,
 };
 
 /// The reference's foreground timer: 12 times a second, which is what catches foreground
@@ -453,7 +453,10 @@ unsafe extern "system" fn keyboard_proc(
                     let tracked = index < hook.swallowed.len();
                     if down
                         && hook.capture_typing.load(Ordering::Relaxed)
-                        && is_capture_key(info.vkCode, hook.modifiers.ctrl(), hook.modifiers.alt())
+                        && is_capture_key(
+                            info.vkCode,
+                            HeldModifiers { ctrl: hook.modifiers.ctrl(), alt: hook.modifiers.alt() },
+                        )
                     {
                         if let Some(swallowed) = hook.swallowed.get_mut(index) {
                             *swallowed = true;
@@ -613,7 +616,7 @@ struct HookStart {
 /// The hook thread: hooks, the timer, the first look at the foreground, then the message
 /// loop until `WM_QUIT` (posted by [`Watcher::drop`]).
 fn hook_thread(target: WindowTarget, start: HookStart) {
-    let HookStart { events, mouse, keys, overlay, mouse_moves, wake, game, startup } = start;
+    let HookStart { events, mouse, keys, overlay, capture_typing, mouse_moves, wake, game, startup } = start;
     // SAFETY: a plain Win32 call that registers a message name for this process.
     let uipi_message = unsafe { RegisterWindowMessageW(w!("WRAEX_UIPI_TEST")) };
     HOOK.with(|cell| {
@@ -1008,8 +1011,8 @@ pub fn retype(keys: &[CapturedKey]) {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
                 ki: KEYBDINPUT {
-                    wVk: VIRTUAL_KEY(key.vk as u16),
-                    wScan: key.scan as u16,
+                    wVk: VIRTUAL_KEY(u16::try_from(key.vk).unwrap_or_default()),
+                    wScan: u16::try_from(key.scan).unwrap_or_default(),
                     dwFlags: flags,
                     time: 0,
                     dwExtraInfo: 0,
@@ -1017,15 +1020,16 @@ pub fn retype(keys: &[CapturedKey]) {
             },
         }
     };
-    let mut inputs = Vec::with_capacity(keys.len() * 2);
+    let mut inputs = Vec::with_capacity(keys.len().saturating_mul(2));
     for key in keys {
         inputs.push(input(key, false));
         inputs.push(input(key, true));
     }
+    let size = i32::try_from(std::mem::size_of::<INPUT>()).unwrap_or_default();
     // SAFETY: `inputs` is a live slice of `INPUT`s, each `size_of::<INPUT>()` bytes, which is
-    // the size the call is told; `SendInput` copies them and does not keep the pointer.
-    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
-    if sent as usize != inputs.len() {
+    // `size`, the size the call is told; `SendInput` copies them and does not keep the pointer.
+    let sent = unsafe { SendInput(&inputs, size) };
+    if usize::try_from(sent).unwrap_or_default() != inputs.len() {
         // A locked desktop or another hook refusing them; without this line the bar would
         // simply look like it lost the keys.
         crate::log!("wraex: the quick-math bar's keys could not be re-typed ({sent} of {})", inputs.len());

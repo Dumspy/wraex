@@ -35,7 +35,14 @@ impl Watcher {
 
     /// Nothing to arm: without a keyboard hook the quick-math bar cannot swallow the game's
     /// keys, so it takes the focus directly on these platforms instead (issue #6).
-    pub const fn set_capture_typing(&self, _armed: bool) {}
+    ///
+    /// Deliberately not a `const fn` like the other stubs: the Windows `Watcher` stores into an
+    /// `AtomicBool`, which is not `const`, and the shell's `arm_capture` must keep one shape.
+    #[expect(
+        clippy::missing_const_for_fn,
+        reason = "the Windows `Watcher::set_capture_typing` it stands in for stores into an `AtomicBool`"
+    )]
+    pub fn set_capture_typing(&self, _armed: bool) {}
 
     pub const fn hwnd(&self) -> Option<isize> {
         None

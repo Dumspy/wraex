@@ -669,9 +669,10 @@ pub struct Loaded {
     pub save_temporary: bool,
 }
 
-/// `initConfig()`'s reading of a file, per game. A file without Wraex's own keys (an imported
-/// upstream one, or a config saved before the bar existed) gets their defaults here, so the
-/// settings window can show and save them.
+/// [`initConfig()`]'s reading of a file, per game.
+///
+/// A file without Wraex's own keys (an imported upstream one, or a config saved before the bar
+/// existed) gets their defaults here, so the settings window can show and save them.
 pub fn load(game: GameId, contents: Option<&str>) -> Loaded {
     // A broken upgrade keeps the defaults rather than panicking in the UI; the reference quits.
     let mut loaded = match game {

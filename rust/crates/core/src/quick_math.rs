@@ -37,8 +37,8 @@ impl Units for Suffixes {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Error {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuickMathError {
     Empty,
     /// A character that starts no token, at byte offset `at`.
     UnexpectedChar {
@@ -69,49 +69,50 @@ pub enum Error {
     TooDeep,
 }
 
-impl std::fmt::Display for Error {
+impl std::fmt::Display for QuickMathError {
+    #[expect(
+        clippy::use_debug,
+        reason = "the error text shows a character exactly as Rust's Debug does, quotes and escapes included"
+    )]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Empty => f.write_str("empty expression"),
-            Error::UnexpectedChar { found, .. } => write!(f, "unexpected character {found:?}"),
-            Error::UnexpectedToken { .. } => f.write_str("unexpected token"),
-            Error::UnexpectedEnd => f.write_str("unexpected end of expression"),
-            Error::UnclosedParen { .. } => f.write_str("missing \")\""),
-            Error::UnknownUnit { word, .. } => write!(f, "unknown unit {word:?}"),
-            Error::BadNumber { .. } => f.write_str("bad number"),
-            Error::DivisionByZero => f.write_str("division by zero"),
-            Error::Overflow => f.write_str("number out of range"),
-            Error::TooDeep => f.write_str("expression nested too deeply"),
+            Self::Empty => f.write_str("empty expression"),
+            Self::UnexpectedChar { found, .. } => write!(f, "unexpected character {found:?}"),
+            Self::UnexpectedToken { .. } => f.write_str("unexpected token"),
+            Self::UnexpectedEnd => f.write_str("unexpected end of expression"),
+            Self::UnclosedParen { .. } => f.write_str("missing \")\""),
+            Self::UnknownUnit { word, .. } => write!(f, "unknown unit {word:?}"),
+            Self::BadNumber { .. } => f.write_str("bad number"),
+            Self::DivisionByZero => f.write_str("division by zero"),
+            Self::Overflow => f.write_str("number out of range"),
+            Self::TooDeep => f.write_str("expression nested too deeply"),
         }
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for QuickMathError {}
 
 /// How many levels of parentheses and unary signs may nest; one more is
-/// [`Error::TooDeep`].
+/// [`QuickMathError::TooDeep`].
 pub const MAX_DEPTH: usize = 64;
 
 /// The most decimals [`format_plain`] and [`format_grouped`] keep.
 pub const MAX_DECIMALS: usize = 4;
 
 /// `input` with the default units.
-pub fn evaluate(input: &str) -> Result<f64, Error> {
+pub fn evaluate(input: &str) -> Result<f64, QuickMathError> {
     evaluate_with(input, &Suffixes)
 }
 
 /// `input` with the given units.
-pub fn evaluate_with(input: &str, units: &dyn Units) -> Result<f64, Error> {
+pub fn evaluate_with(input: &str, units: &dyn Units) -> Result<f64, QuickMathError> {
     let tokens = tokenize(input)?;
     if tokens.is_empty() {
-        return Err(Error::Empty);
+        return Err(QuickMathError::Empty);
     }
     let mut parser = Parser { tokens: &tokens, pos: 0, units };
     let value = parser.expression(0)?;
-    match parser.peek_at() {
-        Some(at) => Err(Error::UnexpectedToken { at }),
-        None => Ok(value),
-    }
+    parser.peek_at().map_or(Ok(value), |at| Err(QuickMathError::UnexpectedToken { at }))
 }
 
 /// How the result is copied to the clipboard: plain ASCII, no grouping, at most
@@ -142,10 +143,7 @@ pub fn format_plain(value: f64) -> String {
 /// grouped with `,` every three digits.
 pub fn format_grouped(value: f64) -> String {
     let plain = format_plain(value);
-    let (sign, rest) = match plain.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", plain.as_str()),
-    };
+    let (sign, rest) = plain.strip_prefix('-').map_or(("", plain.as_str()), |rest| ("-", rest));
     let (int_part, frac_part) = match rest.split_once('.') {
         Some((int, frac)) => (int, Some(frac)),
         None => (rest, None),
@@ -153,7 +151,7 @@ pub fn format_grouped(value: f64) -> String {
     let mut text = String::from(sign);
     let length = int_part.chars().count();
     for (index, digit) in int_part.chars().enumerate() {
-        if index > 0 && (length - index) % 3 == 0 {
+        if index > 0 && length.saturating_sub(index).is_multiple_of(3) {
             text.push(',');
         }
         text.push(digit);
@@ -183,14 +181,14 @@ fn decimals(magnitude: f64) -> (String, String) {
         loop {
             if index == 0 {
                 digits.insert(0, b'1');
-                int_len += 1;
+                int_len = int_len.saturating_add(1);
                 break;
             }
-            index -= 1;
+            index = index.saturating_sub(1);
             match digits.get_mut(index) {
                 Some(digit) if *digit == b'9' => *digit = b'0',
                 Some(digit) => {
-                    *digit += 1;
+                    *digit = digit.saturating_add(1);
                     break;
                 }
                 None => break,
@@ -225,7 +223,7 @@ enum TokenKind {
 }
 
 /// `input` as tokens, with whitespace dropped.
-fn tokenize(input: &str) -> Result<Vec<Token>, Error> {
+fn tokenize(input: &str) -> Result<Vec<Token>, QuickMathError> {
     let mut tokens = Vec::new();
     let mut chars = input.char_indices().peekable();
     while let Some(&(at, c)) = chars.peek() {
@@ -250,7 +248,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, Error> {
                 tokens.push(Token { at, kind: TokenKind::Word(word) });
                 continue;
             }
-            c => return Err(Error::UnexpectedChar { at, found: c }),
+            c => return Err(QuickMathError::UnexpectedChar { at, found: c }),
         };
         chars.next();
         tokens.push(Token { at, kind });
@@ -261,9 +259,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, Error> {
 /// `.5`: a dot starts a number only when a digit follows it. The cursor is on the
 /// dot itself.
 fn is_leading_dot(chars: &std::iter::Peekable<std::str::CharIndices<'_>>) -> bool {
-    let mut lookahead = chars.clone();
-    lookahead.next();
-    lookahead.next().is_some_and(|(_, c)| c.is_ascii_digit())
+    chars.clone().nth(1).is_some_and(|(_, c)| c.is_ascii_digit())
 }
 
 /// A decimal number: digits with at most one `.`, either part optional.
@@ -271,7 +267,7 @@ fn lex_number(
     input: &str,
     chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>,
     at: usize,
-) -> Result<f64, Error> {
+) -> Result<f64, QuickMathError> {
     let mut seen_dot = false;
     while let Some(&(_, c)) = chars.peek() {
         if c.is_ascii_digit() {
@@ -284,11 +280,11 @@ fn lex_number(
         }
     }
     if chars.peek().is_some_and(|&(_, c)| c == '.') {
-        return Err(Error::BadNumber { at });
+        return Err(QuickMathError::BadNumber { at });
     }
     let end = chars.peek().map_or(input.len(), |&(offset, _)| offset);
     let text = input.get(at..end).unwrap_or_default();
-    let mut canonical = String::with_capacity(text.len() + 2);
+    let mut canonical = String::with_capacity(text.len().saturating_add(2));
     if text.starts_with('.') {
         canonical.push('0');
     }
@@ -298,8 +294,8 @@ fn lex_number(
     }
     match canonical.parse::<f64>() {
         Ok(number) if number.is_finite() => Ok(number),
-        Ok(_) => Err(Error::Overflow),
-        Err(_) => Err(Error::BadNumber { at }),
+        Ok(_) => Err(QuickMathError::Overflow),
+        Err(_) => Err(QuickMathError::BadNumber { at }),
     }
 }
 
@@ -367,12 +363,12 @@ impl Parser<'_> {
         }
     }
 
-    fn advance(&mut self) {
-        self.pos += 1;
+    const fn advance(&mut self) {
+        self.pos = self.pos.saturating_add(1);
     }
 
     /// `term (('+' | '-') term)*`, so `+` and `-` associate to the left.
-    fn expression(&mut self, depth: usize) -> Result<f64, Error> {
+    fn expression(&mut self, depth: usize) -> Result<f64, QuickMathError> {
         let mut value = self.term(depth)?;
         while let Some(op @ (Op::Add | Op::Sub)) = self.peek_op() {
             self.advance();
@@ -383,7 +379,7 @@ impl Parser<'_> {
     }
 
     /// `unary (('*' | '/') unary)*`, so `*` and `/` bind tighter than `+` and `-`.
-    fn term(&mut self, depth: usize) -> Result<f64, Error> {
+    fn term(&mut self, depth: usize) -> Result<f64, QuickMathError> {
         let mut value = self.unary(depth)?;
         while let Some(op @ (Op::Mul | Op::Div)) = self.peek_op() {
             self.advance();
@@ -391,7 +387,7 @@ impl Parser<'_> {
             if op == Op::Mul {
                 value = finite(value * rhs)?;
             } else if rhs == 0.0 {
-                return Err(Error::DivisionByZero);
+                return Err(QuickMathError::DivisionByZero);
             } else {
                 value = finite(value / rhs)?;
             }
@@ -400,14 +396,14 @@ impl Parser<'_> {
     }
 
     /// Repeated `+` and `-`, binding tighter than `*` and `/`.
-    fn unary(&mut self, depth: usize) -> Result<f64, Error> {
+    fn unary(&mut self, depth: usize) -> Result<f64, QuickMathError> {
         match self.peek_sign() {
             Some(negative) => {
                 if depth >= MAX_DEPTH {
-                    return Err(Error::TooDeep);
+                    return Err(QuickMathError::TooDeep);
                 }
                 self.advance();
-                let value = self.unary(depth + 1)?;
+                let value = self.unary(depth.saturating_add(1))?;
                 Ok(if negative { -value } else { value })
             }
             None => self.primary(depth),
@@ -415,9 +411,9 @@ impl Parser<'_> {
     }
 
     /// A number with an optional unit suffix, or a parenthesised expression.
-    fn primary(&mut self, depth: usize) -> Result<f64, Error> {
+    fn primary(&mut self, depth: usize) -> Result<f64, QuickMathError> {
         let Some(at) = self.peek_at() else {
-            return Err(Error::UnexpectedEnd);
+            return Err(QuickMathError::UnexpectedEnd);
         };
         match self.peek_kind() {
             Some(&TokenKind::Number(number)) => {
@@ -427,33 +423,32 @@ impl Parser<'_> {
                 };
                 self.advance();
                 let Some(factor) = self.units.factor(&word) else {
-                    return Err(Error::UnknownUnit { at: word_at, word });
+                    return Err(QuickMathError::UnknownUnit { at: word_at, word });
                 };
                 finite(number * factor)
             }
             Some(&TokenKind::Open) => {
                 if depth >= MAX_DEPTH {
-                    return Err(Error::TooDeep);
+                    return Err(QuickMathError::TooDeep);
                 }
                 self.advance();
-                let value = self.expression(depth + 1)?;
+                let value = self.expression(depth.saturating_add(1))?;
                 if matches!(self.peek_kind(), Some(&TokenKind::Close)) {
                     self.advance();
                     return Ok(value);
                 }
-                match self.peek_at() {
-                    Some(next) => Err(Error::UnexpectedToken { at: next }),
-                    None => Err(Error::UnclosedParen { at }),
-                }
+                self.peek_at().map_or(Err(QuickMathError::UnclosedParen { at }), |next| {
+                    Err(QuickMathError::UnexpectedToken { at: next })
+                })
             }
-            _ => Err(Error::UnexpectedToken { at }),
+            _ => Err(QuickMathError::UnexpectedToken { at }),
         }
     }
 }
 
-/// An arithmetic result, or [`Error::Overflow`] when it left f64's range.
-fn finite(value: f64) -> Result<f64, Error> {
-    if value.is_finite() { Ok(value) } else { Err(Error::Overflow) }
+/// An arithmetic result, or [`QuickMathError::Overflow`] when it left f64's range.
+const fn finite(value: f64) -> Result<f64, QuickMathError> {
+    if value.is_finite() { Ok(value) } else { Err(QuickMathError::Overflow) }
 }
 
 #[cfg(test)]
@@ -513,12 +508,12 @@ mod tests {
     fn parentheses() {
         assert_eq!(value("((2))"), 2.0);
         assert_eq!(value("(1 + (2 * (3 + 4)))"), 15.0);
-        assert_eq!(evaluate("(1 + 2"), Err(Error::UnclosedParen { at: 0 }));
-        assert_eq!(evaluate("1 + (2"), Err(Error::UnclosedParen { at: 4 }));
-        assert_eq!(evaluate("1 + 2)"), Err(Error::UnexpectedToken { at: 5 }));
-        assert_eq!(evaluate("(1 + 2))"), Err(Error::UnexpectedToken { at: 7 }));
-        assert_eq!(evaluate("()"), Err(Error::UnexpectedToken { at: 1 }));
-        assert_eq!(evaluate(")"), Err(Error::UnexpectedToken { at: 0 }));
+        assert_eq!(evaluate("(1 + 2"), Err(QuickMathError::UnclosedParen { at: 0 }));
+        assert_eq!(evaluate("1 + (2"), Err(QuickMathError::UnclosedParen { at: 4 }));
+        assert_eq!(evaluate("1 + 2)"), Err(QuickMathError::UnexpectedToken { at: 5 }));
+        assert_eq!(evaluate("(1 + 2))"), Err(QuickMathError::UnexpectedToken { at: 7 }));
+        assert_eq!(evaluate("()"), Err(QuickMathError::UnexpectedToken { at: 1 }));
+        assert_eq!(evaluate(")"), Err(QuickMathError::UnexpectedToken { at: 0 }));
     }
 
     #[test]
@@ -529,9 +524,9 @@ mod tests {
         assert_eq!(value("0."), 0.0);
         assert_eq!(value("007"), 7.0);
         assert_eq!(value("1.5k"), 1500.0);
-        assert_eq!(evaluate("1.2.3"), Err(Error::BadNumber { at: 0 }));
-        assert_eq!(evaluate("1..2"), Err(Error::BadNumber { at: 0 }));
-        assert_eq!(evaluate("."), Err(Error::UnexpectedChar { at: 0, found: '.' }));
+        assert_eq!(evaluate("1.2.3"), Err(QuickMathError::BadNumber { at: 0 }));
+        assert_eq!(evaluate("1..2"), Err(QuickMathError::BadNumber { at: 0 }));
+        assert_eq!(evaluate("."), Err(QuickMathError::UnexpectedChar { at: 0, found: '.' }));
     }
 
     #[test]
@@ -544,12 +539,12 @@ mod tests {
         assert_eq!(value("1 k"), 1000.0);
         assert_eq!(value("3k / 2"), 1500.0);
         assert_eq!(value("0.5k + 0.5k"), 1000.0);
-        assert_eq!(evaluate("1km"), Err(Error::UnknownUnit { at: 1, word: "km".to_owned() }));
-        assert_eq!(evaluate("5q"), Err(Error::UnknownUnit { at: 1, word: "q".to_owned() }));
-        assert_eq!(evaluate("2 x 3"), Err(Error::UnknownUnit { at: 2, word: "x".to_owned() }));
-        assert_eq!(evaluate("k"), Err(Error::UnexpectedToken { at: 0 }));
-        assert_eq!(evaluate("k5"), Err(Error::UnexpectedToken { at: 0 }));
-        assert_eq!(evaluate("(k)"), Err(Error::UnexpectedToken { at: 1 }));
+        assert_eq!(evaluate("1km"), Err(QuickMathError::UnknownUnit { at: 1, word: "km".to_owned() }));
+        assert_eq!(evaluate("5q"), Err(QuickMathError::UnknownUnit { at: 1, word: "q".to_owned() }));
+        assert_eq!(evaluate("2 x 3"), Err(QuickMathError::UnknownUnit { at: 2, word: "x".to_owned() }));
+        assert_eq!(evaluate("k"), Err(QuickMathError::UnexpectedToken { at: 0 }));
+        assert_eq!(evaluate("k5"), Err(QuickMathError::UnexpectedToken { at: 0 }));
+        assert_eq!(evaluate("(k)"), Err(QuickMathError::UnexpectedToken { at: 1 }));
     }
 
     #[test]
@@ -558,9 +553,9 @@ mod tests {
         assert_eq!(evaluate_with("2div + 3c", &units), Ok(403.0));
         assert_eq!(evaluate_with("1div / 4", &units), Ok(50.0));
         // The default suffix is not known to a custom implementation.
-        assert_eq!(evaluate_with("1k", &units), Err(Error::UnknownUnit { at: 1, word: "k".to_owned() }));
+        assert_eq!(evaluate_with("1k", &units), Err(QuickMathError::UnknownUnit { at: 1, word: "k".to_owned() }));
         // The hook sees the word as typed.
-        assert_eq!(evaluate_with("2DIV", &units), Err(Error::UnknownUnit { at: 1, word: "DIV".to_owned() }));
+        assert_eq!(evaluate_with("2DIV", &units), Err(QuickMathError::UnknownUnit { at: 1, word: "DIV".to_owned() }));
     }
 
     #[test]
@@ -571,28 +566,28 @@ mod tests {
 
     #[test]
     fn malformed_input() {
-        assert_eq!(evaluate(""), Err(Error::Empty));
-        assert_eq!(evaluate("   "), Err(Error::Empty));
-        assert_eq!(evaluate("\n\t "), Err(Error::Empty));
-        assert_eq!(evaluate("5 +"), Err(Error::UnexpectedEnd));
-        assert_eq!(evaluate("5 /"), Err(Error::UnexpectedEnd));
-        assert_eq!(evaluate("("), Err(Error::UnexpectedEnd));
-        assert_eq!(evaluate("* 5"), Err(Error::UnexpectedToken { at: 0 }));
-        assert_eq!(evaluate("5 * * 2"), Err(Error::UnexpectedToken { at: 4 }));
-        assert_eq!(evaluate("5 $ 2"), Err(Error::UnexpectedChar { at: 2, found: '$' }));
-        assert_eq!(evaluate("5,5"), Err(Error::UnexpectedChar { at: 1, found: ',' }));
-        assert_eq!(evaluate("5 5"), Err(Error::UnexpectedToken { at: 2 }));
-        assert_eq!(evaluate("5k5"), Err(Error::UnexpectedToken { at: 2 }));
-        assert_eq!(evaluate("1_000"), Err(Error::UnexpectedChar { at: 1, found: '_' }));
+        assert_eq!(evaluate(""), Err(QuickMathError::Empty));
+        assert_eq!(evaluate("   "), Err(QuickMathError::Empty));
+        assert_eq!(evaluate("\n\t "), Err(QuickMathError::Empty));
+        assert_eq!(evaluate("5 +"), Err(QuickMathError::UnexpectedEnd));
+        assert_eq!(evaluate("5 /"), Err(QuickMathError::UnexpectedEnd));
+        assert_eq!(evaluate("("), Err(QuickMathError::UnexpectedEnd));
+        assert_eq!(evaluate("* 5"), Err(QuickMathError::UnexpectedToken { at: 0 }));
+        assert_eq!(evaluate("5 * * 2"), Err(QuickMathError::UnexpectedToken { at: 4 }));
+        assert_eq!(evaluate("5 $ 2"), Err(QuickMathError::UnexpectedChar { at: 2, found: '$' }));
+        assert_eq!(evaluate("5,5"), Err(QuickMathError::UnexpectedChar { at: 1, found: ',' }));
+        assert_eq!(evaluate("5 5"), Err(QuickMathError::UnexpectedToken { at: 2 }));
+        assert_eq!(evaluate("5k5"), Err(QuickMathError::UnexpectedToken { at: 2 }));
+        assert_eq!(evaluate("1_000"), Err(QuickMathError::UnexpectedChar { at: 1, found: '_' }));
     }
 
     #[test]
     fn division_by_zero() {
-        assert_eq!(evaluate("1/0"), Err(Error::DivisionByZero));
-        assert_eq!(evaluate("0/0"), Err(Error::DivisionByZero));
-        assert_eq!(evaluate("5/(2-2)"), Err(Error::DivisionByZero));
-        assert_eq!(evaluate("1/0k"), Err(Error::DivisionByZero));
-        assert_eq!(evaluate("1/-0"), Err(Error::DivisionByZero));
+        assert_eq!(evaluate("1/0"), Err(QuickMathError::DivisionByZero));
+        assert_eq!(evaluate("0/0"), Err(QuickMathError::DivisionByZero));
+        assert_eq!(evaluate("5/(2-2)"), Err(QuickMathError::DivisionByZero));
+        assert_eq!(evaluate("1/0k"), Err(QuickMathError::DivisionByZero));
+        assert_eq!(evaluate("1/-0"), Err(QuickMathError::DivisionByZero));
     }
 
     #[test]
@@ -607,10 +602,10 @@ mod tests {
     fn overflowing_results() {
         // Each factor is 1e6 × 1e6 = 1e12; twenty-six of them is 1e312, past f64::MAX.
         let product = ["1000000m"; 26].join(" * ");
-        assert_eq!(evaluate(&product), Err(Error::Overflow));
+        assert_eq!(evaluate(&product), Err(QuickMathError::Overflow));
         // A number literal too large for f64 is caught while lexing.
         let huge = "9".repeat(400);
-        assert_eq!(evaluate(&huge), Err(Error::Overflow));
+        assert_eq!(evaluate(&huge), Err(QuickMathError::Overflow));
     }
 
     #[test]
@@ -618,15 +613,15 @@ mod tests {
         let at_limit = format!("{}1{}", "(".repeat(MAX_DEPTH), ")".repeat(MAX_DEPTH));
         assert_eq!(value(&at_limit), 1.0);
         let too_deep = format!("{}1{}", "(".repeat(MAX_DEPTH + 1), ")".repeat(MAX_DEPTH + 1));
-        assert_eq!(evaluate(&too_deep), Err(Error::TooDeep));
+        assert_eq!(evaluate(&too_deep), Err(QuickMathError::TooDeep));
 
         assert_eq!(value(&format!("{}1", "-".repeat(MAX_DEPTH - 1))), -1.0);
         assert_eq!(value(&format!("{}1", "-".repeat(MAX_DEPTH))), 1.0);
-        assert_eq!(evaluate(&format!("{}1", "-".repeat(MAX_DEPTH + 1))), Err(Error::TooDeep));
+        assert_eq!(evaluate(&format!("{}1", "-".repeat(MAX_DEPTH + 1))), Err(QuickMathError::TooDeep));
 
         // A thousand of either is an error, not a stack overflow.
-        assert_eq!(evaluate(&format!("{}1", "-".repeat(1000))), Err(Error::TooDeep));
-        assert_eq!(evaluate(&format!("{}1{}", "(".repeat(1000), ")".repeat(1000))), Err(Error::TooDeep));
+        assert_eq!(evaluate(&format!("{}1", "-".repeat(1000))), Err(QuickMathError::TooDeep));
+        assert_eq!(evaluate(&format!("{}1{}", "(".repeat(1000), ")".repeat(1000))), Err(QuickMathError::TooDeep));
     }
 
     #[test]
@@ -638,7 +633,7 @@ mod tests {
         assert_eq!(format_plain(-0.00001), "0");
         assert_eq!(format_plain(1e24), "1000000000000000000000000");
         assert_eq!(format_plain(0.1 + 0.2), "0.3");
-        assert_eq!(format_plain(1234567.891), "1234567.891");
+        assert_eq!(format_plain(1_234_567.891), "1234567.891");
         assert_eq!(format_plain(0.0), "0");
         assert_eq!(format_plain(-0.0), "0");
         // Rounded half away from zero.
@@ -656,7 +651,7 @@ mod tests {
 
     #[test]
     fn grouped_formatting() {
-        assert_eq!(format_grouped(1234567.891), "1,234,567.891");
+        assert_eq!(format_grouped(1_234_567.891), "1,234,567.891");
         assert_eq!(format_grouped(-1500.0), "-1,500");
         assert_eq!(format_grouped(999.0), "999");
         assert_eq!(format_grouped(1000.0), "1,000");
@@ -680,12 +675,12 @@ mod tests {
 
     #[test]
     fn errors_read_as_english() {
-        assert_eq!(Error::Empty.to_string(), "empty expression");
-        assert_eq!(Error::DivisionByZero.to_string(), "division by zero");
-        assert_eq!(Error::UnknownUnit { at: 1, word: "q".to_owned() }.to_string(), "unknown unit \"q\"");
-        assert_eq!(Error::UnclosedParen { at: 0 }.to_string(), "missing \")\"");
-        assert_eq!(Error::TooDeep.to_string(), "expression nested too deeply");
-        let error: &dyn std::error::Error = &Error::Overflow;
+        assert_eq!(QuickMathError::Empty.to_string(), "empty expression");
+        assert_eq!(QuickMathError::DivisionByZero.to_string(), "division by zero");
+        assert_eq!(QuickMathError::UnknownUnit { at: 1, word: "q".to_owned() }.to_string(), "unknown unit \"q\"");
+        assert_eq!(QuickMathError::UnclosedParen { at: 0 }.to_string(), "missing \")\"");
+        assert_eq!(QuickMathError::TooDeep.to_string(), "expression nested too deeply");
+        let error: &dyn std::error::Error = &QuickMathError::Overflow;
         assert_eq!(error.to_string(), "number out of range");
     }
 
@@ -704,8 +699,8 @@ mod tests {
             "1k2", "1kk", "(1)(2)", "((((", "))))", "div", "1 div",
         ];
         for input in inputs {
-            let _ = evaluate(input);
-            let _ = evaluate_with(input, &Currency);
+            drop(evaluate(input));
+            drop(evaluate_with(input, &Currency));
             if let Ok(value) = evaluate(input) {
                 let _ = format_plain(value);
                 let _ = format_grouped(value);

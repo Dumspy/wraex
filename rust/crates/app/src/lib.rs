@@ -501,7 +501,7 @@ const fn project_widgets(app: &mut App) -> &mut widgets::Overlay {
 }
 
 /// `App` → the quick-math bar, for its handlers.
-fn project_quick_math(app: &mut App) -> &mut quick_math::QuickMath {
+const fn project_quick_math(app: &mut App) -> &mut quick_math::QuickMath {
     &mut app.quick_math
 }
 
@@ -562,7 +562,7 @@ fn card_at(app: &App, cx: &mut Cx<App>, card: &shell::Card) -> El {
         shell::Shown::PriceCheck => poe1::price_check::view::view(&app.price_check, cx, project),
         shell::Shown::Poe2 => {
             app.poe2.as_ref().map_or_else(rune::el, |check| poe2::price_check::view::view(check, cx, project_poe2))
-        },
+        }
         // Wraex's own bar: drawn last, over whatever else the overlay shows.
         shell::Shown::QuickMath => quick_math::view(&app.quick_math, project_quick_math),
         // The card `wm_id` names: several widgets share a type (two stash searches).
@@ -2261,6 +2261,7 @@ mod tests {
     /// The scene lays the bar out as the window: the issue's expression evaluates to 570, the
     /// card fills the render and nothing is clipped.
     #[test]
+    #[expect(clippy::float_cmp_const, reason = "the card's rect is the scene's exact layout")]
     fn the_quick_math_scene_shows_its_grouped_result() {
         assert_eq!(scene_size(Some("quick-math")), (quick_math::WIDTH, quick_math::HEIGHT));
         let runtime = runtime("quick-math");
@@ -2317,7 +2318,7 @@ mod tests {
     }
 
     /// Enter submits the typed expression: the bar closes and the shell is handed the plain
-    /// value. ArrowUp and ArrowDown walk the history around the draft.
+    /// value. `ArrowUp` and `ArrowDown` walk the history around the draft.
     #[test]
     fn enter_copies_the_quick_math_value_and_arrow_up_restores_it() {
         let mut runtime = runtime("quick-math");

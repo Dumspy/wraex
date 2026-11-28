@@ -584,22 +584,40 @@ fn apply_overlay_event_in(event: OverlayEvent, app: &mut App, settings_armed: bo
     }
 }
 
+/// Which window a key the bar wants would reach, as the capture decision needs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyOwner {
+    /// The overlay window itself, which has the focus.
+    Overlay,
+    /// The overlay has asked for the focus; the hand-over is under way.
+    OverlayPending,
+    /// The game in front.
+    Game,
+    /// Another application: its keys are never taken.
+    Elsewhere,
+}
+
+/// What decides whether the hook keeps holding back the keys that type into the bar.
+#[derive(Debug, Clone, Copy)]
+struct CaptureState {
+    /// The bar is open.
+    bar_open: bool,
+    /// The OS hook exists to capture with.
+    has_watcher: bool,
+    /// Where a key pressed now would go.
+    owner: KeyOwner,
+}
+
 /// Whether the quick-math bar wants the keyboard hook's typing capture: the bar is open, the
 /// hook exists, the overlay window does not have the focus yet, and the keys would otherwise go
-/// to the game — it is in front, or the overlay has asked for the focus (`interactable`) and
+/// to the game — it is in front, or the overlay has asked for the focus (`isInteractable`) and
 /// the hand-over is under way. It is the window's focus (`AppSpec::on_focus`), not the
 /// controller's `isInteractable`, that ends the capture: the controller flips the moment it
 /// asks, and a key typed before the focus lands would otherwise reach the game. With another
 /// application in front the capture is off, so its keys are never taken. Pure, so the
 /// Live-only decision is testable without a hook.
-fn capture_wanted(
-    bar_open: bool,
-    has_watcher: bool,
-    overlay_focused: bool,
-    game_active: bool,
-    interactable: bool,
-) -> bool {
-    bar_open && has_watcher && !overlay_focused && (game_active || interactable)
+const fn capture_wanted(state: CaptureState) -> bool {
+    state.bar_open && state.has_watcher && matches!(state.owner, KeyOwner::Game | KeyOwner::OverlayPending)
 }
 
 /// One keyboard event from the global hook, as upstream's `uiohook` listeners read it:
@@ -1054,7 +1072,7 @@ impl Live {
             }
             self.pending_retype.push(key);
             if !self.overlay.is_interactable() {
-                let mut panel = OverlayPanel::new(self.panel.clone());
+                let mut panel = OverlayPanel::new(Arc::clone(&self.panel));
                 self.overlay.assert_overlay_active(&mut self.window, &mut panel);
                 self.sync_registration();
             }
@@ -1093,24 +1111,30 @@ impl Live {
     fn sync_quick_math(&mut self, app: &App) -> bool {
         let open = app.quick_math.open;
         let interactable = self.overlay.is_interactable();
-        let mut changed = false;
-        if self.quick_math_was_open && !open {
+        let changed = if self.quick_math_was_open && !open {
             self.pending_retype.clear();
             self.arm_capture(false);
             if interactable && app.shown_in(interactable) != Shown::Settings {
-                let mut panel = OverlayPanel::new(self.panel.clone());
+                let mut panel = OverlayPanel::new(Arc::clone(&self.panel));
                 self.overlay.assert_game_active(&mut self.window, &mut panel);
                 self.sync_registration();
             }
-            changed = true;
-        }
-        let wanted = capture_wanted(
-            open,
-            self.watcher.is_some(),
-            self.window_state.focused,
-            self.window.is_active(),
-            self.overlay.is_interactable(),
-        );
+            true
+        } else {
+            false
+        };
+        // Read after the close branch, as the capture decision always did: the branch can hand
+        // the overlay back to the game.
+        let owner = if self.window_state.focused {
+            KeyOwner::Overlay
+        } else if self.window.is_active() {
+            KeyOwner::Game
+        } else if self.overlay.is_interactable() {
+            KeyOwner::OverlayPending
+        } else {
+            KeyOwner::Elsewhere
+        };
+        let wanted = capture_wanted(CaptureState { bar_open: open, has_watcher: self.watcher.is_some(), owner });
         self.arm_capture(wanted);
         self.quick_math_was_open = open;
         changed
@@ -2611,7 +2635,8 @@ fn host_config(game: GameId, config: &Value) -> HostConfig {
         GameId::Poe2 => wraex_poe2::config::host_config(config),
         GameId::Poe1 => wraex_poe1::config::host_config(config),
     };
-    let mut host = translated.ok().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_else(fallback_host_config);
+    let mut host =
+        translated.ok().and_then(|value| serde_json::from_value(value).ok()).unwrap_or_else(fallback_host_config);
     if let Some(shortcut) = crate::quick_math::configured_key(config) {
         host.shortcuts.push(ShortcutAction {
             shortcut,
