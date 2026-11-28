@@ -863,9 +863,14 @@ pub fn focus_window(hwnd: isize) -> bool {
     if window.is_invalid() {
         return false;
     }
+    // SAFETY: a plain Win32 query.
+    if unsafe { GetForegroundWindow() } == window {
+        return true;
+    }
     // SAFETY: the handle belongs to this desktop; Windows may refuse the request.
     if unsafe { SetForegroundWindow(window) }.as_bool() {
-        return true;
+        // SAFETY: a plain Win32 query.
+        return unsafe { GetForegroundWindow() } == window;
     }
     // SAFETY: a plain Win32 query.
     let foreground = unsafe { GetForegroundWindow() };
@@ -888,7 +893,8 @@ pub fn focus_window(hwnd: isize) -> bool {
         // SAFETY: undoes the attach made above.
         _ = unsafe { AttachThreadInput(our_thread, their_thread, false) };
     }
-    focused
+    // SAFETY: a plain Win32 query.
+    focused && unsafe { GetForegroundWindow() } == window
 }
 
 /// The window's DPI scale (1.0 at 96 DPI): converts the hook's physical pixels to the logical
