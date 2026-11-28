@@ -310,8 +310,9 @@ impl<T: Transport, C: Clock> TradeClient<T, C> {
         kind(&mut self.limits).adjust(|name| response.header(name), self.latency_seconds, now);
         kind(&mut self.limits).penalize(|name| response.header(name), response.status, now);
         if response.status == 429 {
-            let retry_after = kind(&mut self.limits).restricted(now).expect("a 429 sets a penalty");
-            return Err(TradeError::RetryAfter(retry_after));
+            // `penalize` gives every 429 at least `UNKNOWN_PENALTY_SECONDS`.
+            let millis = kind(&mut self.limits).restricted(now).map_or(0, |retry_after| retry_after.millis);
+            return Err(TradeError::RetryAfter(RetryAfter { millis }));
         }
         Ok(response)
     }
@@ -535,7 +536,7 @@ mod tests {
 
     #[test]
     fn a_429_restricts_search_until_retry_after_ends() {
-        let mut site = site(json!({ "id": "abc", "result": [], "total": 0 }));
+        let mut site = site(&json!({ "id": "abc", "result": [], "total": 0 }));
         site.status = 429;
         site.headers = vec![
             ("x-rate-limit-rules", "Ip"),
@@ -565,7 +566,7 @@ mod tests {
 
     #[test]
     fn a_state_penalty_restricts_the_next_fetch() {
-        let mut site = site(json!({ "result": [{ "id": "1" }] }));
+        let mut site = site(&json!({ "result": [{ "id": "1" }] }));
         site.headers =
             vec![("x-rate-limit-rules", "Ip"), ("x-rate-limit-ip", "5:10:60"), ("x-rate-limit-ip-state", "1:10:20")];
         let clock = FakeClock::default();
@@ -582,7 +583,7 @@ mod tests {
 
     #[test]
     fn a_restricted_fetch_limit_blocks_search() {
-        let mut site = site(json!({ "result": [] }));
+        let mut site = site(&json!({ "result": [] }));
         site.headers =
             vec![("x-rate-limit-rules", "Ip"), ("x-rate-limit-ip", "5:10:60"), ("x-rate-limit-ip-state", "1:10:20")];
         let clock = FakeClock::default();

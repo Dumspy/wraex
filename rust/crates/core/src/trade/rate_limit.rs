@@ -218,7 +218,7 @@ impl RateLimits {
 
     /// How long the current penalty still runs, `None` once it has ended.
     pub fn restricted(&self, now: Millis) -> Option<RetryAfter> {
-        (now < self.restricted_until).then(|| RetryAfter { millis: self.restricted_until - now })
+        (now < self.restricted_until).then(|| RetryAfter { millis: self.restricted_until.saturating_sub(now) })
     }
 
     /// `RateLimiter.estimateTime`: how long `count` requests take from `now`,
@@ -295,12 +295,14 @@ pub fn check_restrictions(targets: &[&RateLimits], now: Millis) -> Result<(), Re
     targets.iter().filter_map(|limits| limits.restricted(now)).max_by_key(|r| r.millis).map_or(Ok(()), Err)
 }
 
-/// The penalty the server asks for, in seconds: the largest of `Retry-After`
-/// (whole seconds; an HTTP date is ignored) and the third field of every
-/// `X-Rate-Limit-<rule>-State` entry, 0 when nothing is restricted.
+/// The penalty the server asks for, in seconds.
+///
+/// The largest of `Retry-After` (whole seconds; an HTTP date is ignored) and the
+/// third field of every `X-Rate-Limit-<rule>-State` entry, 0 when nothing is
+/// restricted.
 pub fn penalty_seconds<'a>(header: impl Fn(&str) -> Option<&'a str>) -> u64 {
     let number = |s: &str| s.trim().parse::<u64>().unwrap_or(0);
-    let mut seconds = header("retry-after").map(number).unwrap_or(0);
+    let mut seconds = header("retry-after").map_or(0, number);
     let Some(rules) = header("x-rate-limit-rules") else { return seconds };
     for rule in rules.split(',') {
         let name = format!("x-rate-limit-{}-state", rule.trim()).to_ascii_lowercase();
