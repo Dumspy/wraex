@@ -3,7 +3,7 @@
 //! Upstream splits the text on `/(?<![#])[+-]?[#]/gm`: each `#` becomes the roll (or stays `#`
 //! when the filter has no roll), and the number is drawn `text-white font-exo2 font-semibold`
 //! while the rest is `text-gray-200`. Rune's styled text has no per-span family, so the number's
-//! span uses the `mono` slot, which [`crate::theme::FAMILIES`] fills with Exo 2.
+//! span uses the `mono` slot, which [`crate::theme::FAMILIES`] fills with Inter.
 
 use rune::tok::TextStyle;
 use rune::{Color, El, Span, rich};
@@ -19,10 +19,18 @@ const PLACEHOLDER: &str = "#";
 /// The root is keyed `key`; the element's text is the substituted string, so a test or the
 /// element tree reads "94% total Elemental Resistance", not the raw filter text.
 pub fn item_modifier_text(key: &str, text: &str, roll: Option<f64>, style: TextStyle) -> El {
+    item_modifier_text_colored(key, text, roll, style, theme::gray(200))
+}
+
+/// [`item_modifier_text`] in a caller's colour.
+///
+/// The redesigned dialogs draw a checked filter's mod text in [`crate::theme::ds::fg`] and an
+/// unchecked one's in [`crate::theme::ds::fg_secondary`]. The rolled numbers stay white and bold.
+pub fn item_modifier_text_colored(key: &str, text: &str, roll: Option<f64>, style: TextStyle, color: Color) -> El {
     let (content, numbers) = render(text, roll);
     let spans =
         numbers.into_iter().map(|(start, end)| Span::new(start, end).color(Color::WHITE).bold().mono()).collect();
-    rich(content, spans).key(key).font(style).color(theme::gray(200))
+    rich(content, spans).key(key).font(style).color(color)
 }
 
 /// The string `ItemModifierText` draws, and the byte ranges of the rolled numbers in it.

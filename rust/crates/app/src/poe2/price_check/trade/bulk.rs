@@ -4,7 +4,7 @@
 //! PoE2's bulk search trades for `exalted`, `chaos` and `divine` (EE2's three tables),
 //! and shows eight rows per table.
 
-use rune::{Align, Color, El, Span, col, el, rich, row, text};
+use rune::{Align, El, Span, col, el, rich, row, text};
 use wraex_core::js;
 use wraex_core::num::usize_to_f64;
 use wraex_core::relative_time::EpochMillis;
@@ -13,7 +13,7 @@ use wraex_core::trade::api::ExchangeResult;
 use crate::poe2::i18n;
 use crate::poe2::price_check::PriceCheck;
 use crate::poe2::price_check::view::Project;
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::ui::art;
 use crate::ui::icon;
 use wraex_poe2::results::AccountStatus;
@@ -27,6 +27,8 @@ const PRICE_WIDTH: f32 = 57.0;
 const EXCHANGE_WIDTH: f32 = 86.0;
 const STOCK_WIDTH: f32 = 52.0;
 const FULFILL_WIDTH: f32 = 58.0;
+/// The listed column's width (`100px` in the mock).
+const LISTED_WIDTH: f32 = 100.0;
 
 /// Rows a currency table shows (`SHOW_RESULTS` in `pathofexile-bulk.ts`).
 pub const SHOW_RESULTS: usize = 8;
@@ -179,89 +181,91 @@ pub fn searches(
         .collect()
 }
 
-/// `TradeBulk.vue`: error box, or the totals and the table.
+/// `TradeBulk.vue`: error box, or the toolbar and the table.
 pub fn view<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     if let Some(error) = &check.trade.error {
         return super::error_box(error, project);
     }
-    col().key("trade-bulk").w_full().min_h(0.0).child(matched(check, project)).child(table(check))
+    col().key("trade-bulk").w_full().min_h(0.0).child(toolbar(check, project)).child(table(check, project))
 }
 
-/// The three exchange totals, the online label and the trade link.
-fn matched<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
+/// The toolbar (`docs/design/screens/00-price-check-bulk.html`): the selected currency's
+/// `N offers`, the pay currencies, the online filter and the trade-site link.
+fn toolbar<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     let results = check.trade.bulk.as_ref();
-    let mut counts = row().key("bulk-matched-counts").items_center();
-    let label = i18n::fmt("trade_result.matched", &[""]);
-    counts = counts.child(
-        text(label.trim_end()).key("trade-matched-label").font(type_::SM).color(theme::gray(500)).mr(theme::rem(0.25)),
-    );
-    if results.is_none() {
-        return row()
-            .key("trade-matched")
-            .w_full()
-            .mb(theme::rem(0.5))
-            .pl(theme::rem(0.5))
-            .items_center()
-            .child(counts.child(text("...").key("trade-matched-total").font(type_::SM).color(theme::gray(600))));
-    }
+    let selected = results.and_then(|results| results.get(check.trade.selected));
+    let count = selected.map_or_else(|| "...".to_owned(), |group| js::number_to_string(group.total));
+    let mut counts = row()
+        .key("bulk-matched-counts")
+        .gap(6.0)
+        .items_center()
+        .child(text(count).key("trade-matched-total").font(ds::type_::BODY_MEDIUM).color(ds::fg()));
+    // The reference names the count under a `Matched:` label; the design's bulk toolbar
+    // says what the number counts.
+    counts = counts.child(text("offers").key("trade-matched-label").font(ds::type_::CAPTION).color(ds::fg_muted()));
+    let mut bar = row()
+        .key("trade-matched")
+        .w_full()
+        .h(34.0)
+        .px(8.0)
+        .gap(8.0)
+        .items_center()
+        .child(counts)
+        .child(text("pay with").key("bulk-pay-label").font(ds::type_::CAPTION).color(ds::fg_muted()));
     for which in BulkCurrency::ALL {
-        counts = counts.child(currency_button(check, which, project));
+        bar = bar.child(currency_button(check, which, project));
     }
-    counts = counts.child(row().key("bulk-online").ml(theme::rem(0.25)).child(online::view(
-        check,
-        wraex_poe2::trade::Api::Bulk,
-        project,
-    )));
-    let mut line =
-        row().key("trade-matched").w_full().pl(theme::rem(0.5)).mb(theme::rem(0.5)).items_center().child(counts);
-    if results.is_some() {
-        line = line.child(el().grow(1.0)).child(super::links::trade_links(check, project));
-    }
-    line
+    bar =
+        bar.child(row().key("bulk-online").px(4.0).child(online::select(check, wraex_poe2::trade::Api::Bulk, project)));
+    bar.child(el().grow(1.0)).child(super::links::trade_links(check, project))
 }
 
-/// One of the three currency buttons: its icon and how many offers it has (`?` until the
-/// lazy load asks for it), on `bg-gray-700` while selected.
+/// One of the three currency pills: its icon and how many offers it has (`?` until the lazy
+/// load asks for it), on the design's active fill while selected.
 fn currency_button<S: 'static>(check: &PriceCheck, which: BulkCurrency, project: Project<S>) -> El {
     let total = check.trade.bulk.as_ref().and_then(|results| results.get(which));
     let label = total.map_or_else(|| "?".to_owned(), |group| js::number_to_string(group.total));
+    let selected = check.trade.selected == which;
     row()
         .key(format!("bulk-currency-{}", which.have()))
-        .mr(theme::rem(0.25))
-        .px(theme::rem(0.5))
-        .py(theme::rem(0.25))
+        .h(22.0)
+        .px(6.0)
+        .gap(4.0)
         .items_center()
-        .radius(theme::ROUNDED)
-        .fill(if check.trade.selected == which { theme::gray(700) } else { Color::TRANSPARENT })
+        .radius(ds::RADIUS_CONTROL)
+        .fill(if selected { ds::segment_active() } else { ds::control_fill() })
         .focusable(true)
         .role("button")
         .label(format!("{} {label}", which.have()))
         .on_press(move |s: &mut S| project(s).select_currency(which))
-        // `$style.currencyIcon`: 1.75 rem with -0.4375 rem above and below, so it does not
-        // grow the button, and `grayscale(1)`.
+        // `$style.currencyIcon`: `grayscale(1)`, as the reference draws the three totals.
         .child(
-            art::local_grey(wraex_core::GameId::Poe2, which.icon(), theme::rem(1.75))
-                .mr(theme::rem(0.125))
-                .my(-(theme::rem(0.4375)))
+            art::local_grey(wraex_core::GameId::Poe2, which.icon(), 16.0)
                 .key(format!("bulk-currency-{}-icon", which.have())),
         )
-        .child(text(label).key(format!("bulk-currency-{}-total", which.have())).font(type_::SM).color(theme::gray(200)))
+        .child(
+            text(label).key(format!("bulk-currency-{}-total", which.have())).font(ds::type_::BODY).color(if selected {
+                ds::fg()
+            } else {
+                ds::fg_secondary()
+            }),
+        )
 }
 
-/// The exchange table.
-fn table(check: &PriceCheck) -> El {
+/// The exchange table: the column heads and one row per offer.
+fn table<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     let heading = row()
         .key("bulk-head")
         .w_full()
-        .h(theme::rem(1.375))
-        .items_stretch()
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme::gray(700))
-        .border_layout()
-        .child(heading_cell("bulk-head-price", &i18n::t("trade_result.price"), PRICE_WIDTH))
+        .h(20.0)
+        .px(8.0)
+        .gap(10.0)
+        .items_center()
+        .child(heading_cell("bulk-head-price", &i18n::t("trade_result.price"), PRICE_WIDTH, false))
         .child(exchange_heading(check.trade.selected))
-        .child(heading_cell("bulk-head-stock", &i18n::t("trade_result.stock"), STOCK_WIDTH))
-        .child(heading_cell("bulk-head-fulfill", &i18n::t("trade_result.fulfill"), FULFILL_WIDTH))
-        .child(heading_listed("bulk-head-listed"));
+        .child(heading_cell("bulk-head-stock", &i18n::t("trade_result.stock"), STOCK_WIDTH, true))
+        .child(heading_cell("bulk-head-fulfill", &i18n::t("trade_result.fulfill"), FULFILL_WIDTH, true))
+        .child(heading_cell("bulk-head-listed", &i18n::t("trade_result.listed"), LISTED_WIDTH, true));
 
     let rows: &[BulkPricingResult] = check
         .trade
@@ -272,8 +276,10 @@ fn table(check: &PriceCheck) -> El {
 
     let mut body = col().key("bulk-rows").w_full();
     for (index, result) in rows.iter().enumerate() {
+        let selected = index == check.selected;
         body = body.child(
-            listing::row_for(index)
+            listing::row_for(index, selected)
+                .on_press(move |s: &mut S| project(s).select_row(index))
                 .child(price_cell(index, result))
                 .child(exchange_cell(index, result))
                 .child(number_cell(result.stock, &format!("bulk-{index}-stock"), STOCK_WIDTH, true))
@@ -281,23 +287,19 @@ fn table(check: &PriceCheck) -> El {
                 .child(listed_cell(index, result)),
         );
     }
-    for index in rows.len()..listing::SHOW_RESULTS {
-        body = body.child(listing::empty_row(index));
-    }
     col().key("bulk-table").w_full().min_h(0.0).child(heading).child(body)
 }
 
-fn heading_cell(key: &str, label: &str, width: f32) -> El {
-    row()
-        .key(key)
-        .w(width)
-        .h_full()
-        .items_center()
-        .px(theme::rem(0.25))
-        .child(text(label.to_owned()).key(format!("{key}-text")).font(type_::SM).color(theme::gray(200)))
+/// A column head: 11 pt muted, right-aligned except the price and exchange columns.
+fn heading_cell(key: &str, label: &str, width: f32, right: bool) -> El {
+    let mut cell = row().key(key).w(width).items_center().child(
+        text(label.to_owned()).key(format!("{key}-text")).font(ds::type_::SMALL).color(ds::fg_muted()).truncate(),
+    );
+    cell = if right { cell.justify_end() } else { cell };
+    cell
 }
 
-/// The `exalt / bulk` heading: `w-8` either side of a thin-space slash.
+/// The `exalt / bulk` heading: a thin-space slash between the paid currency and `bulk`.
 fn exchange_heading(selected: BulkCurrency) -> El {
     let currency = match selected {
         BulkCurrency::Exalted => "exalt",
@@ -307,37 +309,24 @@ fn exchange_heading(selected: BulkCurrency) -> El {
     row()
         .key("bulk-head-exchange")
         .w(EXCHANGE_WIDTH)
-        .h_full()
         .items_center()
-        .pl(theme::rem(0.25))
-        .pr(theme::rem(0.5))
-        .gap(0.0)
+        .gap(2.0)
         .child(
             text(currency)
                 .key("bulk-head-exchange-left")
-                .font(type_::XS)
-                .color(theme::gray(200))
-                .w(theme::rem(2.0))
+                .font(ds::type_::SMALL)
+                .color(ds::fg_muted())
+                .w(32.0)
                 .align(Align::End),
         )
-        .child(text("\u{2009}/\u{2009}").key("bulk-head-exchange-sep").font(type_::XS).color(theme::gray(200)))
+        .child(text("\u{2009}/\u{2009}").key("bulk-head-exchange-sep").font(ds::type_::SMALL).color(ds::fg_muted()))
         .child(
             text(i18n::t("trade_result.bulk"))
                 .key("bulk-head-exchange-right")
-                .font(type_::XS)
-                .color(theme::gray(200))
-                .w(theme::rem(2.0)),
+                .font(ds::type_::SMALL)
+                .color(ds::fg_muted())
+                .w(32.0),
         )
-}
-
-fn heading_listed(key: &str) -> El {
-    row().key(key).h_full().grow(1.0).min_w(0.0).items_center().pl(theme::rem(1.0)).pr(theme::rem(0.5)).child(
-        text(i18n::t("trade_result.listed"))
-            .key(format!("{key}-text"))
-            .font(type_::SM)
-            .color(theme::gray(200))
-            .pl(theme::rem(0.625)),
-    )
 }
 
 /// `Number((exchangeAmount / itemAmount).toFixed(4))`.
@@ -347,9 +336,8 @@ fn price_cell(index: usize, result: &BulkPricingResult) -> El {
         js::to_fixed(price, 4).parse::<f64>().map_or_else(|_| js::number_to_string(price), js::number_to_string);
     row()
         .w(PRICE_WIDTH)
-        .pl(theme::rem(0.5))
         .items_center()
-        .child(text(label).key(format!("bulk-{index}-price")).font(type_::SM).color(theme::gray(200)))
+        .child(text(label).key(format!("bulk-{index}-price")).font(ds::type_::BODY).color(ds::fg()))
 }
 
 /// `exchangeAmount` over a thin-space slash over `itemAmount`, as sent.
@@ -357,62 +345,61 @@ fn exchange_cell(index: usize, result: &BulkPricingResult) -> El {
     row()
         .key(format!("bulk-{index}-exchange"))
         .w(EXCHANGE_WIDTH)
-        .pl(theme::rem(0.25))
-        .pr(theme::rem(0.5))
         .items_center()
+        .gap(2.0)
         .child(
             text(js::number_to_string(result.exchange_amount))
                 .key(format!("bulk-{index}-exchange-left"))
-                .font(type_::SM)
-                .color(theme::gray(200))
-                .w(theme::rem(2.0))
+                .font(ds::type_::BODY)
+                .color(ds::fg_secondary())
+                .w(32.0)
                 .align(Align::End),
         )
         .child(
-            text("\u{2009}/\u{2009}").key(format!("bulk-{index}-exchange-sep")).font(type_::SM).color(theme::gray(200)),
+            text("\u{2009}/\u{2009}")
+                .key(format!("bulk-{index}-exchange-sep"))
+                .font(ds::type_::BODY)
+                .color(ds::fg_muted()),
         )
         .child(
             text(js::number_to_string(result.item_amount))
                 .key(format!("bulk-{index}-exchange-right"))
-                .font(type_::SM)
-                .color(theme::gray(200))
-                .w(theme::rem(2.0)),
+                .font(ds::type_::BODY)
+                .color(ds::fg_secondary())
+                .w(32.0),
         )
 }
 
 fn number_cell(value: f64, key: &str, width: f32, right: bool) -> El {
-    let mut cell = row().w(width).px(theme::rem(0.25)).items_center();
+    let mut cell = row().w(width).items_center();
     cell = if right { cell.justify_end() } else { cell };
-    cell.child(text(js::number_to_string(value)).key(key).font(type_::SM).color(theme::gray(200)))
+    cell.child(text(js::number_to_string(value)).key(key).font(ds::type_::BODY).color(ds::fg_secondary()))
 }
 
 /// `Math.floor(stock / itemAmount)`, with the warning icon when the stock is short.
 fn fulfill_cell(index: usize, result: &BulkPricingResult) -> El {
-    let mut cell = row().w(FULFILL_WIDTH).px(theme::rem(0.25)).items_center().justify_end();
+    let mut cell = row().w(FULFILL_WIDTH).items_center().justify_end().gap(4.0);
     if result.stock < result.item_amount {
-        cell = cell.child(icon::warning(theme::rem(0.875), theme::gray(500)).mr(theme::rem(0.25)));
+        cell = cell.child(icon::warning(11.0, ds::orange()));
     }
-    let fulfill = (result.stock / result.item_amount).floor();
     cell.child(
-        text(js::number_to_string(fulfill))
+        text(js::number_to_string((result.stock / result.item_amount).floor()))
             .key(format!("bulk-{index}-fulfill"))
-            .font(type_::SM)
-            .color(theme::gray(200)),
+            .font(ds::type_::BODY)
+            .color(ds::fg_secondary()),
     )
 }
 
 fn listed_cell(index: usize, result: &BulkPricingResult) -> El {
-    let mut cell = row().grow(1.0).min_w(0.0).pl(theme::rem(1.0)).pr(theme::rem(0.5)).items_center();
-    let mut stack = row().items_center().gap(theme::rem(0.25));
-    stack = stack.child(listing::account_status(index, false, result.account_status));
+    let mut cell = row().w(LISTED_WIDTH).gap(6.0).justify_end().items_center();
     let date = result.relative_date.clone();
-    stack = stack.child(
+    cell = cell.child(
         rich(date.clone(), vec![Span::new(0, date.len()).mono()])
             .key(format!("bulk-{index}-date"))
-            .font(type_::XS)
-            .color(theme::gray(200)),
+            .font(ds::type_::BODY)
+            .color(ds::fg_muted()),
     );
-    cell = cell.child(stack);
+    cell = cell.child(listing::account_status(index, false, result.account_status));
     if result.is_mine {
         cell = cell.child(listing::mine_badge(index));
     }

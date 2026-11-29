@@ -42,6 +42,12 @@ const EXTRA: &[(&str, &str)] = &[
     ("ultimatum.careful", "Careful"),
     ("ultimatum.settings_hint", "Each chip sets one tier for the current profile."),
     ("ultimatum.settings_empty", "Mark an Ultimatum modifier in the item check to see it here."),
+    // The redesign's own labels (`docs/design/screens/00-price-check-bulk.html`): the bulk
+    // table's rate column and the trade-site link.
+    ("trade_result.rate", "Rate"),
+    ("trade_result.trade_site", "Trade site"),
+    ("trade_result.rate_limited", "Trade site is rate limiting"),
+    ("trade_result.rate_limited_help", "Retry after {0} seconds, or open this search on the trade site."),
 ];
 
 /// One node of `app_i18n.json`: a message, or the group of messages a dotted key's segment

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Settings · Hotkeys</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 920px; height: 620px; background: #0f1013; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums">
+  <div style="width: 880px; height: 580px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); overflow: hidden">
+    <div style="display: flex; flex: 1; min-height: 0">
+      <nav style="width: 200px; flex-shrink: 0; padding: 12px 8px; background: #19191c; border-right: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; gap: 2px">
+        <div style="padding: 4px 10px 10px; font-weight: 600">Settings</div>
+        <sc-for list="{{ nav }}" as="n" hint-placeholder-count="12">
+          <sc-if value="{{ n.sep }}" hint-placeholder-val="{{ false }}"><div style="height: 1px; margin: 6px 10px; background: rgba(255,255,255,0.06)"></div></sc-if>
+          <sc-if value="{{ n.head }}" hint-placeholder-val="{{ false }}"><div style="padding: 4px 10px 2px; font-size: 11px; font-weight: 500; color: #76777f">{{ n.name }}</div></sc-if>
+          <sc-if value="{{ n.item }}" hint-placeholder-val="{{ true }}">
+            <span style="display: flex; align-items: center; height: 30px; padding: 0 10px; border-radius: 7px; background: {{ n.bg }}; color: {{ n.color }}">{{ n.name }}</span>
+          </sc-if>
+        </sc-for>
+        <span style="flex: 1"></span>
+        <span style="height: 30px; display: flex; align-items: center; padding: 0 10px; color: #9a9ba3">Quit Wraex</span>
+      </nav>
+      <div style="flex: 1; min-width: 0; padding: 16px 24px; display: flex; flex-direction: column; overflow: hidden">
+        <div style="display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px"><span style="font-size: 16px; font-weight: 600">Hotkeys</span><span style="color: #76777f">Backspace clears a hotkey</span></div>
+        <sc-for list="{{ groups }}" as="g" hint-placeholder-count="3">
+          <div style="font-size: 12px; font-weight: 500; color: #76777f; padding: 10px 0 4px">{{ g.name }}</div>
+          <sc-for list="{{ g.rows }}" as="r" hint-placeholder-count="3">
+            <div style="display: flex; align-items: center; gap: 12px; height: 38px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+              <span style="flex: 1">{{ r.label }}</span>
+              <sc-for list="{{ r.keys }}" as="k" hint-placeholder-count="2">
+                <span style="min-width: 22px; text-align: center; padding: 2px 7px; border-radius: 5px; background: {{ k.bg }}; color: {{ k.color }}; font-size: 12px">{{ k.k }}</span>
+              </sc-for>
+            </div>
+          </sc-for>
+        </sc-for>
+      </div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 14px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3">
+      <span>Click a shortcut, then press the new keys</span>
+      <span style="flex: 1"></span>
+      <span>Cancel</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Esc</span>
+      <span style="width: 1px; height: 14px; background: rgba(255,255,255,0.1); margin: 0 2px"></span>
+      <span style="color: #ececee; font-weight: 500">Save</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Ctrl S</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:920,&quot;height&quot;:620}}">
+class Component extends DCLogic {
+renderVals() {
+const groupsNav = [['Hotkeys', 'Chat'], ['General'], ['Price check', 'Map check', 'Item info'], ['League mechanics', 'Ultimatum', 'Delve'], ['Leveling'], ['Debug', 'About']];
+const nav = [];
+groupsNav.forEach((g, gi) => { if (gi) nav.push({ sep: true, item: false, head: false }); g.forEach((name) => name === 'League mechanics' ? nav.push({ head: true, item: false, sep: false, name }) : nav.push({ item: true, sep: false, head: false, name, bg: name === 'Hotkeys' ? 'rgba(255,255,255,0.08)' : 'transparent', color: name === 'Hotkeys' ? '#ececee' : '#9a9ba3' })); });
+const key = (k) => ({ k, bg: k === 'Not set' ? 'transparent' : 'rgba(255,255,255,0.09)', color: k === 'Not set' ? '#76777f' : '#ececee' });
+const groups = [
+['Price check', [['Price check (hides when you move away)', ['Ctrl', 'D']], ['Price check, stays open', ['Ctrl', 'Alt', 'D']], ['Map check / Item info', ['Not set']]]],
+['Overlay', [['Show overlay', ['Shift', 'Space']], ['Quick math', ['Alt', 'M']], ['Grid for Delve chart', ['Not set']], ['Stash tab scrolling', ['Ctrl', 'Wheel']]]],
+['Chat commands', [['/hideout', ['F5']], ['/exit', ['F9']]]]
+].map(([name, rows]) => ({ name, rows: rows.map(([label, keys]) => ({ label, keys: keys.map(key) })) }));
+return { nav, groups };
+}
+}
+</script>
+
+
+</body></html>

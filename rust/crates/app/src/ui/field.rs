@@ -12,8 +12,8 @@ use crate::theme::{self, text as type_};
 pub enum Kind {
     /// `rounded bg-gray-900 px-1 block w-full font-poe`
     Text,
-    /// `rounded bg-gray-900 px-1 block w-full font-sans` (drawn in Exo 2, the system-sans
-    /// stand-in)
+    /// `rounded bg-gray-900 px-1 block w-full font-sans` (drawn through the `mono` slot, which
+    /// holds Inter)
     Sans,
     /// `rounded bg-gray-900 px-1 block w-16 font-poe text-center`, an `<input type="number">`
     Number,
@@ -118,14 +118,10 @@ pub fn hint(key: &str, text: &str) -> El {
     rune::text(text).key(key).font(type_::SM.italic()).color(theme::gray(500)).mb(theme::rem(1.0)).wrap()
 }
 
-/// A `bg-gray-200 text-gray-900 rounded px-1` badge, as `Restart required` and
-/// `www.pathofexile.com` are drawn.
+/// A small keycap-style badge (`Restart required`, `www.pathofexile.com`): the design's keycap
+/// fill and a 12 pt secondary label.
 pub fn badge(key: &str, text: &str) -> El {
-    rune::row()
-        .key(key)
-        .px(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(200))
-        .center_y()
-        .child(rune::text(text).key(format!("{key}-label")).font(type_::SM).color(theme::gray(900)))
+    rune::row().key(key).px(6.0).py(1.0).radius(theme::ds::RADIUS_KEYCAP).fill(theme::ds::keycap()).center_y().child(
+        rune::text(text).key(format!("{key}-label")).font(theme::ds::type_::CAPTION).color(theme::ds::fg_secondary()),
+    )
 }

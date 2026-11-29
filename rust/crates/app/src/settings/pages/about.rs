@@ -1,137 +1,162 @@
 //! `web/settings/about.vue`: the app's version, the update check's state and the links.
 //!
 //! The name and links are Wraex's own (the references' pages name their apps and issue
-//! trackers); the layout and the update-state wording are upstream's.
+//! trackers); the layout follows `docs/design/screens/07-settings-about.html`.
 
-use rune::{El, col, el, row, text};
-use wraex_core::GameId;
+use rune::tok::TextStyle;
+use rune::{Align, Color, El, col, el, row, text};
 use wraex_core::updates::{NoDownloadReason, UpdateInfo};
 
-use crate::settings::pages::{tr as t_key, tr_fmt};
+use crate::settings::pages::{caption, tr as t_key, tr_fmt};
 use crate::settings::{Project, Settings};
-use crate::theme::{self, text as type_};
-use crate::ui;
+use crate::theme::ds;
 
 const RELEASES: &str = "https://github.com/Dumspy/wraex/releases";
 const ISSUES: &str = "https://github.com/Dumspy/wraex/issues";
 
+/// The brand mark's letter: `30/700` in white.
+const MARK: TextStyle = TextStyle::new(30.0, 700.0).lh(36.0).features("'tnum' 1");
+
+/// The app's name: `18/600`.
+const NAME: TextStyle = TextStyle::new(18.0, 600.0).lh(24.0).features("'tnum' 1");
+
+/// The banner and the link column's width (`420` in the mock).
+const COLUMN: f32 = 420.0;
+
 pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
-    let version = env!("CARGO_PKG_VERSION");
+    let mut page = col().key("page-about").w_full().h_full().items_center().pt(24.0);
+    page = page.child(brand(settings));
 
-    // The icon, name and version. The art is the reference's own `/images`: the orb in
-    // Awakened PoE Trade, the jeweler in EE2 (`w-12 h-12`).
-    let icon = match settings.game {
-        GameId::Poe2 => "jeweler.png",
-        GameId::Poe1 => "TransferOrb.png",
-    };
-    let mut page = col().key("page-about").w_full().h_full().padding(theme::rem(0.5)).items_center();
-    let mut heading = col().key("about-heading").items_center().padding(theme::rem(0.5)).mb(theme::rem(1.0));
-    heading = heading.child(ui::art::local(settings.game, icon, theme::rem(3.0)).key("about-icon"));
-    heading = heading.child(text("Wraex").key("about-name").font(type_::BASE));
-    heading = heading.child(text(tr_fmt(settings, "app.version", &[version])).key("about-version").font(type_::SM));
-    heading = heading.child(
-        row()
-            .key("about-links")
-            .gap(theme::rem(0.5))
-            .mt(theme::rem(0.25))
-            .child(link::<S>("about-release-notes", &t_key(settings, "app.release_notes"), RELEASES))
-            .child(link::<S>("about-report-bug", &t_key(settings, "app.report_bug"), ISSUES)),
-    );
-    page = page.child(heading);
-
-    // The update box: `border border-gray-600 rounded p-2 whitespace-nowrap min-w-min w-72`.
-    let UpdateState { first, second, action } = update_state(settings);
-    let mut box_ = col()
+    // The update panel: gold while a download waits, a neutral outline otherwise.
+    let state = update_state(settings);
+    let mut panel = row()
         .key("about-update")
-        .w(theme::rem(18.0))
-        .padding(theme::rem(0.5))
-        .radius(theme::ROUNDED)
-        .border(1.0, theme::gray(600))
+        .w(COLUMN)
+        .mt(20.0)
+        .padding(14.0)
+        .gap(14.0)
+        .items_center()
+        .radius(10.0)
+        .fill(if state.ready { ds::gold().alpha(0.08) } else { ds::control_fill() })
+        .border(1.0, if state.ready { ds::gold().alpha(0.3) } else { ds::border() })
         .border_layout();
-    box_ = box_.child(text(first).key("about-update-name").font(type_::SM));
-    box_ = box_.child(text(second).key("about-update-state").font(type_::SM));
-    if let Some(UpdateAction { key, label, run }) = action {
-        box_ = box_.child(
+    let mut copy = col()
+        .key("about-update-lines")
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(text(state.first).key("about-update-name").font(ds::type_::BODY_MEDIUM).color(ds::fg()).truncate());
+    copy = copy
+        .child(text(state.second).key("about-update-state").font(ds::type_::BODY).color(ds::fg_secondary()).truncate());
+    panel = panel.child(copy);
+    if let Some(UpdateAction { key, label, run }) = state.action {
+        panel = panel.child(
             row()
                 .key("about-update-action")
-                .w_full()
-                .mt(theme::rem(0.25))
-                .px(theme::rem(0.5))
-                .py(theme::rem(0.25))
-                .radius(theme::ROUNDED)
-                .fill(theme::gray(700))
-                .justify_center()
+                .px(12.0)
+                .py(6.0)
+                .radius(7.0)
+                .fill(if state.ready { ds::gold() } else { ds::segment_active() })
+                .center_y()
                 .focusable(true)
                 .role("button")
                 .label(label.clone())
                 .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| run(project(s), tx))
-                .child(text(label).key(key).font(theme::leading_none(type_::SM)).color(theme::gray(300))),
+                .child(
+                    text(label)
+                        .key(key)
+                        .font(if state.ready { ds::type_::BODY_MEDIUM } else { ds::type_::BODY })
+                        .color(if state.ready { ds::surface() } else { ds::fg() }),
+                ),
         );
     }
-    page = page.child(box_);
+    page = page.child(panel);
 
-    // The contact block, pinned to the bottom: `text-center mt-auto py-8`. EE2 names its own
-    // Discord handle and communities (there is no Forbidden Trove row).
+    // The links, as rows with the site's name on the right.
+    let mut link_column = col().key("about-links").w(COLUMN).mt(20.0);
+    link_column = link_column.child(link_row::<S>(
+        "about-release-notes",
+        &t_key(settings, "app.release_notes"),
+        "github.com",
+        RELEASES,
+    ));
+    link_column =
+        link_column.child(link_row::<S>("about-report-bug", &t_key(settings, "app.report_bug"), "github.com", ISSUES));
+    let checked = match &settings.update {
+        UpdateInfo::UpdateNotAvailable { checked_at } => {
+            let now = crate::trade::now(settings.mode);
+            Some(wraex_core::relative_time::to_relative_short(checked_at.cast_signed(), now.cast_signed()))
+        }
+        UpdateInfo::CheckingForUpdate => Some(t_key(settings, "updates.checking")),
+        UpdateInfo::Error { .. } => Some(t_key(settings, "updates.error")),
+        _ => None,
+    };
+    link_column = link_column.child(action_row::<S>(
+        "about-check-now",
+        "Check for updates",
+        &checked.map_or_else(|| "Not checked yet".to_owned(), |when| format!("checked {when}")),
+        project,
+        check_now,
+    ));
+    page = page.child(link_column);
+
     page = page.child(el().grow(1.0));
-    let mut footer = col().key("about-contact").items_center().py(theme::rem(2.0));
-    footer = footer.child(text(t_key(settings, "app.contact_me")).key("about-contact-text").font(type_::SM));
-    let handle = match settings.game {
-        GameId::Poe2 => "<@340233612064718851>",
-        GameId::Poe1 => "<@295216259795124225>",
-    };
-    footer = footer.child(
-        text(handle).key("about-contact-handle").font(type_::SM.family(theme::FAMILY_EXO2)).color(theme::gray(500)),
-    );
-    let mut communities = row().key("about-communities").gap(theme::rem(1.0)).mt(theme::rem(0.5));
-    communities = match settings.game {
-        GameId::Poe2 => communities
-            .child(community::<S>(
-                settings,
-                "about-reddit",
-                "dc_reddit.png",
-                "r/pathofexile",
-                "https://old.reddit.com/r/pathofexile2",
-            ))
-            .child(community::<S>(
-                settings,
-                "about-discord",
-                "discord.png",
-                "pathofexile",
-                "https://discord.gg/pathofexile",
-            )),
-        GameId::Poe1 => communities
-            .child(community::<S>(
-                settings,
-                "about-forbidden-trove",
-                "dc_tft.gif",
-                "The Forbidden Trove",
-                "https://discord.gg/tftrove",
-            ))
-            .child(community::<S>(
-                settings,
-                "about-reddit",
-                "dc_reddit.png",
-                "r/pathofexile",
-                "https://discord.gg/pathofexile",
-            )),
-    };
-    page.child(footer.child(communities))
+    page.child(
+        text("A Rust port of Awakened PoE Trade and Exiled Exchange 2")
+            .key("about-credit")
+            .font(ds::type_::CAPTION)
+            .color(ds::fg_muted())
+            .align(Align::Center),
+    )
+}
+
+/// The brand tile, the app's name and its version.
+fn brand(settings: &Settings) -> El {
+    let version = env!("CARGO_PKG_VERSION");
+    col()
+        .key("about-brand")
+        .items_center()
+        .child(
+            row()
+                .key("about-icon")
+                .size(64.0, 64.0)
+                .radius(14.0)
+                .fill(ds::brand())
+                .center()
+                .child(text("W").key("about-icon-mark").font(MARK).color(Color::WHITE)),
+        )
+        .child(
+            col()
+                .key("about-heading")
+                .items_center()
+                .pt(20.0)
+                .gap(4.0)
+                .child(text("Wraex").key("about-name").font(NAME).color(ds::fg()))
+                .child(
+                    text(tr_fmt(settings, "app.version", &[version]))
+                        .key("about-version")
+                        .font(ds::type_::BODY)
+                        .color(ds::fg_secondary()),
+                ),
+        )
 }
 
 /// The action a state's button runs.
 type Action = fn(&mut Settings, &mut rune::Tx);
 
-/// The update box's two lines and the button under them (`about.vue`'s computed).
+/// The update panel's two lines, whether it is the gold "ready" panel, and its button.
 struct UpdateState {
     /// `updates.maybe_outdated` / `updates.latest` / `updates.available`.
     first: String,
     /// The check's state line.
     second: String,
+    /// Whether a downloaded update waits (the gold panel).
+    ready: bool,
     /// The button, when the state offers one.
     action: Option<UpdateAction>,
 }
 
-/// The update box's button: its element key, its label and what a press runs.
+/// The update panel's button: its label's element key, its label and what a press runs.
 struct UpdateAction {
     key: &'static str,
     label: String,
@@ -147,11 +172,13 @@ fn update_state(settings: &Settings) -> UpdateState {
         UpdateInfo::Initial => UpdateState {
             first: t_key(settings, "updates.maybe_outdated"),
             second: t_key(settings, "updates.never_checked"),
+            ready: false,
             action: check_action,
         },
         UpdateInfo::CheckingForUpdate => UpdateState {
             first: t_key(settings, "updates.checking"),
             second: t_key(settings, "please_wait"),
+            ready: false,
             action: None,
         },
         UpdateInfo::UpdateNotAvailable { checked_at } => {
@@ -160,18 +187,20 @@ fn update_state(settings: &Settings) -> UpdateState {
             UpdateState {
                 first: t_key(settings, "updates.latest"),
                 second: tr_fmt(settings, "updates.last_checked", &[&when]),
+                ready: false,
                 action: check_action,
             }
         }
         UpdateInfo::Error { .. } => UpdateState {
             first: t_key(settings, "updates.maybe_outdated"),
             second: t_key(settings, "updates.error"),
+            ready: false,
             action: Some(UpdateAction { key: "about-downloads-label", label: downloads, run: open_downloads }),
         },
         UpdateInfo::UpdateDownloaded { version } => UpdateState {
-            first: tr_fmt(settings, "updates.available", &[version]),
-            second: t_key(settings, "updates.installed_on_exit"),
-            // `quitAndInstall`: the download is verified, so the button restarts into it.
+            first: format!("Update ready: {version}"),
+            second: "It installs automatically when you quit.".to_owned(),
+            ready: true,
             action: Some(UpdateAction {
                 key: "about-install-label",
                 label: t_key(settings, "updates.install_now"),
@@ -185,6 +214,7 @@ fn update_state(settings: &Settings) -> UpdateState {
                 Some(NoDownloadReason::DisabledByFlag) => t_key(settings, "updates.download_disabled"),
                 None => t_key(settings, "updates.downloading"),
             },
+            ready: false,
             action: Some(UpdateAction { key: "about-downloads-label", label: downloads, run: open_downloads }),
         },
     }
@@ -197,10 +227,15 @@ fn check_now(settings: &mut Settings, _tx: &mut rune::Tx) {
     settings.begin_update_check();
 }
 
-/// The "Install now" button: `autoUpdater.quitAndInstall(false)`, which the shell runs from
-/// [`Settings::requests`]. A scene only sets the flag.
-const fn install_now(settings: &mut Settings, _tx: &mut rune::Tx) {
+/// The "Install now" button and the footer's install hint: `autoUpdater.quitAndInstall(false)`,
+/// which the shell runs from [`Settings::requests`]. A scene only sets the flag.
+pub const fn request_install(settings: &mut Settings) {
     settings.requests.install = true;
+}
+
+/// The panel's install action, in the [`Action`] shape.
+const fn install_now(settings: &mut Settings, _tx: &mut rune::Tx) {
+    request_install(settings);
 }
 
 /// `openDownloadPage`: the Wraex releases page, for a copy that cannot install the update
@@ -211,11 +246,15 @@ fn open_downloads(_settings: &mut Settings, tx: &mut rune::Tx) {
     }
 }
 
-/// An underlined link (`border-b`), opened by pressing it.
-fn link<S: 'static>(key: &str, label: &str, url: &'static str) -> El {
+/// A link row: the label on the left, the site's name on the right, under a divider.
+fn link_row<S: 'static>(key: &str, label: &str, value: &str, url: &'static str) -> El {
     row()
         .key(key.to_owned())
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme::gray(400))
+        .w_full()
+        .h(38.0)
+        .gap(12.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], ds::divider())
         .border_layout()
         .focusable(true)
         .role("link")
@@ -225,16 +264,22 @@ fn link<S: 'static>(key: &str, label: &str, url: &'static str) -> El {
                 wraex_platform::log!("could not open {url}: {error}");
             }
         })
-        .child(text(label.to_owned()).key(format!("{key}-label")).font(type_::SM))
+        .child(text(label.to_owned()).key(format!("{key}-label")).font(ds::type_::BODY).grow(1.0).min_w(0.0))
+        .child(caption(&format!("{key}-value"), value))
 }
 
-/// `<li><img class="rounded inline" src="/images/…"> <a class="border-b">…</a></li>`: a
-/// community's 32 pt icon beside its link.
-fn community<S: 'static>(settings: &Settings, key: &str, icon: &str, label: &str, url: &'static str) -> El {
+/// A row that runs a settings action when pressed (the "Check for updates" line).
+fn action_row<S: 'static>(key: &str, label: &str, value: &str, project: Project<S>, run: Action) -> El {
     row()
         .key(key.to_owned())
-        .gap(theme::rem(0.25))
+        .w_full()
+        .h(38.0)
+        .gap(12.0)
         .items_center()
-        .child(ui::art::local(settings.game, icon, theme::rem(2.0)).key(format!("{key}-icon")))
-        .child(link::<S>(&format!("{key}-link"), label, url))
+        .focusable(true)
+        .role("button")
+        .label(label.to_owned())
+        .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| run(project(s), tx))
+        .child(text(label.to_owned()).key(format!("{key}-label")).font(ds::type_::BODY).grow(1.0).min_w(0.0))
+        .child(caption(&format!("{key}-value"), value))
 }

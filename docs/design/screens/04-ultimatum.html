@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Ultimatum inspector</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 600px; height: 780px; background: #0f1013; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums">
+  <div style="width: 540px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); overflow: hidden">
+    <div style="display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+      <span style="width: 30px; height: 30px; border-radius: 7px; background: rgba(255,255,255,0.05); display: flex; align-items: center; justify-content: center; color: #9a9ba3"><svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M9 8h6M9 12h6M9 16h3"></path></svg></span>
+      <div style="display: flex; flex-direction: column; flex: 1">
+        <span style="font-size: 14px; font-weight: 500">Inscribed Ultimatum</span>
+        <span style="font-size: 12px; color: #9a9ba3">Survive · Area Level 83</span>
+      </div>
+      <span style="display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; background: rgba(240,122,106,0.14); border: 1px solid rgba(240,122,106,0.4); color: #f5a397; font-weight: 600">Don't run</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 14px 16px; gap: 12px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+      <div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12px; color: #76777f">Sacrifice</span><span style="display: flex; align-items: center; gap: 4px">Vaal Orb ×20</span><span style="display: flex; align-items: center; gap: 4px; color: #9a9ba3">87 <img src="(image)" alt="chaos" style="width: 14px; height: 14px"></span></div>
+      <div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12px; color: #76777f">Reward</span><span>Doubles sacrificed currency</span><span style="display: flex; align-items: center; gap: 4px; color: #9a9ba3">174 <img src="(image)" alt="chaos" style="width: 14px; height: 14px"></span></div>
+      <div style="display: flex; flex-direction: column; gap: 4px"><span style="font-size: 12px; color: #76777f">If you win</span><span style="display: flex; align-items: center; gap: 4px; font-size: 20px; line-height: 24px; font-weight: 700; color: #5fc88f">+87 <img src="(image)" alt="chaos" style="width: 20px; height: 20px"></span></div>
+    </div>
+    <div style="padding: 6px 8px 4px">
+      <div style="display: flex; align-items: center; padding: 6px 8px 4px; font-size: 12px; font-weight: 500; color: #76777f"><span style="flex: 1">Trial modifiers</span>
+        <div style="display: flex; padding: 2px; border-radius: 6px; background: rgba(255,255,255,0.05)"><span style="width: 28px; padding: 1px 0; text-align: center; border-radius: 4px; background: rgba(255,255,255,0.1); color: #ececee">I</span><span style="width: 28px; padding: 1px 0; text-align: center; color: #9a9ba3">II</span><span style="width: 28px; padding: 1px 0; text-align: center; color: #9a9ba3">III</span></div>
+      </div>
+      <sc-for list="{{ mods }}" as="m" hint-placeholder-count="8">
+        <div style="display: flex; gap: 10px; padding: 7px 8px; border-radius: 8px; background: {{ m.bg }}">
+          <span style="width: 18px; height: 18px; margin-top: 1px; border-radius: 5px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: {{ m.badgeBg }}; color: {{ m.badgeColor }}">{{ m.icon }}</span>
+          <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0">
+            <span style="font-weight: 500">{{ m.name }}</span>
+            <span style="font-size: 12px; color: #9a9ba3">{{ m.desc }}</span>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 14px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3">
+      <span>Monsters: 10% increased damage, 30% more life</span>
+      <span style="flex: 1"></span>
+      <span style="color: #ececee; font-weight: 500">Price check</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Ctrl P</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:600,&quot;height&quot;:780}}">
+class Component extends DCLogic {
+renderVals() {
+const look = { danger: ['rgba(240,122,106,0.10)', 'rgba(240,122,106,0.2)', '#f07a6a', '!'], warn: ['rgba(232,160,79,0.08)', 'rgba(232,160,79,0.2)', '#e8a04f', '!'], none: ['transparent', 'rgba(255,255,255,0.05)', '#76777f', ''] };
+const mods = [
+['danger','Stormcaller Runes II','Large runes call deadly Lightning storms if you remain in them'],
+['none','Razor Dance','Blades periodically fly at you, applying Corrupted Blood on hit'],
+['none','Totem of Costly Potency','An invulnerable totem buffs allies and enemies; enemies take 15% of max Life and ES as Fire per second'],
+['warn','Unlucky Criticals','Your Critical Strike Chance is Unlucky; monsters take 50% reduced extra crit damage'],
+['none','Siphoned Charges','Lose a Power, Frenzy and Endurance Charge every second; monsters gain them on hit'],
+['none','Deadly Monsters','Monster hits are always Critical Strikes'],
+['none','Resistant Monsters','Monsters have +50% to all Resistances'],
+['none','Siphoning Monsters','Monster hits remove 10% of current Energy Shield and Mana']
+].map(([k, name, desc]) => { const [bg, badgeBg, badgeColor, icon] = look[k]; return { name, desc, bg, badgeBg, badgeColor, icon }; });
+return { mods };
+}
+}
+</script>
+
+
+</body></html>

@@ -11,7 +11,7 @@ use wraex_poe1::ultimatum_check::{self, UltimatumCheckConfig, UltimatumModDecisi
 
 use crate::settings::pages::{page, tr};
 use crate::settings::{Field, Project, Settings};
-use crate::theme::{self, text as type_};
+use crate::theme;
 use crate::ui;
 
 /// The four tier numerals, `I`..`IV`.
@@ -53,14 +53,14 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     let toolbar = row()
         .key("ultimatum-toolbar")
         .w_full()
-        .padding(theme::rem(0.25))
-        .gap(theme::rem(1.0))
+        .h(48.0)
+        .gap(12.0)
         .items_center()
         .child(
             text(tr(settings, "ultimatum.settings_hint"))
                 .key("ultimatum-hint")
-                .font(type_::SM)
-                .color(theme::gray(500))
+                .font(theme::ds::type_::CAPTION)
+                .color(theme::ds::fg_muted())
                 .grow(1.0)
                 .min_w(0.0)
                 .wrap(),
@@ -68,18 +68,18 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
         .child(
             text(format!("{} {numeral}", tr(settings, "map_check.profile")))
                 .key("ultimatum-profile")
-                .font(type_::SM)
-                .color(theme::gray(400)),
+                .font(theme::ds::type_::BODY)
+                .color(theme::ds::fg_secondary()),
         );
 
     let mut root = col().key("page-ultimatum").w_full().child(toolbar);
     if config.selected_mods.is_empty() {
         root = root.child(
-            row().key("ultimatum-empty").w_full().px(theme::rem(0.5)).py(theme::rem(1.0)).child(
+            row().key("ultimatum-empty").w_full().py(10.0).child(
                 text(tr(settings, "ultimatum.settings_empty"))
                     .key("ultimatum-empty-text")
-                    .font(type_::SM)
-                    .color(theme::gray(500))
+                    .font(theme::ds::type_::BODY)
+                    .color(theme::ds::fg_muted())
                     .wrap(),
             ),
         );
@@ -119,21 +119,23 @@ fn entry<S: 'static>(
             ultimatum_check::remove(&mut config, &name);
             store(project(s), &config);
         })
-        .child(ui::icon::times(type_::SM.size, theme::gray(400)));
+        .child(ui::icon::times(12.0, theme::ds::fg_muted()));
 
     row()
         .key(format!("ultimatum-{index}"))
         .w_full()
-        .h(theme::rem(2.0))
+        .h(32.0)
         .items_center()
-        .hover(theme::gray(700))
+        .hover(theme::ds::row_hover())
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme::ds::divider())
+        .border_layout()
         .child(
             text(modifier.name.clone())
                 .key(format!("ultimatum-{index}-name"))
-                .font(theme::leading_none(type_::SM))
+                .font(theme::ds::type_::BODY)
+                .color(theme::ds::fg())
                 .grow(1.0)
                 .min_w(0.0)
-                .px(theme::rem(0.5))
                 .truncate(),
         )
         .child(chips)
@@ -151,23 +153,23 @@ fn chip<S: 'static>(
     let set = modifier.tiers.get(tier).map_or("---", String::as_str);
     let at =
         usize::try_from(profile.saturating_sub(1)).ok().and_then(|profile| set.chars().nth(profile)).unwrap_or('-');
-    let fill = match at {
-        'd' => theme::red(700),
-        'w' => theme::orange(600),
-        'g' => theme::green(700),
-        's' => theme::gray(700),
-        _ => theme::gray(800),
+    let (fill, ink) = match at {
+        'd' => (theme::ds::red().alpha(0.16), theme::ds::red()),
+        'w' => (theme::ds::orange().alpha(0.16), theme::ds::orange()),
+        'g' => (theme::ds::green().alpha(0.16), theme::ds::green()),
+        's' => (theme::ds::segment_active(), theme::ds::fg_secondary()),
+        _ => (theme::ds::control_fill(), theme::ds::fg_muted()),
     };
     let numeral = TIERS.get(tier).copied().unwrap_or("I");
     let key = format!("ultimatum-{index}-tier-{}", tier.saturating_add(1));
     let name = modifier.name.clone();
     let mut chip = row()
         .key(key.clone())
-        .w(theme::rem(1.5))
-        .h(type_::SM.line_px())
+        .w(24.0)
+        .h(22.0)
         .justify_center()
         .items_center()
-        .radius(theme::ROUNDED)
+        .radius(5.0)
         .fill(fill)
         .focusable(true)
         .role("button")
@@ -184,9 +186,9 @@ fn chip<S: 'static>(
             );
             store(project(s), &config);
         })
-        .child(text(numeral).key(format!("{key}-text")).font(type_::XS).color(theme::gray(200)));
+        .child(text(numeral).key(format!("{key}-text")).font(theme::ds::type_::SMALL).color(ink));
     if at == '-' {
-        chip = chip.border(1.0, theme::gray(700)).border_layout();
+        chip = chip.border(1.0, theme::ds::border()).border_layout();
     }
     chip
 }

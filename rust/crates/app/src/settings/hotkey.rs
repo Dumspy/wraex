@@ -7,12 +7,12 @@
 //! port records on release too: the window's root hears every release, which also covers Tab
 //! (whose press moves focus before the window's own key handler runs).
 
-use rune::{Align, El, Key, KeyEvent, Mods, PhysicalKeyCode, row, text};
+use rune::{El, Key, KeyEvent, Mods, PhysicalKeyCode, row, text, tok::TextStyle};
 use serde_json::Value;
 use wraex_core::keys::{hotkey_to_string, key_to_code};
 
 use crate::settings::{Field, Settings, t};
-use crate::theme::{self, text as type_};
+use crate::theme;
 
 /// The field a release is being recorded into (`HotkeyInput.vue`'s props).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,73 +234,95 @@ pub fn record(settings: &mut Settings, ev: &KeyEvent, physical: Option<PhysicalK
     true
 }
 
-/// The width `HotkeyInput.vue` takes: `w-48` beside a label, `w-20` in the split key.
+/// The width `HotkeyInput.vue` took: `w-48` beside a label, `w-20` in the split key.
+///
+/// The design draws the hotkey as one keycap per key instead of a box of that width.
 pub const WIDE: f32 = 12.0 * theme::REM;
 pub const NARROW: f32 = 5.0 * theme::REM;
 
-/// A [`hotkey_input`]: its element key, the hotkey (or the placeholder shown), its width and
-/// whether it is capturing keys.
+/// A keycap's text: 11 pt on the body's 18 pt line (the shared [`crate::ui::ds::keycap`]'s
+/// metrics), so the box is 20 pt tall.
+const KEYCAP: rune::tok::TextStyle = TextStyle::new(11.0, 400.0).lh(18.0).features("'tnum' 1");
+
+/// A [`hotkey_input`]: its element key, the hotkey (or the placeholder shown) and whether it
+/// is capturing keys.
 #[derive(Debug, Clone, Copy)]
 pub struct HotkeyInput<'a> {
-    /// The element key; the value text's key is `{key}-value`.
+    /// The element key; each keycap's text is `{key}-key-{i}`, the unset placeholder
+    /// `{key}-value`.
     pub key: &'a str,
-    /// The hotkey, or `None` for the red `Not Set` placeholder.
+    /// The hotkey, or `None` for the muted `Not set`.
     pub value: Option<&'a str>,
-    /// `w-48` beside a label, `w-20` in the split key.
-    pub width: f32,
     /// `t('settings.no_key')`, shown while no key is set.
     pub placeholder: &'a str,
     /// Whether this is the field the window is capturing keys for.
     pub recording: bool,
 }
 
-/// `HotkeyInput.vue`: `rounded bg-gray-900 px-1 text-center font-poe`, the hotkey or the red
-/// `Not Set` placeholder.
+/// `HotkeyInput.vue` as the design draws it: one keycap per key (`Ctrl`, `Alt`, `D`), or the
+/// muted `Not set` while the field is empty.
 pub fn hotkey_input<S: 'static>(props: HotkeyInput<'_>, on_start: impl Fn(&mut S) + 'static) -> El {
-    let HotkeyInput { key, value, width, placeholder, recording } = props;
-    let (label, color) =
-        value.map_or_else(|| (placeholder.to_owned(), theme::red(400)), |value| (value.to_owned(), theme::gray(100)));
-    row()
+    let HotkeyInput { key, value, placeholder, recording } = props;
+    let label = value.unwrap_or(placeholder).to_owned();
+    let mut field = row()
         .key(key)
-        .w(width)
-        .h(type_::SM.line_px())
-        .px(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(900))
-        // A mock `<input>` has no caret: the border marks the field that is capturing keys.
-        .border(1.0, if recording { theme::gray(500) } else { rune::Color::TRANSPARENT })
+        .gap(4.0)
+        .py(2.0)
+        .px(2.0)
+        .radius(6.0)
+        .border(1.0, if recording { theme::ds::fg_secondary() } else { rune::Color::TRANSPARENT })
         .border_layout()
-        .justify_center()
-        .center_y()
+        .items_center()
         .focusable(true)
         .role("textbox")
-        .label(label.clone())
-        .on_press(on_start)
-        .child(
-            text(label)
-                .key(format!("{key}-value"))
-                .font(type_::SM.family(theme::FAMILY_POE))
-                .color(color)
-                .align(Align::Center),
-        )
+        .label(label)
+        .on_press(on_start);
+    match value {
+        Some(value) => {
+            for (index, part) in value.split(" + ").enumerate() {
+                field = field.child(
+                    row().px(6.0).py(1.0).radius(theme::ds::RADIUS_KEYCAP).fill(theme::ds::keycap()).center_y().child(
+                        text(part.to_owned())
+                            .key(format!("{key}-key-{index}"))
+                            .font(KEYCAP)
+                            .color(theme::ds::fg_secondary()),
+                    ),
+                );
+            }
+        }
+        None => {
+            field = field.child(
+                text(placeholder.to_owned())
+                    .key(format!("{key}-value"))
+                    .font(theme::ds::type_::BODY)
+                    .color(theme::ds::fg_muted()),
+            );
+        }
+    }
+    field
 }
 
-/// The split key's modifier button (`Ctrl`, `Alt`): `bg-gray-900`, a 1 pt border that turns
-/// currentColor while it is the held modifier, `line-height: 1`.
+/// The split key's modifier button (`Ctrl`, `Alt`): a keycap that stays filled while it is the
+/// held modifier.
 pub fn modifier_button<S: 'static>(key: &str, label: &str, active: bool, on_press: impl Fn(&mut S) + 'static) -> El {
     row()
-        .key(key)
-        .px(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(900))
-        .border(1.0, if active { theme::gray(100) } else { rune::Color::TRANSPARENT })
+        .key(key.to_owned())
+        .px(6.0)
+        .py(1.0)
+        .radius(theme::ds::RADIUS_KEYCAP)
+        .fill(if active { theme::ds::segment_active() } else { theme::ds::keycap() })
+        .border(1.0, if active { theme::ds::fg_secondary() } else { rune::Color::TRANSPARENT })
         .border_layout()
         .center_y()
         .focusable(true)
         .role("button")
         .label(label.to_owned())
         .on_press(on_press)
-        .child(text(label.to_owned()).key(format!("{key}-label")).font(theme::leading_none(type_::SM)))
+        .child(text(label.to_owned()).key(format!("{key}-label")).font(KEYCAP).color(if active {
+            theme::ds::fg()
+        } else {
+            theme::ds::fg_secondary()
+        }))
 }
 
 /// `t('settings.no_key')` for the window's game.

@@ -7,7 +7,7 @@ use wraex_poe1::parser::item::Item;
 
 use crate::poe1::price_check::view::Project;
 use crate::poe1::price_check::{PriceCheck, StatPath};
-use crate::theme;
+use crate::theme::ds;
 
 use super::modifier;
 
@@ -52,17 +52,17 @@ fn links(group: &FilterGroup) -> El {
             && ((stat.not == Some(true) && supports.len() == 5)
                 || stat.first_trade_id() == Some("item.mercenary_6link"))
     });
-    let skill_color = if supports.len() == 5 { theme::yellow(500) } else { theme::gray(600) };
-    let mut out = row().key("group-links").items_center().gap(theme::rem(0.625)).child(diamond(
+    let skill_color = if supports.len() == 5 { ds::gold() } else { ds::fg_muted() };
+    let mut out = row().key("group-links").items_center().gap(10.0).child(diamond(
         skill_color,
         (supports.len() == 5).then_some("6"),
         meta_checked && six_link,
     ));
     for (index, gem) in supports.into_iter().enumerate() {
         let color = match gem.mercenary.as_ref().and_then(|mercenary| mercenary.tier) {
-            Some(3) => theme::yellow(500),
-            Some(4) => theme::yellow(700),
-            _ => theme::gray(700),
+            Some(3) => ds::gold(),
+            Some(4) => ds::gold().alpha(0.6),
+            _ => ds::fg_muted(),
         };
         out = out.child(dot(index, color, meta_checked && !gem.disabled));
     }
@@ -79,7 +79,7 @@ fn diamond(color: rune::Color, label: Option<&str>, checked: bool) -> El {
     }
     let mut inner = row().size(14.0, 14.0).center().child(rune::canvas(shape).size(10.0, 10.0));
     if let Some(label) = label {
-        inner = inner.child(rune::text(label).key("link-six").font(crate::theme::leading_none(crate::theme::text::XS)));
+        inner = inner.child(rune::text(label).key("link-six").font(ds::type_::SMALL));
     }
     wrapper.child(inner)
 }

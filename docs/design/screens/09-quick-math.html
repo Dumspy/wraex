@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Quick math</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 600px; height: 320px; position: relative; overflow: hidden; background: #0f1013; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums">
+  <img src="(image)" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.35">
+  <div style="position: relative; width: 480px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.6); overflow: hidden">
+    <div style="display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 16px; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 16px">
+      <span style="color: #76777f">=</span>
+      <span>1.5k / 3 + (20 − 2.5) * 4</span><span style="width: 1px; height: 18px; background: #e3b55b"></span>
+    </div>
+    <div style="display: flex; align-items: baseline; gap: 10px; padding: 16px 16px 14px">
+      <span style="font-size: 30px; line-height: 34px; font-weight: 700">570</span>
+      <span style="color: #76777f">result</span>
+    </div>
+    <div style="padding: 0 8px 8px">
+      <div style="padding: 4px 8px; font-size: 12px; font-weight: 500; color: #76777f">History</div>
+      <div style="display: flex; justify-content: space-between; height: 30px; align-items: center; padding: 0 8px; border-radius: 7px; color: #9a9ba3"><span>2737 / 20</span><span>136.85</span></div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 14px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3">
+      <span>↑↓ history</span>
+      <span style="flex: 1"></span>
+      <span style="color: #ececee; font-weight: 500">Copy 570</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">↵</span>
+      <span style="width: 1px; height: 14px; background: rgba(255,255,255,0.1); margin: 0 2px"></span>
+      <span>Close</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Esc</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:600,&quot;height&quot;:320}}">
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+
+
+</body></html>

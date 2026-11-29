@@ -10,10 +10,12 @@
 //! or typing into the game. The URLs are [`wraex_poe1::item_check`]'s, the fixture-checked port
 //! of that file.
 
-use rune::{Cx, El, col, el, row, text};
+use rune::{Cx, El, col, el, row, spacer, text};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+use wraex_core::GameId;
+use wraex_core::Rarity;
 use wraex_core::js::number_to_string;
 use wraex_game::ParseError;
 use wraex_poe1::item_check::{self, UserAction};
@@ -26,8 +28,9 @@ use wraex_poe1::ultimatum_check::UltimatumCheckConfig;
 use crate::poe1::i18n;
 use crate::poe1::map_check;
 use crate::poe1::ultimatum_check;
-use crate::theme::{self, text as type_};
-use crate::ui::{self, art, icon};
+use crate::theme::ds as tokens;
+use crate::ui::art;
+use crate::ui::ds::{Hint, card, card_header, footer, icon_tile, keycap, list_row, section_label};
 
 /// How a view reaches this widget. Rune runs a handler with the app's state (`&mut S`), so a
 /// window that isn't the whole app is rendered with the projection that finds it.
@@ -41,6 +44,45 @@ pub enum Action {
     Open(String),
     /// `Host.sendEvent(…)`: a stash search.
     Send(UserAction),
+    /// `MAIN->CLIENT::item-text` for `price-check`: the shell opens the price check on the
+    /// same item text.
+    PriceCheck(String),
+}
+
+/// One row of the redesigned item check's action list (`docs/design/screens/02-item-check.html`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionKind {
+    /// Open the item's wiki page.
+    Wiki,
+    /// Open the item's poedb page.
+    Poedb,
+    /// Open the base item on Craft of Exile (not for every item).
+    CraftOfExile,
+    /// Open the price check on the same text.
+    PriceCheck,
+    /// Search the stash for the item.
+    FindInStash,
+    /// EE2's `$`: search the stash for the same price note.
+    SamePriced,
+}
+
+impl ActionKind {
+    /// The row's label.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Wiki => "Open wiki",
+            Self::Poedb => "Open poedb",
+            Self::CraftOfExile => "Craft of Exile",
+            Self::PriceCheck => "Price check",
+            Self::FindInStash => "Find in stash",
+            Self::SamePriced => "Search same-priced items",
+        }
+    }
+
+    /// Whether the section is "Look up" (`true`) or "Act".
+    pub const fn is_lookup(self) -> bool {
+        matches!(self, Self::Wiki | Self::Poedb | Self::CraftOfExile)
+    }
 }
 
 /// `WidgetItemCheck.vue`'s state: the item the game's copy key produced, the map decisions, and
@@ -65,6 +107,10 @@ pub struct ItemCheck {
     pub prices: Prices,
     /// `AppConfig().language`: poedb's path segment.
     pub language: String,
+    /// The selected row of the action list: Up/Down move it and Enter runs it.
+    pub selected: usize,
+    /// Whether the widget is a scene: it draws the design's backdrop around its card.
+    pub scene: bool,
     /// The actions the buttons asked for, oldest first. The app shell drains them
     /// ([`ItemCheck::take_actions`]); a test reads them.
     pub actions: Vec<Action>,
@@ -153,6 +199,8 @@ impl ItemCheck {
             ultimatum,
             prices: Prices::default(),
             language,
+            selected: 0,
+            scene: false,
             actions: Vec::new(),
         }
     }
@@ -195,6 +243,111 @@ impl ItemCheck {
             self.actions.push(Action::Send(action));
         }
     }
+
+    /// `MAIN->CLIENT::item-text` for `price-check` on the same text: the item check's own
+    /// "Price check" action.
+    pub fn open_price_check(&mut self) {
+        self.actions.push(Action::PriceCheck(self.text.clone()));
+    }
+
+    /// The action list's rows, in order.
+    pub const fn action_kinds() -> [ActionKind; 5] {
+        [ActionKind::Wiki, ActionKind::Poedb, ActionKind::CraftOfExile, ActionKind::PriceCheck, ActionKind::FindInStash]
+    }
+
+    /// Whether `kind` does anything for this item: `showCoE` guards Craft of Exile.
+    pub fn enabled(&self, kind: ActionKind) -> bool {
+        kind != ActionKind::CraftOfExile || self.item().is_some_and(show_coe)
+    }
+
+    /// The selected row, clamped when the list changed under it.
+    pub fn selected_action(&self) -> ActionKind {
+        let count = Self::action_kinds().len().max(1);
+        Self::action_kinds().get(self.selected.min(count.saturating_sub(1))).copied().unwrap_or(ActionKind::Wiki)
+    }
+
+    /// Down: the next row, wrapping.
+    pub const fn select_next(&mut self) {
+        let count = Self::action_kinds().len();
+        if count > 0 {
+            let next = self.selected.saturating_add(1);
+            self.selected = if next >= count { 0 } else { next };
+        }
+    }
+
+    /// Up: the previous row, wrapping.
+    pub const fn select_prev(&mut self) {
+        let count = Self::action_kinds().len();
+        if count > 0 {
+            self.selected = if self.selected == 0 { count.saturating_sub(1) } else { self.selected.saturating_sub(1) };
+        }
+    }
+
+    /// Enter: run the selected row, if this item has it.
+    pub fn activate_selected(&mut self) {
+        let kind = self.selected_action();
+        self.run(kind);
+    }
+
+    /// A Ctrl/Cmd shortcut (`d`, `e`, `p`, `f`). Answers whether it was one, so the card can
+    /// consume it.
+    pub fn press_shortcut(&mut self, key: char) -> bool {
+        let kind = match key.to_ascii_lowercase() {
+            'd' => ActionKind::Poedb,
+            'e' => ActionKind::CraftOfExile,
+            'p' => ActionKind::PriceCheck,
+            'f' => ActionKind::FindInStash,
+            _ => return false,
+        };
+        self.run(kind);
+        true
+    }
+
+    /// A key while this widget is the window's widget (`App::on_key`). Up/Down move the
+    /// action list's selection and Enter runs it only for the item-info card; the Ctrl
+    /// shortcuts are the action rows' own keys on every card.
+    pub fn key(&mut self, event: &rune::KeyEvent) -> bool {
+        let plain = self.item().is_some_and(|item| {
+            !wraex_poe1::map_check::is_map_like(item)
+                && wraex_poe1::ultimatum::parse(item, crate::poe1::price_check::data()).is_none()
+        });
+        match &event.key {
+            rune::Key::Up if plain => {
+                self.select_prev();
+                true
+            }
+            rune::Key::Down if plain => {
+                self.select_next();
+                true
+            }
+            rune::Key::Enter if plain => {
+                self.activate_selected();
+                true
+            }
+            rune::Key::Command(key) => self.press_shortcut(*key),
+            _ => false,
+        }
+    }
+
+    /// Run one row, if it is enabled for this item.
+    fn run(&mut self, kind: ActionKind) {
+        if !self.enabled(kind) {
+            return;
+        }
+        match kind {
+            ActionKind::Wiki => self.open_wiki(),
+            ActionKind::Poedb => self.open_poedb(),
+            ActionKind::CraftOfExile => self.open_coe(),
+            ActionKind::PriceCheck => self.open_price_check(),
+            ActionKind::FindInStash => self.find_similar_items(),
+            ActionKind::SamePriced => {}
+        }
+    }
+}
+
+/// `showCoE`: `item.info.craftable && !item.isCorrupted && !item.isMirrored`
+fn show_coe(item: &Item) -> bool {
+    item.info().craftable.is_some() && item.is_corrupted.is_none() && item.is_mirrored != Some(true)
 }
 
 /// `WidgetItemCheck.vue`: the map check for a map-like item, otherwise the item's info.
@@ -203,82 +356,224 @@ pub fn view<S: 'static>(check: &ItemCheck, cx: &mut Cx<S>, project: Project<S>) 
     if !check.open {
         return el().key("item-check");
     }
-    // `text-gray-200` on the card, inherited by everything inside it.
-    cx.foreground(theme::gray(200));
+    cx.foreground(tokens::fg());
     // The port's own Inscribed Ultimatum card, before the map check: `isMapLike` has no
     // Ultimatum, so upstream shows only the item info for one.
     if let Some(ultimatum) = wraex_poe1::ultimatum::parse(item, crate::poe1::price_check::data()) {
-        return ultimatum_check::view(&ultimatum, &check.ultimatum, check.maps.profile, &check.prices, project);
+        return ultimatum_check::view(
+            &ultimatum,
+            &check.ultimatum,
+            check.maps.profile,
+            &check.prices,
+            check.scene,
+            project,
+        );
     }
     if wraex_poe1::map_check::is_map_like(item) {
-        return map_check::view(item, &check.maps, project);
+        return map_check::view(item, &check.maps, check.scene, project);
     }
-    item_info(item, project)
+    item_info(check, item, project)
 }
 
-/// `ItemInfo.vue`: the item's name, its action buttons, and the DPS/dust figures.
-fn item_info<S: 'static>(item: &Item, project: Project<S>) -> El {
-    // The window is the app's, wider than the card: align the card at the top left and keep it
-    // at its own 20 rem.
-    col().key("item-check-window").w_full().items_start().child(
-        col()
-            .key("item-check")
-            .w_full()
-            .max_w(theme::rem(20.0))
-            .padding(theme::rem(0.25))
-            .fill(theme::gray(900))
-            .child(
-                row()
-                    .key("item-check-name")
-                    .w_full()
-                    .px(theme::rem(1.0))
-                    .py(theme::rem(0.25))
-                    .justify_center()
-                    .child(text(item.info().name.clone()).key("item-check-name-text").font(type_::SM)),
-            )
-            .child(actions(item, project))
-            .child(info_panel(item)),
-    )
-}
-
-/// `.actionBtns`: wiki, poedb, CoE (a craftable, uncorrupted, unmirrored item), the separator
-/// and the stash search.
-fn actions<S: 'static>(item: &Item, project: Project<S>) -> El {
-    let mut buttons = row().key("item-check-actions").w_full().py(theme::rem(0.25)).gap(theme::rem(0.25));
-    buttons = buttons
-        .child(
-            ui::button("item-check-wiki", "wiki")
-                .grow(1.0)
-                .justify_center()
-                .on_press(move |s: &mut S| project(s).open_wiki()),
-        )
-        .child(
-            ui::button("item-check-poedb", "poedb")
-                .grow(1.0)
-                .justify_center()
-                .on_press(move |s: &mut S| project(s).open_poedb()),
-        );
-    // `showCoE`: `item.info.craftable && !item.isCorrupted && !item.isMirrored`
-    let show_coe = item.info().craftable.is_some() && item.is_corrupted.is_none() && item.is_mirrored != Some(true);
-    if show_coe {
-        buttons = buttons.child(
-            ui::button("item-check-coe", "CoE")
-                .grow(1.0)
-                .justify_center()
-                .on_press(move |s: &mut S| project(s).open_coe()),
-        );
+/// The redesigned item info: a card whose header names the item and whose body is the action
+/// list (`docs/design/screens/02-item-check.html`).
+fn item_info<S: 'static>(check: &ItemCheck, item: &Item, project: Project<S>) -> El {
+    let subtitle = item_subtitle(item);
+    let subtitle = (!subtitle.is_empty()).then_some(subtitle.as_str());
+    let card = card("item-check")
+        .w_full()
+        .max_w(480.0)
+        .focusable(true)
+        .autofocus()
+        .no_focus_ring()
+        .on_key(move |s: &mut S, event: &rune::KeyEvent, _tx: &mut rune::Tx| {
+            let check = project(s);
+            match &event.key {
+                rune::Key::Up => {
+                    check.select_prev();
+                    true
+                }
+                rune::Key::Down => {
+                    check.select_next();
+                    true
+                }
+                rune::Key::Enter => {
+                    check.activate_selected();
+                    true
+                }
+                rune::Key::Command(key) => check.press_shortcut(*key),
+                _ => false,
+            }
+        })
+        .child(card_header("item-check-header", Some(item_art(item)), &item.name, rarity_color(item), subtitle, None))
+        .child(action_list(check, item, project))
+        .child(footer(
+            "item-check-footer",
+            Some(text("Item info").font(tokens::type_::BODY).color(tokens::fg_secondary())),
+            vec![Hint::new("item-check-hint", check.selected_action().label(), "\u{21b5}", true, move |s: &mut S| {
+                project(s).activate_selected();
+            })],
+        ));
+    let window = col().key("item-check-window").w_full();
+    if check.scene {
+        window.h_full().center().fill(tokens::backdrop()).child(card)
+    } else {
+        window.items_start().child(card)
     }
-    buttons.child(icon::ellipsis_vertical(theme::text::SM.size, theme::gray(600)).key("item-check-separator")).child(
-        ui::button("item-check-stash", &i18n::t("item.find_in_stash"))
-            .grow(1.0)
-            .justify_center()
-            .on_press(move |s: &mut S| project(s).find_similar_items()),
-    )
 }
 
-/// `.itemInfo`: the centred two-column grid of the weapon DPS and the dust value, on gray-800.
-fn info_panel(item: &Item) -> El {
-    let mut rows = col().key("item-check-info-rows").items_center();
+/// The card's body: "Look up" and "Act" rows, then the weapon DPS or dust figures.
+fn action_list<S: 'static>(check: &ItemCheck, item: &Item, project: Project<S>) -> El {
+    let mut body = col().key("item-check-actions").pt(6.0).px(8.0).pb(8.0).child(section_label("Look up"));
+    for (index, kind) in ItemCheck::action_kinds().into_iter().enumerate() {
+        if kind.is_lookup() {
+            body = body.child(action_row(index, kind, check, item, project));
+        }
+    }
+    body = body.child(section_label("Act"));
+    for (index, kind) in ItemCheck::action_kinds().into_iter().enumerate() {
+        if !kind.is_lookup() {
+            body = body.child(action_row(index, kind, check, item, project));
+        }
+    }
+    match info_panel(item) {
+        Some(panel) => body.child(panel),
+        None => body,
+    }
+}
+
+/// One row of the action list: tile, label, muted detail and keycap.
+fn action_row<S: 'static>(index: usize, kind: ActionKind, check: &ItemCheck, item: &Item, project: Project<S>) -> El {
+    let key = action_key(kind);
+    let enabled = check.enabled(kind);
+    let selected = check.selected_action() == kind;
+    let mut row = list_row(key, selected)
+        .h(36.0)
+        .on_hover(move |s: &mut S| project(s).selected = index)
+        .child(icon_tile(action_tile(kind)))
+        .child(text(kind.label()).key(format!("{key}-label")).font(tokens::type_::BODY))
+        .child(spacer())
+        .child(text(action_meta(kind, check, item)).font(tokens::type_::BODY).color(tokens::fg_muted()))
+        .child(keycap(action_keys(kind, enabled)));
+    if enabled {
+        row = row.on_press(move |s: &mut S| {
+            let check = project(s);
+            check.selected = index;
+            check.activate_selected();
+        });
+    }
+    row
+}
+
+/// A row's stable key, kept from the port's first item check.
+const fn action_key(kind: ActionKind) -> &'static str {
+    match kind {
+        ActionKind::Wiki => "item-check-wiki",
+        ActionKind::Poedb => "item-check-poedb",
+        ActionKind::CraftOfExile => "item-check-coe",
+        ActionKind::PriceCheck => "item-check-price-check",
+        ActionKind::FindInStash => "item-check-stash",
+        ActionKind::SamePriced => "item-check-price",
+    }
+}
+
+/// The letter in the row's icon tile.
+const fn action_tile(kind: ActionKind) -> &'static str {
+    match kind {
+        ActionKind::Wiki => "W",
+        ActionKind::Poedb => "DB",
+        ActionKind::CraftOfExile => "CE",
+        ActionKind::PriceCheck => "$",
+        ActionKind::FindInStash => "S",
+        ActionKind::SamePriced => "\u{2248}",
+    }
+}
+
+/// The muted detail at the row's right: where it goes, or why it is disabled.
+fn action_meta(kind: ActionKind, check: &ItemCheck, item: &Item) -> String {
+    match kind {
+        ActionKind::Wiki => "poewiki.net".to_owned(),
+        ActionKind::Poedb => "poedb.tw".to_owned(),
+        ActionKind::CraftOfExile => {
+            if check.enabled(kind) {
+                "craftofexile.com".to_owned()
+            } else if item.rarity == Some(Rarity::Unique) {
+                "not for uniques".to_owned()
+            } else {
+                "not craftable".to_owned()
+            }
+        }
+        ActionKind::PriceCheck | ActionKind::SamePriced => String::new(),
+        ActionKind::FindInStash => format!("highlights \"{}\"", item.name),
+    }
+}
+
+/// The keycap the row shows; a disabled row shows an em dash.
+const fn action_keys(kind: ActionKind, enabled: bool) -> &'static str {
+    match kind {
+        ActionKind::Wiki => "\u{21b5}",
+        ActionKind::Poedb => "Ctrl D",
+        ActionKind::CraftOfExile if enabled => "Ctrl E",
+        ActionKind::CraftOfExile => "\u{2014}",
+        ActionKind::PriceCheck => "Ctrl P",
+        ActionKind::FindInStash => "Ctrl F",
+        ActionKind::SamePriced => "Ctrl S",
+    }
+}
+
+/// The item's own art, or a lettered tile when the data has none.
+fn item_art(item: &Item) -> El {
+    let icon = item.info().icon.as_str();
+    if icon.is_empty() {
+        return header_tile(&item.name.chars().next().unwrap_or('?').to_string());
+    }
+    art::cdn(GameId::Poe1, icon, (30.0, 30.0)).key("item-check-icon")
+}
+
+/// A 30 pt header badge with a short label.
+fn header_tile(label: &str) -> El {
+    row()
+        .key("item-check-icon")
+        .size(30.0, 30.0)
+        .radius(7.0)
+        .fill(tokens::control_fill())
+        .center()
+        .child(text(label.to_owned()).font(tokens::type_::TILE).color(tokens::fg_secondary()))
+}
+
+/// The item's name colour: a unique's orange, a rare's yellow, a currency's cream, else the
+/// card's text colour.
+fn rarity_color(item: &Item) -> rune::Color {
+    match item.rarity {
+        Some(Rarity::Unique) => tokens::unique(),
+        Some(Rarity::Rare) => tokens::rare(),
+        _ => tokens::fg(),
+    }
+}
+
+/// `Base · iLvl 84 · Corrupted`.
+fn item_subtitle(item: &Item) -> String {
+    let base = item.base_type.clone().unwrap_or_else(|| item.info().name.clone());
+    let mut parts = Vec::new();
+    if item.map_tier.is_some() || base != item.name {
+        parts.push(match item.map_tier {
+            Some(tier) => format!("{base} (Tier {})", number_to_string(tier)),
+            None => base,
+        });
+    }
+    if let Some(level) = item.item_level {
+        parts.push(format!("iLvl {}", number_to_string(level)));
+    }
+    if item.is_corrupted.is_some() {
+        parts.push("Corrupted".to_owned());
+    }
+    parts.join(" \u{b7} ")
+}
+
+/// The weapon DPS and dust figures under the action list, in the design's muted rows.
+fn info_panel(item: &Item) -> Option<El> {
+    let mut rows = col().key("item-check-info").gap(2.0).pt(8.0).px(8.0);
+    let mut any = false;
     if let Some(as_) = item.weapon_as {
         let physical = (as_ * item.weapon_physical.unwrap_or(0.0)).round();
         let elemental = (as_ * item.weapon_elemental.unwrap_or(0.0)).round();
@@ -291,56 +586,38 @@ fn info_panel(item: &Item) -> El {
         .enumerate()
         {
             rows = rows.child(info_row(index, &label, &number_to_string(value)));
+            any = true;
         }
     }
     if let Some(dust) = item.dust_equivalent {
         rows = rows.child(
             row()
                 .key("item-check-dust")
-                .gap(theme::rem(1.0))
+                .gap(8.0)
                 .items_center()
                 .child(info_label("item-check-dust-label", &i18n::t("item.disenchanting")))
-                .child(
-                    row()
-                        .key("item-check-dust-value")
-                        .min_w(DPS_VALUE)
-                        .justify_end()
-                        .gap(theme::rem(0.25))
-                        .items_center()
-                        .child(text(grouped(dust)).key("item-check-dust-amount").font(type_::SM))
-                        // `<img src="/images/dust.png" class="w-5">`
-                        .child(
-                            art::local(wraex_core::GameId::Poe1, "dust.png", theme::rem(1.25))
-                                .key("item-check-dust-icon"),
-                        ),
-                ),
+                .child(spacer())
+                .child(text(grouped(dust)).key("item-check-dust-amount").font(tokens::type_::BODY))
+                .child(art::local(GameId::Poe1, "dust.png", 20.0).key("item-check-dust-icon")),
         );
+        any = true;
     }
-    col().key("item-check-info").w_full().py(theme::rem(0.5)).fill(theme::gray(800)).items_center().child(rows)
+    any.then_some(rows)
 }
-
-/// The label column's width, `auto` in the reference's grid; wide enough for `Elemental DPS: `.
-const DPS_LABEL: f32 = 5.75 * theme::REM;
-/// The value column's width, so the numbers line up at their right edge.
-const DPS_VALUE: f32 = 1.75 * theme::REM;
 
 fn info_row(index: usize, label: &str, value: &str) -> El {
     row()
         .key(format!("item-check-dps-{index}"))
-        .gap(theme::rem(1.0))
+        .gap(8.0)
         .items_center()
         .child(info_label(&format!("item-check-dps-{index}-label"), label))
-        .child(
-            text(value.to_owned())
-                .key(format!("item-check-dps-{index}-value"))
-                .font(type_::SM)
-                .w(DPS_VALUE)
-                .align(rune::Align::End),
-        )
+        .child(spacer())
+        .child(text(value.to_owned()).key(format!("item-check-dps-{index}-value")).font(tokens::type_::BODY))
 }
 
+/// A muted label in the info rows.
 fn info_label(key: &str, label: &str) -> El {
-    text(label.to_owned()).key(key).font(type_::SM).w(DPS_LABEL)
+    text(label.to_owned()).key(key).font(tokens::type_::BODY).color(tokens::fg_muted())
 }
 
 /// `Number#toLocaleString()`'s grouping for a whole number ("36,225").

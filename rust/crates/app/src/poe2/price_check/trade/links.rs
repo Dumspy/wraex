@@ -12,7 +12,7 @@ use wraex_poe2::trade::{Api, api_to_satisfy_search, create_bulk_request, create_
 use crate::poe2::i18n;
 use crate::poe2::price_check::PriceCheck;
 use crate::poe2::price_check::view::Project;
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::ui::icon;
 
 /// The trade site the app talks to (`poeWebApi` for `en`).
@@ -21,19 +21,17 @@ pub const HOST: &str = "www.pathofexile.com";
 /// `TradeLinks.vue`.
 pub fn trade_links<S: 'static>(check: &PriceCheck, _project: Project<S>) -> El {
     let url = link(check);
+    let label = i18n::t("trade_result.trade_site");
     let mut link = row()
         .key("trade-link")
-        .h(theme::rem(1.25))
-        .px(theme::rem(0.5))
+        .h(20.0)
+        .gap(4.0)
         .items_center()
-        .gap(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(700))
         .focusable(true)
         .role("button")
-        .label(i18n::t("Trade"))
-        .child(text(i18n::t("Trade")).key("trade-link-label").font(type_::SM).color(theme::gray(400)))
-        .child(icon::external_link(theme::rem(0.75), theme::gray(400)));
+        .label(label.clone())
+        .child(text(label).key("trade-link-label").font(ds::type_::BODY).color(ds::fg_secondary()))
+        .child(icon::external_link(11.0, ds::fg_secondary()));
     if let Some(url) = url {
         link = link.on_press_tx(move |_s: &mut S, tx: &mut rune::Tx| {
             if let Err(error) = tx.open_url(&url) {

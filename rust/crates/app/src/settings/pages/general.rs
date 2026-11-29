@@ -1,13 +1,15 @@
 //! `web/settings/general.vue`, for both games: EE2 adds the preferred trade site, its two
 //! overlay-close boxes, Client.txt reading and the experimental-features box.
 
-use rune::{El, col, row, text};
+use rune::{El, col, row};
 use serde_json::Value;
 use wraex_core::GameId;
 
-use crate::settings::pages::{Limit, NumberField, TextField, checkbox, label, number_field, page, text_field, tr};
+use crate::settings::pages::{
+    Limit, NumberField, Segment, TextField, file_setting, hint, number_setting, page, section, segmented_row,
+    select_row, switch_setting, text_setting, tr,
+};
 use crate::settings::{Field, Project, Settings};
-use crate::theme::{self, text as type_};
 use crate::ui;
 use crate::ui::field::Kind;
 
@@ -31,47 +33,58 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     let language = settings.string(Field::Root("language"));
     let realm = settings.string(Field::Root("realm"));
 
-    let mut page = page("page-general").child(language_block(settings, &language, project));
+    let mut page = page("page-general").child(section("general-appearance", "Appearance"));
+    page = page.child(language_block(settings, &language, project));
+    page = page.child(font_size_block(settings, project));
+    page = page.child(restore_clipboard(settings, project));
 
     if game == GameId::Poe2 && language != "en" {
         page = page.child(preferred_trade_site(settings, &language, &realm, project));
     }
-
     if language == "cmn-Hant" {
         page = page.child(realm_block(settings, &realm, project));
     }
-
-    // APT only: the international-site box, forced on for a Hant client on the global realm.
     if game == GameId::Poe1 && language != "en" && realm == "pc-ggg" {
         page = page.child(intl_site(settings, &language, project));
     }
 
-    for block in general_options(settings, project) {
+    page = page.child(section("general-overlay-behaviour", "Overlay behaviour"));
+    for block in overlay_options(settings, project) {
         page = page.child(block);
+    }
+
+    page = page.child(section("general-game", "Game"));
+    page = page.child(window_title_block(settings, project));
+    for block in file_blocks(settings, project) {
+        page = page.child(block);
+    }
+
+    if settings.game == GameId::Poe2 {
+        for block in poe2_options(settings, project) {
+            page = page.child(block);
+        }
     }
     page
 }
 
-/// The language `<select>`: `select.rounded bg-gray-700 w-24`, 6 rem wide.
+/// The language `<select>`, now the design's select button.
 fn language_block<S: 'static>(settings: &Settings, language: &str, project: Project<S>) -> El {
     let languages: &[(&str, &str)] = if settings.game == GameId::Poe2 { &LANGUAGES_POE2 } else { &LANGUAGES_POE1 };
     let choices: Vec<ui::select::Choice> =
         languages.iter().map(|(value, name)| ui::select::Choice::new(*value, *name)).collect();
-    col()
-        .key("general-language")
-        .mb(theme::rem(0.5))
-        .child(label("general-language-label", &tr(settings, "settings.language")))
-        .child(ui::select::select(
-            &ui::select::SelectProps {
-                key: "general-language-select",
-                choices: &choices,
-                value: language,
-                open: settings.select_open == Some("general-language-select"),
-                width: theme::rem(6.0),
-            },
-            move |s: &mut S| toggle_select(project, s, "general-language-select"),
-            move |s: &mut S, value: String| pick_language(project(s), &value),
-        ))
+    select_row(
+        "general-language",
+        "general-language-label",
+        &tr(settings, "settings.language"),
+        super::SelectField {
+            key: "general-language-select",
+            choices: &choices,
+            value: language,
+            open: settings.select_open == Some("general-language-select"),
+        },
+        move |s: &mut S| toggle_select(project, s, "general-language-select"),
+        move |s: &mut S, value: String| pick_language(project(s), &value),
+    )
 }
 
 /// EE2: `preferredTradeSite`, for any language but English.
@@ -79,39 +92,40 @@ fn preferred_trade_site<S: 'static>(settings: &Settings, language: &str, realm: 
     let trade_url = trade_url(language, realm);
     let choices =
         vec![ui::select::Choice::new("default", trade_url), ui::select::Choice::new("www", "www.pathofexile.com")];
-    col()
-        .key("general-preferred-trade-site")
-        .mb(theme::rem(1.0))
-        .child(label("general-preferred-trade-site-label", &tr(settings, "settings.preferred_trade_site")))
-        .child(ui::select::select(
-            &ui::select::SelectProps {
-                key: "general-preferred-trade-site-select",
-                choices: &choices,
-                value: &settings.string(Field::Root("preferredTradeSite")),
-                open: settings.select_open == Some("general-preferred-trade-site-select"),
-                width: theme::rem(6.0),
-            },
-            move |s: &mut S| toggle_select(project, s, "general-preferred-trade-site-select"),
-            move |s: &mut S, value: String| {
-                project(s).set_string(Field::Root("preferredTradeSite"), &value);
-                project(s).select_open = None;
-            },
-        ))
+    select_row(
+        "general-preferred-trade-site",
+        "general-preferred-trade-site-label",
+        &tr(settings, "settings.preferred_trade_site"),
+        super::SelectField {
+            key: "general-preferred-trade-site-select",
+            choices: &choices,
+            value: &settings.string(Field::Root("preferredTradeSite")),
+            open: settings.select_open == Some("general-preferred-trade-site-select"),
+        },
+        move |s: &mut S| toggle_select(project, s, "general-preferred-trade-site-select"),
+        move |s: &mut S, value: String| {
+            project(s).set_string(Field::Root("preferredTradeSite"), &value);
+            project(s).select_open = None;
+        },
+    )
 }
 
-/// The Hant client's realm radios.
+/// The Hant client's realm choice.
 fn realm_block<S: 'static>(settings: &Settings, realm: &str, project: Project<S>) -> El {
-    col().key("general-realm").mb(theme::rem(0.5)).child(label("general-realm-label", &tr(settings, "realm"))).child(
-        row()
-            .gap(theme::rem(1.0))
-            .child(ui::radio(
-                ui::RadioProps::new("general-realm-pc-ggg", &tr(settings, "realm_intl")).checked(realm == "pc-ggg"),
-                move |s: &mut S| pick_realm(project(s), "pc-ggg"),
-            ))
-            .child(ui::radio(
-                ui::RadioProps::new("general-realm-pc-garena", &tr(settings, "Hotcool")).checked(realm == "pc-garena"),
-                move |s: &mut S| pick_realm(project(s), "pc-garena"),
-            )),
+    let segments = [
+        Segment::new("general-realm-pc-ggg", tr(settings, "realm_intl")),
+        Segment::new("general-realm-pc-garena", tr(settings, "Hotcool")),
+    ];
+    let active = if realm == "pc-garena" { "general-realm-pc-garena" } else { "general-realm-pc-ggg" };
+    segmented_row(
+        "general-realm",
+        "general-realm-label",
+        &tr(settings, "realm"),
+        &segments,
+        active,
+        move |s: &mut S, value: &str| {
+            pick_realm(project(s), if value.ends_with("garena") { "pc-garena" } else { "pc-ggg" });
+        },
     )
 }
 
@@ -119,113 +133,59 @@ fn realm_block<S: 'static>(settings: &Settings, realm: &str, project: Project<S>
 fn intl_site<S: 'static>(settings: &Settings, language: &str, project: Project<S>) -> El {
     let forced = language == "cmn-Hant";
     let checked = settings.bool(Field::Root("useIntlSite"));
-    row().key("general-use-intl-site-row").mb(theme::rem(1.0)).child(
-        row()
-            .key("general-use-intl-site")
-            .gap(theme::rem(0.25))
-            .items_center()
-            .child(ui::checkbox(
-                ui::CheckboxProps::new("general-use-intl", &tr(settings, "settings.use_intl_site"))
-                    .checked(checked)
-                    .disabled(forced),
-                move |s: &mut S| {
-                    let checked = project(s).bool(Field::Root("useIntlSite"));
-                    project(s).set_bool(Field::Root("useIntlSite"), !checked);
-                },
-            ))
-            .child(ui::field::badge("general-use-intl-site-name", "www.pathofexile.com")),
-    )
-}
-
-/// The settings both games share after the language block, in the template's order.
-fn general_options<S: 'static>(settings: &Settings, project: Project<S>) -> Vec<El> {
-    let mut blocks = vec![font_size_block(settings, project), restore_clipboard(settings, project)];
-    blocks.extend(file_blocks(settings, project));
-    // `<hr class="mb-4 mx-8 border-gray-700">`
-    blocks.push(
-        row().key("general-rule").h(1.0).mx(theme::rem(2.0)).mb(theme::rem(1.0)).fill(theme::gray(700)).border_layout(),
-    );
-    blocks.extend(overlay_options(settings, project));
-    blocks.push(window_title_block(settings, project));
-    if settings.game == GameId::Poe2 {
-        blocks.extend(poe2_options(settings, project));
+    let label = tr(settings, "settings.use_intl_site");
+    let row_ = super::setting("general-use-intl-row", "general-use-intl-label", &label)
+        .child(ui::field::badge("general-use-intl-site-name", "www.pathofexile.com"));
+    if forced {
+        row_.child(super::switch_disabled("general-use-intl", checked))
+    } else {
+        row_.child(super::switch("general-use-intl", &label, checked, move |s: &mut S| {
+            let checked = project(s).bool(Field::Root("useIntlSite"));
+            project(s).set_bool(Field::Root("useIntlSite"), !checked);
+        }))
     }
-    blocks
 }
 
-/// Font size: `w-16` number field, then `px`.
-///
-/// Upstream's `mt-4` collapses with the language block's `mb-2`; a Rune column adds margins
-/// instead (see the drift note in the module docs), so the gap is 8 + 16 pt here.
+/// Font size: the design's stepper (`w-16` in the old template).
 fn font_size_block<S: 'static>(settings: &Settings, project: Project<S>) -> El {
-    col()
-        .key("general-font-size")
-        .my(theme::rem(1.0))
-        .child(label("general-font-size-label", &tr(settings, "settings.font_size")))
-        .child(
-            row()
-                .gap(theme::rem(0.25))
-                .items_center()
-                .child(number_field(
-                    settings,
-                    NumberField::new("general-font-size-input", Field::Root("fontSize"), Limit::Any),
-                    project,
-                ))
-                .child(text("px").key("general-font-size-unit").font(type_::SM)),
-        )
+    number_setting(
+        settings,
+        &tr(settings, "settings.font_size"),
+        NumberField::new("general-font-size-input", Field::Root("fontSize"), Limit::Any),
+        1.0,
+        project,
+    )
 }
 
 /// `restoreClipboard`.
 fn restore_clipboard<S: 'static>(settings: &Settings, project: Project<S>) -> El {
-    row().key("general-restore-clipboard-row").mb(theme::rem(1.0)).child(checkbox(
+    switch_setting(
         settings,
         "general-restore-clipboard",
-        Field::Root("restoreClipboard"),
         &tr(settings, "settings.restore_clipboard"),
+        Field::Root("restoreClipboard"),
         project,
-    ))
+    )
 }
 
 /// The `Client.txt` and game-config paths.
 fn file_blocks<S: 'static>(settings: &Settings, project: Project<S>) -> Vec<El> {
-    let mut blocks = Vec::new();
-    for (key, field, title_key, placeholder) in [
-        (
+    vec![
+        file_setting(
+            settings,
             "general-client-log",
-            "clientLog",
-            "settings.poe_log_file",
-            if settings.game == GameId::Poe2 {
-                "...?/Grinding Gear Games/Path of Exile 2/logs/Client.txt"
-            } else {
-                "...?/Grinding Gear Games/Path of Exile/logs/Client.txt"
-            },
+            &tr(settings, "settings.poe_log_file"),
+            Field::Root("clientLog"),
+            project,
         ),
-        (
+        file_setting(
+            settings,
             "general-game-config",
-            "gameConfig",
-            "settings.poe_cfg_file",
-            if settings.game == GameId::Poe2 {
-                "...?/My Games/Path of Exile 2/poe2_production_Config.ini"
-            } else {
-                "...?/My Games/Path of Exile/production_Config.ini"
-            },
+            &tr(settings, "settings.poe_cfg_file"),
+            Field::Root("gameConfig"),
+            project,
         ),
-    ] {
-        // The log file's block is `mb-2`, the config file's `mb-4`.
-        let margin = if key == "general-game-config" { theme::rem(1.0) } else { theme::rem(0.5) };
-        blocks.push(
-            col()
-                .key(format!("{key}-field"))
-                .mb(margin)
-                .child(label(&format!("{key}-label"), &tr(settings, title_key)))
-                .child(text_field(
-                    settings,
-                    TextField::new(key, Field::Root(field), Kind::Sans).placeholder(placeholder),
-                    project,
-                )),
-        );
-    }
-    blocks
+    ]
 }
 
 /// The overlay-close behaviour boxes.
@@ -235,73 +195,66 @@ fn file_blocks<S: 'static>(settings: &Settings, project: Project<S>) -> Vec<El> 
 /// be turned off again). `overlayBackground` stays in the config as read.
 fn overlay_options<S: 'static>(settings: &Settings, project: Project<S>) -> Vec<El> {
     let mut blocks = vec![
-        row().key("general-overlay-close-row").mb(theme::rem(0.5)).child(checkbox(
+        switch_setting(
             settings,
             "general-overlay-background-close",
-            Field::Root("overlayBackgroundClose"),
             &tr(settings, "settings.overlay_bg_focus_game"),
+            Field::Root("overlayBackgroundClose"),
             project,
-        )),
-        row().key("general-attach-notification-row").mb(theme::rem(1.0)).child(checkbox(
+        ),
+        switch_setting(
             settings,
             "general-attach-notification",
-            Field::Root("showAttachNotification"),
             &tr(settings, "settings.show_overlay_ready"),
+            Field::Root("showAttachNotification"),
             project,
-        )),
+        ),
     ];
     if settings.game == GameId::Poe2 {
-        blocks.push(row().key("general-overlay-always-close-row").mb(theme::rem(1.0)).child(checkbox(
+        blocks.push(switch_setting(
             settings,
             "general-overlay-always-close",
-            Field::Root("overlayAlwaysClose"),
             &tr(settings, "settings.overlay_always_close"),
+            Field::Root("overlayAlwaysClose"),
             project,
-        )));
-        blocks.push(row().key("general-hide-overlay-row").mb(theme::rem(1.0)).child(checkbox(
+        ));
+        blocks.push(switch_setting(
             settings,
             "general-hide-overlay-on-blur",
-            Field::Root("hideOverlayOnBlur"),
             &tr(settings, "settings.hide_overlay_on_blur"),
+            Field::Root("hideOverlayOnBlur"),
             project,
-        )));
-        blocks.push(ui::field::hint("general-hide-overlay-hint", &tr(settings, "settings.hide_overlay_on_blur_hint")));
+        ));
+        blocks.push(hint("general-hide-overlay-hint", &tr(settings, "settings.hide_overlay_on_blur_hint")));
     }
     blocks
 }
 
-/// The window title, with the Restart required badge.
+/// The window title, with the "Restart required" badge after its row.
 fn window_title_block<S: 'static>(settings: &Settings, project: Project<S>) -> El {
-    col()
-        .key("general-window-title")
-        .mb(theme::rem(1.0))
-        .child(
-            row()
-                .key("general-window-title-row")
-                .mb(theme::rem(0.25))
-                .gap(theme::rem(0.25))
-                .items_center()
-                .child(label("general-window-title-label", &tr(settings, "settings.window_title")))
-                .child(ui::field::badge("general-window-title-restart", "Restart required")),
-        )
-        .child(text_field(
+    col().key("general-window-title").w_full().child(
+        text_setting(
             settings,
+            &tr(settings, "settings.window_title"),
             TextField::new("general-window-title-input", Field::Root("windowTitle"), Kind::Text),
             project,
-        ))
+        )
+        .child(ui::field::badge("general-window-title-restart", "Restart required")),
+    )
 }
 
 /// EE2's own boxes: Client.txt reading and the experimental features.
 fn poe2_options<S: 'static>(settings: &Settings, project: Project<S>) -> Vec<El> {
     vec![
-        row().key("general-read-client-log-row").mb(theme::rem(1.0)).child(checkbox(
+        section("general-experimental", "Experimental"),
+        switch_setting(
             settings,
             "general-read-client-log",
-            Field::Root("readClientLog"),
             &tr(settings, "settings.read_client_log"),
+            Field::Root("readClientLog"),
             project,
-        )),
-        ui::field::hint("general-client-log-explain", &tr(settings, "settings.client_log_explain")),
+        ),
+        hint("general-client-log-explain", &tr(settings, "settings.client_log_explain")),
         alphas_block(settings, project),
     ]
 }
@@ -309,21 +262,22 @@ fn poe2_options<S: 'static>(settings: &Settings, project: Project<S>) -> Vec<El>
 /// `enableAlphas` and, while it is on, the listed experimental features (`alphas`).
 fn alphas_block<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     let alphas_enabled = settings.bool(Field::Root("enableAlphas"));
-    let mut alphas = col().key("general-alphas").mb(theme::rem(1.0));
-    if alphas_enabled {
-        alphas = alphas.padding(theme::rem(0.5)).radius(theme::ROUNDED).fill(theme::slate(800));
-    }
-    alphas = alphas.child(row().key("general-enable-alphas-row").mb(theme::rem(1.0)).child(checkbox(
+    let mut alphas = col().key("general-alphas").w_full();
+    alphas = alphas.child(switch_setting(
         settings,
         "general-enable-alphas",
-        Field::Root("enableAlphas"),
         &tr(settings, "settings.enable_alphas"),
+        Field::Root("enableAlphas"),
         project,
-    )));
+    ));
     if alphas_enabled {
         let library = has_library(settings);
-        alphas = alphas.child(row().key("general-library-alpha-row").child(ui::checkbox(
-            ui::CheckboxProps::new("general-library-alpha", &tr(settings, "settings.alpha_library")).checked(library),
+        let label = tr(settings, "settings.alpha_library");
+        alphas = alphas.child(row().key("general-library-alpha-row").w_full().child(super::switch_row(
+            "general-library-alpha",
+            "general-library-alpha-label",
+            &label,
+            library,
             move |s: &mut S| {
                 let settings = project(s);
                 let mut alphas: Vec<Value> = alphas_list(&settings.config).to_vec();
