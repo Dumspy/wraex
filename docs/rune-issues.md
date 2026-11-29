@@ -70,6 +70,26 @@ re-check each entry: drop the workaround if the bug is gone.
   exceed the limit (`MAX_LINK_LEN`). A refusal is logged with `wraex_platform::log!` instead of
   dropped (`rust/crates/core/src/trade/site_link.rs`, `rust/crates/app/src/poe{1,2}/price_check/trade/`).
 
+## A text input draws its line at the top of a taller box
+
+- **Seen:** the redesigned price-check filters (2026-11-29): a stat row's 28 pt min/max box
+  showed its number against the top edge.
+- **Cause:** `text_input` lays its single line out from the top of the element; a box taller
+  than the line has no vertical centring.
+- **Workaround:** pad the input by half the difference between the box and the font's line
+  (`number_field` in `rust/crates/app/src/poe1/price_check/filters/mod.rs`).
+
+## No vector path element
+
+- **Seen:** drawing the redesign's header tiles (`docs/design/screens/03-map-check.html`,
+  `04-ultimatum.html`), whose icons are inline SVG paths (`<path d="M12 3l7 4v10l-7 4-7-4V7z">`,
+  a scroll rectangle).
+- **Cause:** Rune's `El` has boxes and text, but no path/polyline/shape builder, so a mock's
+  `stroke` SVG cannot be copied as-is.
+- **Workaround:** the header tiles use the same Font Awesome font the rest of the app bundles
+  (`ui::icon::map` / `ui::icon::scroll`), which keeps the mock's 30 pt tile, 7 pt radius and
+  secondary ink.
+
 ## No baseline alignment in a row
 
 - **Seen:** porting the quick-math result block (`docs/design/screens/09-quick-math.html`), whose
