@@ -89,3 +89,13 @@ re-check each entry: drop the workaround if the bug is gone.
 - **Workaround:** the header tiles use the same Font Awesome font the rest of the app bundles
   (`ui::icon::map` / `ui::icon::scroll`), which keeps the mock's 30 pt tile, 7 pt radius and
   secondary ink.
+
+## No baseline alignment in a row
+
+- **Seen:** porting the quick-math result block (`docs/design/screens/09-quick-math.html`), whose
+  `30px/700` value and `13px` "result" caption sit on one baseline (`align-items: baseline`).
+- **Cause:** `El` rows lay children out with `items_start`, `items_center`, `items_end` or
+  `items_stretch` (`crates/rune/src/el/layout.rs`); there is no baseline-aligned cross axis.
+- **Workaround:** the value and caption share a row with `items_center`, which is a few points
+  off the mock's shared baseline. (`El::border_dash` does exist, so the add rows' dashed `+`
+  tiles need no workaround.) (`rust/crates/app/src/quick_math.rs`).

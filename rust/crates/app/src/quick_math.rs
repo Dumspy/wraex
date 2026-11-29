@@ -3,8 +3,9 @@
 //!
 //! Neither reference has this, so there is nothing to port. The evaluator is
 //! [`wraex_core::quick_math`], which knows numbers, `+ - * /`, parentheses and the `k`/`m`
-//! suffixes; this module holds the bar's state and its card: a single-line field, the live
-//! result under it, and the history ArrowUp/ArrowDown walk.
+//! suffixes; this module holds the bar's state and its card
+//! (`docs/design/screens/09-quick-math.html`): an expression row, the live value and its
+//! caption, the history list and the Enter/Escape footer.
 //!
 //! [`evaluate`] is the one place an expression is evaluated, so the two follow-ups plug in
 //! there and nowhere else: issue #9 (saved snippets) looks a command up before evaluating
@@ -17,11 +18,13 @@
 //! takes the focus, then types them again ([`wraex_platform::window::retype`]); Enter copies
 //! the plain value through the shell's clipboard, not `restoreClipboard`.
 
+use rune::tok::TextStyle;
 use rune::{Color, El, col, row, text, text_input};
 use serde::Deserialize;
 use wraex_core::quick_math::{QuickMathError, format_grouped};
 
-use crate::theme::{self, text as type_};
+use crate::theme::ds as tokens;
+use crate::ui::ds::{Hint, card, footer, list_row, section_label};
 
 /// The scene/card name, as `--scene quick-math` and the overlay's widget list spell it.
 pub const WM_TYPE: &str = "quick-math";
@@ -59,22 +62,25 @@ pub fn configured_key(config: &serde_json::Value) -> Option<String> {
 /// How many submitted expressions ArrowUp/ArrowDown walk; older ones fall off the front.
 pub const HISTORY: usize = 20;
 
-/// The card's width: 24 rem, the item search's minimum too.
-///
-/// It is [`theme::rem(24.0)`](theme::rem), which is not `const`, so the value is spelled out.
-pub const WIDTH: f32 = 24.0 * theme::REM;
+/// The card's width: 480 pt, the mock's `width: 480px`.
+pub const WIDTH: f32 = 480.0;
 
-/// The card's height: its content at [`WIDTH`].
-///
-/// The 0.75 rem padding twice (24 pt), the XL field's line (28 pt), the 0.5 rem gap (8 pt), the
-/// LG result line (28 pt) and the 1 pt border on each side, inside the box (`border_layout`).
-pub const HEIGHT: f32 = 90.0;
-
-/// What the empty field hints at: Enter copies the value, Escape closes the bar.
-const HINT: &str = "Enter copies \u{b7} Esc closes";
+/// The card's height: the mock's 222 pt card (a 52 pt expression row, the 64 pt value block,
+/// the 64 pt history section and the 40 pt footer, plus the 1 pt frame on each side).
+pub const HEIGHT: f32 = 222.0;
 
 /// What the empty field shows before anything is typed.
 const PLACEHOLDER: &str = "1.5k / 3 + 20";
+
+/// What the result caption says while nothing is typed: the two keys the footer names.
+const HINT: &str = "Enter copies \u{b7} Esc closes";
+
+/// The expression row's 16/24 type, as the mock's header.
+const INPUT: TextStyle = TextStyle::new(16.0, 400.0).lh(24.0).features("'tnum' 1");
+/// The value's 30/34 bold, as the mock's `570`.
+const VALUE: TextStyle = TextStyle::new(30.0, 700.0).lh(34.0).features("'tnum' 1");
+/// An error in the value's place: 18/24 at 500, red.
+const ERROR: TextStyle = TextStyle::new(18.0, 500.0).lh(24.0).features("'tnum' 1");
 
 /// The bar's state: whether it is open, what is typed, and the history.
 #[derive(Debug, Clone, Default)]
@@ -217,25 +223,25 @@ fn evaluate(text: &str) -> Result<f64, QuickMathError> {
     wraex_core::quick_math::evaluate(text)
 }
 
-/// The bar: the field on top, the live result under it. A Spotlight-like card, [`WIDTH`] wide
-/// and content-high.
+/// The bar: the expression row on top, the value under it, the history and the footer.
+/// [`WIDTH`] wide and [`HEIGHT`] tall.
 pub fn view<S: 'static>(state: &QuickMath, project: fn(&mut S) -> &mut QuickMath) -> El {
-    let input = text_input(&state.input, type_::XL)
+    let input = text_input(&state.input, INPUT)
         .key("quick-math-input")
         .w_full()
         .min_w(0.0)
-        .h(type_::XL.line_px())
+        .h(INPUT.line_px())
         .single_line()
         // Upstream's fields are transparent on their card; only the card has a fill.
         .fill(Color::TRANSPARENT)
-        .caret(theme::gray(300), theme::gray(400).alpha(0.35))
-        .color(theme::gray(100))
+        .caret(tokens::gold(), tokens::gold().alpha(0.35))
+        .color(tokens::fg())
         .label("Quick math")
         // The window's card is the only thing to type into, so it takes the keyboard when the
         // window gets focus.
         .autofocus()
-        .placeholder(PLACEHOLDER, theme::gray(600))
-        .placeholder_font(type_::XL)
+        .placeholder(PLACEHOLDER, tokens::fg_muted())
+        .placeholder_font(INPUT)
         .on_edit(move |s: &mut S| &mut project(s).input)
         // Whatever changed the text — a key, a paste — ends a history walk.
         .on_input_change(move |s: &mut S, _tx: &mut rune::Tx| project(s).stop_browsing())
@@ -260,34 +266,92 @@ pub fn view<S: 'static>(state: &QuickMath, project: fn(&mut S) -> &mut QuickMath
             }
         });
 
-    col()
-        .key(WM_TYPE)
+    let copy = state.result().map_or_else(|_| "Copy".to_owned(), |value| format!("Copy {}", format_grouped(value)));
+    card(WM_TYPE)
         .w(WIDTH)
-        .padding(theme::rem(0.75))
-        .gap(theme::rem(0.5))
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(800))
-        .border(1.0, theme::gray(700))
-        .border_layout()
-        .child(input)
-        // A fixed line keeps the card from resizing as the result appears, changes or fails.
-        .child(row().key("quick-math-result-row").h(type_::LG.line_px()).items_center().child(result(state)))
+        .h(HEIGHT)
+        .child(
+            row()
+                .key("quick-math-input-row")
+                .h(52.0)
+                .px(16.0)
+                .gap(10.0)
+                .items_center()
+                .border_sides([0.0, 0.0, 1.0, 0.0], tokens::divider())
+                .child(text("=").key("quick-math-equals").font(INPUT).color(tokens::fg_muted()))
+                .child(input),
+        )
+        .child(body(state))
+        .child(footer(
+            "quick-math-footer",
+            Some(
+                text("\u{2191}\u{2193} history")
+                    .key("quick-math-footer-note")
+                    .font(tokens::type_::BODY)
+                    .color(tokens::fg_secondary()),
+            ),
+            vec![
+                Hint::new("quick-math-hint-copy", copy, "\u{21b5}", true, move |s: &mut S| {
+                    project(s).submit();
+                }),
+                Hint::new("quick-math-hint-close", "Close", "Esc", false, move |s: &mut S| {
+                    project(s).close();
+                }),
+            ],
+        ))
 }
 
-/// The line under the field: the grouped value, a hint while the field is empty, an ellipsis
-/// while the expression is still being typed, or the error.
-fn result(state: &QuickMath) -> El {
-    let key = "quick-math-result";
-    let line = match state.result() {
-        Ok(value) => text(format!("= {}", format_grouped(value))).key(key).font(type_::LG).color(theme::gray(100)),
-        Err(QuickMathError::Empty) => text(HINT).key(key).font(type_::SM).color(theme::gray(500)),
+/// The card's body: the value block over the history section, which takes the rest.
+fn body(state: &QuickMath) -> El {
+    let mut history = col().key("quick-math-history-section").px(8.0).pb(8.0).grow(1.0).min_h(0.0);
+    history = history.child(section_label("History").key("quick-math-history-header"));
+    let mut list =
+        col().key("quick-math-history").grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false });
+    // Newest first: ArrowUp walks the same order from the field.
+    for (index, expression) in state.history().iter().enumerate().rev() {
+        list = list.child(history_row(index, expression));
+    }
+    history = history.child(list);
+    col().key("quick-math-body").grow(1.0).min_h(0.0).child(result_block(state)).child(history)
+}
+
+/// The value block: the grouped value (or the error, or the empty state's dash) and its caption.
+fn result_block(state: &QuickMath) -> El {
+    let (value, color, style, caption) = match state.result() {
+        Ok(value) => (format_grouped(value), tokens::fg(), VALUE, "result"),
+        Err(QuickMathError::Empty) => ("\u{2014}".to_owned(), tokens::fg_muted(), VALUE, HINT),
         // `5 +` and `(1 + 2`: the user is mid-expression, which is not an error yet.
         Err(QuickMathError::UnexpectedEnd | QuickMathError::UnclosedParen { .. }) => {
-            text("\u{2026}").key(key).font(type_::SM).color(theme::gray(500))
+            ("\u{2026}".to_owned(), tokens::fg_muted(), VALUE, "result")
         }
-        Err(error) => text(error.to_string()).key(key).font(type_::SM).color(theme::red(400)),
+        Err(error) => (error.to_string(), tokens::red(), ERROR, "result"),
     };
-    line.truncate().min_w(0.0)
+    row()
+        .key("quick-math-result-row")
+        .px(16.0)
+        .pt(16.0)
+        .pb(14.0)
+        .gap(10.0)
+        .items_center()
+        .child(text(value).key("quick-math-result").font(style).color(color).truncate().min_w(0.0).max_w(WIDTH - 64.0))
+        .child(text(caption).key("quick-math-result-caption").font(tokens::type_::BODY).color(tokens::fg_muted()))
+}
+
+/// One history row: the expression on the left, its value on the right.
+fn history_row(index: usize, expression: &str) -> El {
+    let key = format!("quick-math-history-{index}");
+    let value = evaluate(expression).map(format_grouped).unwrap_or_default();
+    list_row(&key, false)
+        .h(30.0)
+        .child(
+            text(expression)
+                .key(format!("{key}-expression"))
+                .font(tokens::type_::BODY)
+                .color(tokens::fg_secondary())
+                .grow(1.0)
+                .truncate(),
+        )
+        .child(text(value).key(format!("{key}-value")).font(tokens::type_::BODY).color(tokens::fg_secondary()))
 }
 
 #[cfg(test)]
