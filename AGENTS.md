@@ -25,6 +25,10 @@ the phases and why they are ordered the way they are.
 - Do not send PRs or issues to Exiled Exchange 2: its `AI_POLICY.md` forbids
   agent-generated contributions. Upstream Awakened PoE Trade takes normal PRs, but
   this repo does not contribute Rust code there.
+- **Claim issues before working on them.** When you start on a GitHub issue, assign
+  it to the user you are working for (`gh issue edit <n> --add-assignee "@me"`). If
+  it is already assigned to someone else, ask the user explicitly whether to start
+  before doing any work on it.
 - Game files, item text and the trade site belong to Grinding Gear Games. Keep API
   behaviour to what the originals do (rate limits, User-Agent, one action per
   keypress).
