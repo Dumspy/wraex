@@ -835,6 +835,10 @@ pub const SCENES: &[Scene] = &[
         app.item_search(|state| {
             state.set_tab(widgets::item_search::Tab::Replica);
             state.set_query("headhunter");
+            // Star the match and search again, as the design's mock shows one starred item
+            // beside its results.
+            state.select(0);
+            state.set_query("headhunter");
         });
     }),
     ("widget-stash-search", |app| app.show_widget(GameId::Poe1, widgets::Kind::StashSearch)),
@@ -843,6 +847,8 @@ pub const SCENES: &[Scene] = &[
         app.item_search(|state| {
             state.set_tab(widgets::item_search::Tab::Unique);
             state.set_query("Mageblood");
+            state.select(0);
+            state.set_query("mage");
         });
     }),
     ("poe2-widget-stash-search", |app| app.show_widget(GameId::Poe2, widgets::Kind::StashSearch)),

@@ -13,13 +13,13 @@
 //! shell registers. No state beyond the config: [`crate::widgets::Overlay`] hands the view the
 //! widget's own object.
 
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 use serde::Deserialize;
 use serde_json::Value;
 
 use super::lenient;
-use crate::theme::{self, text as type_};
-use crate::ui;
+use crate::theme::ds;
+use crate::ui::ds::{Hint, card, footer, list_row, switch};
 use crate::widgets::{Action, Overlay, Project, Widget};
 
 /// `WidgetStashSearch.vue`'s `widget.type`.
@@ -113,84 +113,111 @@ pub fn press(overlay: &mut Overlay, text: &str) {
     overlay.actions.push(Action::StashSearch(text.to_owned()));
 }
 
-/// `WidgetStashSearch.vue`: the header (title and "Keys") and one button per entry.
+/// The card's width: the mock's `width: 300px`.
+const WIDTH: f32 = 300.0;
+
+/// `WidgetStashSearch.vue`: the header (title and "Keys"), one button per entry, and the
+/// footer that opens the widget's settings page.
 pub fn view<S: 'static>(overlay: &Overlay, widget: &Widget, project: Project<S>) -> El {
     let entries = entries(widget);
     let id = widget.wm_id;
-    let mut list = col().key("stash-search-entries").gap(theme::rem(0.25));
+    let mut list = col().key("stash-search-entries");
     for (index, entry) in entries.iter().enumerate() {
         list = list.child(entry_button(widget, index, entry, project));
     }
 
     let hotkeys = has_hotkeys(&entries);
-    let mut header = row().key("stash-search-header").w_full().padding(theme::rem(0.25)).items_center();
+    let mut header = row()
+        .key("stash-search-header")
+        .h(44.0)
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], ds::divider());
     // `<span class="truncate">{{ config.wmTitle || 'Untitled' }}</span>`
     header = header.child(
         text(if widget.wm_title.is_empty() { "Untitled".to_owned() } else { widget.wm_title.clone() })
             .key("stash-search-title")
-            .font(type_::BASE)
+            .grow(1.0)
+            .min_w(0.0)
+            .font(ds::type_::BODY_MEDIUM)
+            .color(ds::fg())
             .truncate(),
     );
     if hotkeys {
-        header = header.child(el().grow(1.0)).child(ui::toggle(
-            "stash-search-keys",
-            &crate::settings::t(overlay.game, "stash_search.enable_keys"),
-            enable_hotkeys(widget),
-            move |s: &mut S| toggle_hotkeys(project(s), id),
-        ));
+        header = header
+            .child(
+                text(crate::settings::t(overlay.game, "stash_search.enable_keys"))
+                    .key("stash-search-keys-label")
+                    .font(ds::type_::CAPTION)
+                    .color(ds::fg_secondary()),
+            )
+            .child(switch(
+                "stash-search-keys",
+                &crate::settings::t(overlay.game, "stash_search.enable_keys"),
+                enable_hotkeys(widget),
+                move |s: &mut S| toggle_hotkeys(project(s), id),
+            ));
     }
 
-    // `widget-default-style p-1 flex flex-col overflow-y-auto min-h-0` with
-    // `style="min-width: 5rem"`, inside the `.widget` frame the overlay adds. The card is as
-    // wide as its entries (`target/screens/<game>/stash-search.png` measures 166x176 for
-    // "Map rolling"), which is what sizes the scene's window.
-    col()
-        .key("stash-search")
-        .min_w(theme::rem(5.0))
-        .padding(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(900))
-        .child(col().key("stash-search-body").gap(theme::rem(0.25)).child(header).child(list))
+    let footer = footer(
+        "stash-search-footer",
+        Some(
+            text("Types it into the stash search")
+                .key("stash-search-footer-label")
+                .font(ds::type_::CAPTION)
+                .color(ds::fg_secondary()),
+        ),
+        vec![Hint::new("stash-search-hint-edit", "Edit", "Ctrl ,", false, move |s: &mut S| {
+            crate::widgets::edit_in_settings(project(s), id);
+        })],
+    )
+    // The mock's footer is 36 pt tall, the item search's 40.
+    .h(36.0);
+    card("stash-search")
+        .w(WIDTH)
+        .child(header)
+        .child(col().key("stash-search-body").padding(6.0).child(list))
+        .child(footer)
 }
 
-/// `.searchBtn`: `rounded max-w-sm p-2 leading-4 text-gray-100 bg-gray-800`, the label in a
-/// span and the hotkey badge after it.
+/// `.searchBtn`: one 34 pt row of the mock, its label and the hotkey's keycap.
 fn entry_button<S: 'static>(widget: &Widget, index: usize, entry: &Entry, project: Project<S>) -> El {
     let label = entry.label().to_owned();
-    let mut button = row()
-        .key(format!("stash-search-entry-{index}"))
-        .max_w(theme::rem(24.0))
-        .px(theme::rem(0.5))
-        .py(theme::rem(0.5))
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(800))
-        .hover(theme::gray(700))
+    let mut button = list_row(&format!("stash-search-entry-{index}"), false)
+        .h(34.0)
+        .gap(8.0)
         .focusable(true)
         .role("button")
         .label(label.clone())
         .a11y_value(entry.text.clone())
         .child(
-            // `p-2 leading-4` in the reference; Rune's 14 pt line keeps "Map rolling" at the
-            // reference screenshot's 166x176.
-            text(label).key(format!("stash-search-entry-{index}-text")).font(theme::leading_none(type_::SM)).truncate(),
+            text(label)
+                .key(format!("stash-search-entry-{index}-text"))
+                .grow(1.0)
+                .min_w(0.0)
+                .font(ds::type_::BODY)
+                .color(ds::fg())
+                .truncate(),
         );
     if let Some(hotkey) = entry.hotkey.clone()
         && enable_hotkeys(widget)
     {
-        // `<span class="text-black bg-gray-400 rounded px-1 ml-1">{{ entry.hotkey }}</span>`
+        // The keycap (`1 6` padding, a 4 pt radius, 11 pt secondary), whose text carries a key of
+        // its own because [`keycap`] does not name its label.
         button = button.child(
             row()
                 .key(format!("stash-search-entry-{index}-hotkey"))
-                .ml(theme::rem(0.25))
-                .px(theme::rem(0.25))
-                .radius(theme::ROUNDED)
-                .fill(theme::gray(400))
-                .center()
+                .px(6.0)
+                .py(1.0)
+                .radius(ds::RADIUS_KEYCAP)
+                .fill(ds::keycap())
+                .items_center()
                 .child(
                     text(hotkey)
                         .key(format!("stash-search-entry-{index}-hotkey-text"))
-                        .font(theme::leading_none(type_::SM))
-                        .color(theme::gray(900)),
+                        .font(ds::type_::SMALL.lh(18.0))
+                        .color(ds::fg_secondary()),
                 ),
         );
     }

@@ -56,7 +56,11 @@ pub fn segmented<S: 'static>(
                 .role("button")
                 .label(*label)
                 .on_press(move |state: &mut S| pick(state, &id_owned))
-                .child(text(*label).font(ds::type_::BODY).color(if is_active { ds::fg() } else { ds::fg_secondary() })),
+                .child(text(*label).key(format!("{key}-{id}-label")).font(ds::type_::BODY).color(if is_active {
+                    ds::fg()
+                } else {
+                    ds::fg_secondary()
+                })),
         );
     }
     control

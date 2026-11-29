@@ -242,8 +242,9 @@ pub const FAMILY_SYSTEM_MONO: Family = Family::Named(SYSTEM_MONO);
 /// The mono slot is Inter too. It used to hold Exo 2, a sans face, which the unported screens
 /// reach through the `mono` flag (`ItemModifierText.vue`'s rolled numbers, a listing's age), so
 /// a monospaced face there would turn those spans into code. A widget that wants real monospace
-/// (the stopwatch) names [`FAMILY_SYSTEM_MONO`] instead; Rune resolves a `Family::Named` list
-/// from the platform even with `system_fonts: false`.
+/// names [`FAMILY_SYSTEM_MONO`] instead; Rune resolves a `Family::Named` list from the platform
+/// even with `system_fonts: false`. (The redesigned stopwatch keeps Inter and asks for tabular
+/// figures, `'tnum'`, so its clock holds its width without a second face.)
 pub const FAMILIES: (&str, &str) = ("Inter", "Inter");
 
 /// The fonts the widgets draw with, compiled in.
@@ -370,6 +371,14 @@ pub mod ds {
         super::c("#d4925a")
     }
 
+    /// A skill gem's name: the gem text's `#1ba29b`.
+    ///
+    /// The design's table has no row for it; the item search draws a gem's name in the colour
+    /// the game uses for gem names, as the item check does.
+    pub fn gem() -> Color {
+        super::c("#1ba29b")
+    }
+
     /// A rare item's name: `#f2e27a`.
     pub fn rare() -> Color {
         super::c("#f2e27a")
@@ -388,6 +397,12 @@ pub mod ds {
     /// A card's `0 24px 60px rgba(0,0,0,0.55)` shadow's colour.
     pub fn card_shadow() -> Color {
         Color::BLACK.alpha(0.55)
+    }
+
+    /// An overlay widget's `0 12px 30px rgba(0,0,0,0.5)` shadow's colour, tighter than a
+    /// window's: the widget hangs over the game and must not swallow the screen.
+    pub fn overlay_shadow() -> Color {
+        Color::BLACK.alpha(0.5)
     }
 
     /// A card's corner radius.

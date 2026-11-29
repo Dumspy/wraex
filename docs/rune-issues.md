@@ -53,7 +53,10 @@ re-check each entry: drop the workaround if the bug is gone.
 - **Workaround:** the card frame uses `on_press(...).press_on_down()` so a press on its blank parts
   or labels raises it as `mousedown` would, and a handle's drag calls `Overlay::bring_to_top`
   itself. Pressing one of a widget's own buttons does not raise the widget; that only shows when
-  two cards overlap at that pixel (`rust/crates/app/src/widgets/mod.rs`).
+  two cards overlap at that pixel (`rust/crates/app/src/widgets/mod.rs`). The image strip's
+  "Paste or drop an image" tile now sits in the middle of its body, so a press there is the
+  tile's, not the card's: the shell test raises the card from its header instead
+  (`rust/crates/app/src/shell/tests.rs`).
 
 ## `open_url` refuses links with whitespace or JSON's characters
 

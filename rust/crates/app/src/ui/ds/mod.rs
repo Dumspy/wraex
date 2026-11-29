@@ -13,6 +13,7 @@ pub mod header;
 pub mod kit;
 pub mod list;
 pub mod mark;
+pub mod overlay;
 
 pub use card::{Hint, card, card_header, footer};
 pub use check::check_tile;
@@ -21,6 +22,7 @@ pub use field::input_frame;
 pub use header::card_header_slots;
 pub use list::{icon_tile, list_row, section_label};
 pub use mark::{Mark, mark_tile};
+pub use overlay::overlay_card;
 
 #[cfg(test)]
 mod tests;

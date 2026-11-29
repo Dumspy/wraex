@@ -1,8 +1,7 @@
 //! `ref/apt/renderer/src/web/stopwatch/WidgetTimer.vue` in Rune: the overlay's stopwatch.
 //!
-//! `HH:MM:SS` in the mono face, a `paused` badge while it is stopped, and play/pause and reset
-//! buttons that only show while the pointer is over the widget (the CSS module's
-//! `.wrapper:not(:hover) .controls { display: none }`). A running stopwatch keeps its
+//! A translucent card over the game with `HH:MM:SS` in large Inter tabular digits, a `Paused`
+//! badge while it is stopped, and a play/pause and a reset button. A running stopwatch keeps its
 //! `invisible-on-blur` flag cleared, so the overlay may lose focus without hiding it; a stopped
 //! one under a second re-arms it, as `stop()` does.
 //!
@@ -16,14 +15,22 @@
 //! `frame(1.0)` to see `00:00:01`.
 
 use rune::tok::TextStyle;
-use rune::{Color, El, col, row, text};
+use rune::{El, row, text};
 use wraex_core::num::f64_to_u64;
 
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
+use crate::ui::ds::overlay_card;
 use crate::widgets::{Overlay, Project, Widget, icon};
 
 /// `WidgetSpec.type`; the config calls the widget `timer` and the menu calls it Stopwatch.
 pub const WM_TYPE: &str = "timer";
+
+/// The clock: 28/32 at 600 with tabular figures (the design's root sets `tabular-nums`) and the
+/// mock's `-0.01em` tracking. Every digit advances one cell, so the clock never jitters.
+const TIME: TextStyle = TextStyle::new(28.0, 600.0).lh(32.0).tracking(-0.28).features("'tnum' 1");
+
+/// The `Paused` badge's 11/600 label, on the keycap's 18 pt line so the pill is 20 pt tall.
+const BADGE: TextStyle = TextStyle::new(11.0, 600.0).lh(18.0);
 
 /// `WidgetTimer.vue`'s state: `isRunning`, `millis` and `prevTick`.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -77,87 +84,57 @@ impl Timer {
     }
 }
 
-/// `.wrapper` with the timer, the `paused` badge and (while hovered) the controls.
+/// The translucent card with the clock, the `Paused` badge and the controls.
 pub fn view<S: 'static>(overlay: &Overlay, widget: &Widget, project: Project<S>) -> El {
     let id = widget.wm_id;
     let timer = overlay.timer(id);
     let running = timer.is_some_and(|timer| timer.running);
     let (hours, minutes, seconds) = timer.map(Timer::formatted).unwrap_or_default();
-    let hovered = overlay.hover == Some(id);
-    let moving = overlay.moving == Some(id);
+    // The design's badge is a status pill, titled: `Paused`, not the sentence-case i18n string.
+    let paused = crate::settings::t(overlay.game, "stopwatch.paused");
+    let paused = capitalised(&paused);
 
-    // `.timer`: `font-size: 2rem; line-height: 1; @apply font-mono; text-shadow`.
-    //
-    // `font-mono` is the platform's monospaced face, so every glyph — the two colons included —
-    // advances one cell ([`DIGITS`]/[`COLON`]).
-    let time = TextStyle::new(32.0, 400.0).lh(32.0).family(theme::FAMILY_SYSTEM_MONO);
-    let digits = |key: &str, value: String| {
-        text(value).key(key.to_owned()).w(DIGITS).align(rune::Align::Center).font(time).color(Color::WHITE)
-    };
-    let colon =
-        |key: &str| text(":").key(key.to_owned()).w(COLON).align(rune::Align::Center).font(time).color(Color::WHITE);
-    let wrapper = row()
-        .key("stopwatch")
-        .px(theme::rem(0.5))
-        .py(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(300).alpha(0.3))
-        .child(
-            row()
-                .key("stopwatch-time")
-                .w(154.13)
-                .child(digits("stopwatch-time-hours", hours))
-                .child(colon("stopwatch-time-colon-0"))
-                .child(digits("stopwatch-time-minutes", minutes))
-                .child(colon("stopwatch-time-colon-1"))
-                .child(digits("stopwatch-time-seconds", seconds)),
-        );
-
-    // The card is the `.widget` box: `paused` and `controls` are `position: absolute` against it
-    // (`top: 0; right: 0` and `inset: 0`), not against the padded wrapper.
-    let mut card = col().key("stopwatch-card").child(wrapper);
+    let digits = |key: &str, value: String| text(value).key(key.to_owned()).font(TIME).color(ds::fg());
+    let colon = |key: &str| text(":").key(key.to_owned()).font(TIME).color(ds::fg());
+    let mut content = row().key("stopwatch").gap(12.0).items_center().child(
+        row()
+            .key("stopwatch-time")
+            .items_center()
+            .child(digits("stopwatch-time-hours", hours))
+            .child(colon("stopwatch-time-colon-0"))
+            .child(digits("stopwatch-time-minutes", minutes))
+            .child(colon("stopwatch-time-colon-1"))
+            .child(digits("stopwatch-time-seconds", seconds)),
+    );
     if !running {
-        // `_paused_`: `bg-orange-700 text-white px-2 rounded shadow`, pinned top right.
-        card = card.child(
-            col()
+        // The mock's `Paused`: an orange tint with a lighter orange label, 1/6 padding.
+        content = content.child(
+            row()
                 .key("stopwatch-paused")
-                .pin(None, Some(0.0), Some(0.0), None)
-                .px(theme::rem(0.5))
-                .radius(theme::ROUNDED)
-                .fill(theme::orange(700))
-                .shadow(1.0, 3.0, Color::BLACK.alpha(0.35))
-                .child(
-                    text(crate::settings::t(overlay.game, "stopwatch.paused"))
-                        .key("stopwatch-paused-label")
-                        .font(theme::leading_none(type_::SM))
-                        .color(Color::WHITE),
-                ),
+                .px(6.0)
+                .py(1.0)
+                .radius(ds::RADIUS_KEYCAP)
+                .fill(ds::orange().alpha(0.18))
+                .items_center()
+                .child(text(paused).key("stopwatch-paused-label").font(BADGE).color(ds::orange())),
         );
     }
-    if !moving && hovered {
-        card = card.child(controls(overlay, id, running, project));
-    }
-    card
+    // The controls stay while the widget is moved: they are in flow here, so hiding them would
+    // resize the card (and slide the hover panel out from under the pointer).
+    content = content.child(controls(overlay, id, running, project));
+    overlay_card("stopwatch-card").pl(14.0).pr(8.0).py(8.0).child(content)
 }
 
-/// `.timer`'s digit advance at 32 pt: each character is centred in a cell as wide as the
-/// reference's (19.27 pt, Menlo's), so the clock keeps its width whatever face the platform
-/// resolves.
-const DIGITS: f32 = 38.53;
-/// `.timer`'s colon advance at 32 pt.
-const COLON: f32 = 19.27;
-
-/// `.controls`: the play/pause and reset buttons, 2 × 2 rem, centred over the timer.
+/// `.controls`: the play/pause and reset buttons, 30 pt squares beside the clock.
 fn controls<S: 'static>(overlay: &Overlay, id: u32, running: bool, project: Project<S>) -> El {
-    /// `button`: `_button_`'s `background: rgba(29, 29, 29, 0.863)`, 2 × 2 rem, `mx-1`.
+    /// One 30 pt square button: `rgba(255,255,255,0.08)`, an 8 pt radius, its glyph centred.
     fn button<S: 'static>(key: &str, glyph: El, press: impl Fn(&mut S, &mut rune::Tx) + 'static) -> El {
         row()
             .key(key)
-            .size(theme::rem(2.0), theme::rem(2.0))
-            .mx(theme::rem(0.25))
-            .radius(theme::ROUNDED)
-            // `hex` reads a literal of its own format; the fallback cannot be taken.
-            .fill(rune::color::hex("#1d1d1d").unwrap_or(Color::BLACK).alpha(0.863))
+            .size(30.0, 30.0)
+            .radius(8.0)
+            .fill(rune::Color::WHITE.alpha(0.08))
+            .hover(rune::Color::WHITE.alpha(0.12))
             .center()
             .focusable(true)
             .role("button")
@@ -165,14 +142,13 @@ fn controls<S: 'static>(overlay: &Overlay, id: u32, running: bool, project: Proj
             .child(glyph)
     }
     let (play_pause_key, play_pause_icon) = if running {
-        ("stopwatch-pause", icon::pause(type_::SM.size, Color::WHITE))
+        ("stopwatch-pause", icon::pause(12.0, ds::fg()))
     } else {
-        ("stopwatch-play", icon::play(type_::SM.size, Color::WHITE))
+        ("stopwatch-play", icon::play(12.0, ds::fg()))
     };
     row()
         .key("stopwatch-controls")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
+        .gap(12.0)
         .child(
             button(play_pause_key, play_pause_icon, move |s: &mut S, tx: &mut rune::Tx| {
                 let now = tx.clock() * 1000.0;
@@ -181,10 +157,17 @@ fn controls<S: 'static>(overlay: &Overlay, id: u32, running: bool, project: Proj
             .label(crate::settings::t(overlay.game, "stopwatch.toggle_key")),
         )
         .child(
-            button("stopwatch-reset", icon::redo(type_::SM.size, Color::WHITE), move |s: &mut S, tx: &mut rune::Tx| {
+            button("stopwatch-reset", icon::redo(13.0, ds::fg()), move |s: &mut S, tx: &mut rune::Tx| {
                 let now = tx.clock() * 1000.0;
                 project(s).timer_reset(id, now);
             })
             .label(crate::settings::t(overlay.game, "stopwatch.reset_key")),
         )
+}
+
+/// A status label with its first letter raised, for the design's `Paused` pill (`text-transform:
+/// capitalize` is not a Rune style).
+fn capitalised(label: &str) -> String {
+    let mut characters = label.chars();
+    characters.next().map_or_else(String::new, |first| first.to_uppercase().chain(characters).collect())
 }

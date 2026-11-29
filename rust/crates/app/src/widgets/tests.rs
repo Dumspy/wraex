@@ -270,14 +270,12 @@ fn the_stopwatch_counts_up_and_stops() {
     assert_eq!(text_of(&runtime, "stopwatch-time-minutes").as_deref(), Some("00"));
     assert_eq!(text_of(&runtime, "stopwatch-time-colon-1").as_deref(), Some(":"));
     assert_eq!(text_of(&runtime, "stopwatch-time-seconds").as_deref(), Some("00"));
-    assert_eq!(text_of(&runtime, "stopwatch-paused-label").as_deref(), Some("paused"));
-    assert!(runtime.find("stopwatch-controls").is_none(), "the controls only show on hover");
-    assert!(overlay(&runtime).widget(id).is_some_and(|widget| widget.has_flag("invisible-on-blur")));
-
-    // The pointer over the widget shows the play and reset buttons.
-    hover(&mut runtime, "stopwatch");
+    assert_eq!(text_of(&runtime, "stopwatch-paused-label").as_deref(), Some("Paused"));
+    // The design card always shows its play and reset buttons.
+    assert!(runtime.find("stopwatch-controls").is_some());
     assert!(runtime.find("stopwatch-play").is_some());
     assert!(runtime.find("stopwatch-reset").is_some());
+    assert!(overlay(&runtime).widget(id).is_some_and(|widget| widget.has_flag("invisible-on-blur")));
 
     click(&mut runtime, "stopwatch-play");
     assert!(overlay(&runtime).timer(id).expect("the timer").running);
@@ -300,11 +298,10 @@ fn the_stopwatch_counts_up_and_stops() {
     assert_eq!(text_of(&runtime, "stopwatch-time-minutes").as_deref(), Some("01"));
     assert_eq!(text_of(&runtime, "stopwatch-time-seconds").as_deref(), Some("00"));
 
-    // Pause: the `paused` badge is back, and the clock stops.
-    hover(&mut runtime, "stopwatch");
+    // Pause: the `Paused` badge is back, and the clock stops.
     click(&mut runtime, "stopwatch-pause");
     assert!(!overlay(&runtime).timer(id).expect("the timer").running);
-    assert_eq!(text_of(&runtime, "stopwatch-paused-label").as_deref(), Some("paused"));
+    assert_eq!(text_of(&runtime, "stopwatch-paused-label").as_deref(), Some("Paused"));
     runtime.frame(30.0);
     assert_eq!(text_of(&runtime, "stopwatch-time-hours").as_deref(), Some("01"), "a paused clock does not tick");
 
@@ -353,18 +350,19 @@ fn the_image_strip_shows_its_configured_images() {
     let id = overlay(&runtime).shown;
     assert_eq!(id, 8, "the default config's image-strip widget");
     assert_eq!(text_of(&runtime, "image-strip-title-text").as_deref(), Some("Cheat sheets"));
+    assert_eq!(text_of(&runtime, "image-strip-count").as_deref(), Some("1 image"));
     let elements = runtime.elements();
     let card = element(&elements, "image-strip-image-0").expect("the first image's card");
-    assert_eq!([card.rect[2], card.rect[3]], [192.0, 104.0], "`w-48 h-[6.5rem]`");
+    assert_eq!([card.rect[2], card.rect[3]], [200.0, 140.0], "the mock's `200 × 140`");
     let picture = element(&elements, "image-strip-picture-0-img").expect("the picture");
     assert_eq!(picture.role, "img");
     assert_eq!(picture.label.as_deref(), Some("/images/syndicate.jpg"));
-    // `object-fit: cover`: the 2536 × 695 picture is scaled to the 184 × 96 box's height and
+    // `object-fit: cover`: the 2536 × 695 picture is scaled to the 200 × 140 box's height and
     // centred, so it is wider than the box and the box's clip crops it.
-    assert!(picture.rect[2] > 184.0, "{:?}", picture.rect);
-    assert!((picture.rect[3] - 96.0).abs() < 1.0, "{:?}", picture.rect);
+    assert!(picture.rect[2] > 200.0, "{:?}", picture.rect);
+    assert!((picture.rect[3] - 140.0).abs() < 1.0, "{:?}", picture.rect);
     assert!(runtime.find("image-strip-image-1").is_none(), "one image");
-    assert!(runtime.find("image-strip-choose-file").is_none(), "the file card is edit mode's");
+    assert!(runtime.find("image-strip-choose-file").is_some(), "the design's add tile is always there");
 
     // Editing: the title becomes an input, and each card gets its remove button and drag handle.
     hover(&mut runtime, "image-strip");
@@ -373,7 +371,6 @@ fn the_image_strip_shows_its_configured_images() {
     assert_eq!(text_of(&runtime, "image-strip-title-input").as_deref(), Some("Cheat sheets"));
     assert!(runtime.find("image-strip-remove-0").is_some());
     assert!(runtime.find("image-strip-drag-0").is_some());
-    assert!(runtime.find("image-strip-choose-file").is_some());
 
     click(&mut runtime, "image-strip-remove-0");
     runtime.frame(1.0 / 60.0);
@@ -382,9 +379,13 @@ fn the_image_strip_shows_its_configured_images() {
         Some(serde_json::Value::Array(Vec::new()))
     );
     assert!(runtime.find("image-strip-image-0").is_none(), "the image's card is gone");
-    assert!(runtime.find("image-strip-choose-file").is_some(), "the file card stays");
+    assert_eq!(text_of(&runtime, "image-strip-count").as_deref(), Some("0 images"));
 
-    click(&mut runtime, "image-strip-choose-file-button");
+    // The add tile (the mock's "Paste or drop an image") asks the shell for a file.
+    click(&mut runtime, "image-strip-choose-file");
+    assert_eq!(actions(&mut runtime), vec![Action::ImportImage(id)]);
+    // As does the footer's `Paste` hint.
+    click(&mut runtime, "image-strip-hint-paste");
     assert_eq!(actions(&mut runtime), vec![Action::ImportImage(id)]);
 }
 
@@ -392,7 +393,7 @@ fn the_image_strip_shows_its_configured_images() {
 /// (the strip is content-sized, like upstream's).
 #[test]
 fn a_strip_shows_every_configured_image() {
-    let mut runtime = runtime_sized(GameId::Poe1, Kind::ImageStrip, (396.0, 136.0));
+    let mut runtime = runtime_sized(GameId::Poe1, Kind::ImageStrip, (440.0, 400.0));
     let id = overlay(&runtime).shown;
     overlay_mut(&mut runtime).widget_mut(id).expect("the strip").config["images"] =
         serde_json::json!([{ "id": 1, "url": "syndicate.jpg" }, { "id": 2, "url": "dust.png" }]);
@@ -401,8 +402,8 @@ fn a_strip_shows_every_configured_image() {
     let elements = runtime.elements();
     let first = element(&elements, "image-strip-image-0").expect("the first card");
     let second = element(&elements, "image-strip-image-1").expect("the second card");
-    assert_eq!([first.rect[2], first.rect[3]], [192.0, 104.0]);
-    assert_eq!(second.rect[0], first.rect[0] + 192.0 + 4.0, "`gap-x-1`");
+    assert_eq!([first.rect[2], first.rect[3]], [200.0, 140.0]);
+    assert_eq!(second.rect[0], first.rect[0] + 200.0 + 8.0, "the mock's 8 pt gap");
     assert_eq!(
         element(&elements, "image-strip-picture-1-img").and_then(|picture| picture.label.as_deref()),
         Some("/images/dust.png")
@@ -450,11 +451,19 @@ fn the_delve_grid_draws_nine_by_eleven_cells() {
     assert!(element(&elements, "delve-grid-cell-9-0").is_none(), "nine rows");
 
     // The cells are centred with the overflow they leave: (858 - 891) / 2 and (673 - 729) / 2.
-    let card = element(&elements, "delve-grid").expect("the box");
+    let card = element(&elements, "delve-grid-box").expect("the box");
     assert_eq!([card.rect[2], card.rect[3]], [858.0, 673.0]);
     let first = element(&elements, "delve-grid-cell-0-0").expect("the first cell");
     assert_eq!(first.rect[0] - card.rect[0], -16.5);
     assert_eq!(first.rect[1] - card.rect[1], -28.0);
+
+    // The design's pill under the grid names the configured hotkey (none in the default
+    // config, so the mock's own word) and pressing it hides the widget.
+    let root = element(&elements, "delve-grid").expect("the card");
+    assert_eq!(root.rect[3], 673.0 + 14.0 + 30.0);
+    assert_eq!(text_of(&runtime, "delve-grid-hint-label").as_deref(), Some("Delve chart grid ·"));
+    assert_eq!(text_of(&runtime, "delve-grid-hint-key-label").as_deref(), Some("hotkey"));
+    assert_eq!(text_of(&runtime, "delve-grid-hint-tail").as_deref(), Some("hides it"));
 
     // Its hotkey (`widget-action` target `delve-grid`) shows and hides it.
     let id = overlay(&runtime).shown;
@@ -463,6 +472,10 @@ fn the_delve_grid_draws_nine_by_eleven_cells() {
     assert_eq!(overlay(&runtime).widget(id).map(|widget| widget.wm_wants), Some(Wants::Hide));
     overlay_mut(&mut runtime).widget_action("delve-grid", 0.0);
     assert_eq!(overlay(&runtime).widget(id).map(|widget| widget.wm_wants), Some(Wants::Show));
+
+    // The pill is the same toggle.
+    click(&mut runtime, "delve-grid-hint");
+    assert_eq!(overlay(&runtime).widget(id).map(|widget| widget.wm_wants), Some(Wants::Hide));
 }
 
 /// `Widget.vue`'s hover panel: `hide`, `edit`, `move` and `delete` as the widget allows them,
@@ -640,6 +653,27 @@ fn type_query(runtime: &mut Runtime<App>, key: &str, text: &str) {
     settle(runtime);
 }
 
+/// Press a key on the focused widget and let the frame commit.
+fn press(runtime: &mut Runtime<App>, key: rune::Key) {
+    runtime.key(rune::KeyEvent { key, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+}
+
+/// The highlighted result row, for the item search's `↑`/`↓`.
+fn highlight(runtime: &Runtime<App>) -> Option<usize> {
+    overlay(runtime).item_search.as_ref().and_then(|state| state.highlight)
+}
+
+/// The design's footer `Edit` hint opens the stash search's settings page.
+#[test]
+fn the_stash_search_footer_opens_settings() {
+    let mut runtime = runtime(Kind::StashSearch);
+    let id = overlay(&runtime).shown;
+    assert_eq!(text_of(&runtime, "stash-search-footer-label").as_deref(), Some("Types it into the stash search"));
+    click(&mut runtime, "stash-search-hint-edit");
+    assert_eq!(actions(&mut runtime), vec![Action::Show(2), Action::EditInSettings(id)]);
+}
+
 /// `WidgetStashSearch.vue`: the config's entries as buttons, one `CLIENT->MAIN::user-action` per
 /// press, and the "Keys" switch only when an entry has a hotkey.
 #[test]
@@ -693,25 +727,28 @@ fn the_item_search_prices_a_picked_replica() {
         Some("No items found."),
         "the gem tab is empty"
     );
-    assert_eq!(text_of(&runtime, "item-search-tabs-label").as_deref(), Some("Heist target:"), "APT's tab label");
-    assert_eq!(text_of(&runtime, "item-search-tab-gem-label").as_deref(), Some("Skill Gem"));
-    // APT's replica tab names what it no longer searches, struck through (`Base items`).
-    assert_eq!(text_of(&runtime, "item-search-tab-replica-label").as_deref(), Some("Replicas, Base items"));
+    // The design's segmented control: short names, no `Heist target:` label.
+    assert_eq!(text_of(&runtime, "item-search-tab-gem-label").as_deref(), Some("Gems"));
+    assert_eq!(text_of(&runtime, "item-search-tab-replica-label").as_deref(), Some("Replicas"));
 
     // The tab press itself is the same handler the button runs; `update` re-runs the view as a
     // press does, without a click landing on a result that is still sliding into place.
-    runtime.update(|app, _tx| app.item_search(|state| state.set_tab(Tab::Replica)));
+    click(&mut runtime, "item-search-tab-replica");
     settle(&mut runtime);
     assert_eq!(text_of(&runtime, "item-search-result-0-name-text").as_deref(), Some("Replica Headhunter"));
+    assert_eq!(text_of(&runtime, "item-search-count").as_deref(), Some("1 replica"));
 
-    click(&mut runtime, "item-search-result-0-select");
+    click(&mut runtime, "item-search-result-0-star");
     settle(&mut runtime);
-    // `searchValue = ''`, and the pick sits in the strip with its price.
-    assert_eq!(text_of(&runtime, "item-search-input").as_deref(), Some(""));
+    // The query stays, and the starred pick joins the pill row with its price.
+    assert_eq!(text_of(&runtime, "item-search-input").as_deref(), Some("headhunter"));
     assert_eq!(text_of(&runtime, "item-search-selected-0-name").as_deref(), Some("Replica Headhunter"));
     // The recorded poe.ninja blob prices it at six divines.
     assert_eq!(text_of(&runtime, "item-search-price-min").as_deref(), Some("6"));
-    assert_eq!(text_of(&runtime, "item-search-price-currency").as_deref(), Some("\u{a0}div"));
+    let elements = runtime.elements();
+    let currency = element(&elements, "item-search-price-currency-icon").expect("the divine's art");
+    assert_eq!(currency.role, "img");
+    assert_eq!(currency.label.as_deref(), Some("/images/divine.png"));
 
     // `selectedItemClick`: the app reopens the price check on the virtual item.
     click(&mut runtime, "item-search-selected-0");
@@ -736,10 +773,9 @@ fn the_item_search_prices_a_picked_replica() {
 #[test]
 fn the_poe2_item_search_prices_a_picked_unique() {
     let mut runtime = runtime_game(GameId::Poe2, Kind::ItemSearch);
-    assert_eq!(text_of(&runtime, "item-search-tabs-label").as_deref(), Some("Type of Item:"));
-    assert_eq!(text_of(&runtime, "item-search-tab-gem-label").as_deref(), Some("Skill Gems"));
+    assert_eq!(text_of(&runtime, "item-search-tab-gem-label").as_deref(), Some("Gems"));
     assert_eq!(text_of(&runtime, "item-search-tab-unique-label").as_deref(), Some("Uniques"));
-    assert_eq!(text_of(&runtime, "item-search-tab-base_item-label").as_deref(), Some("Base Items"));
+    assert_eq!(text_of(&runtime, "item-search-tab-base_item-label").as_deref(), Some("Bases"));
 
     // The base-item tab is the one it opens on.
     type_query(&mut runtime, "item-search-input", "divine orb");
@@ -753,14 +789,16 @@ fn the_poe2_item_search_prices_a_picked_unique() {
         });
     });
     settle(&mut runtime);
-    assert_eq!(text_of(&runtime, "item-search-result-0-name-text").as_deref(), Some("Mageblood Utility Belt"));
+    // The design puts the unique's base on the muted second line.
+    assert_eq!(text_of(&runtime, "item-search-result-0-name-text").as_deref(), Some("Mageblood"));
+    assert_eq!(text_of(&runtime, "item-search-result-0-subtitle").as_deref(), Some("Utility Belt"));
 
-    click(&mut runtime, "item-search-result-0-select");
+    click(&mut runtime, "item-search-result-0-star");
     settle(&mut runtime);
     assert_eq!(text_of(&runtime, "item-search-selected-0-name").as_deref(), Some("Mageblood"));
     // The screenshots' recorded price database has no uniques, so it shows the reference's `?`.
     assert_eq!(text_of(&runtime, "item-search-price-min").as_deref(), Some("?"));
-    assert_eq!(text_of(&runtime, "item-search-price-currency").as_deref(), Some(""));
+    assert!(runtime.find("item-search-price-currency-icon").is_none(), "no currency to draw");
 
     // Pressing the strip entry reopens the PoE2 price check on the virtual item.
     click(&mut runtime, "item-search-selected-0");
@@ -772,23 +810,77 @@ fn the_poe2_item_search_prices_a_picked_unique() {
     assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Mageblood"));
 }
 
+/// The design's keyboard: `↑`/`↓` walk the results, `↵` stars (and unstars) the highlighted one,
+/// and `Ctrl ⌫` resets the query and the starred strip.
+#[test]
+fn the_item_search_keys_walk_star_and_reset() {
+    let mut runtime = runtime_game(GameId::Poe2, Kind::ItemSearch);
+    type_query(&mut runtime, "item-search-input", "divine");
+    assert_eq!(highlight(&runtime), Some(0), "a fresh result list highlights its first row");
+
+    press(&mut runtime, rune::Key::Down);
+    assert_eq!(highlight(&runtime), Some(1));
+    press(&mut runtime, rune::Key::Up);
+    assert_eq!(highlight(&runtime), Some(0));
+
+    press(&mut runtime, rune::Key::Enter);
+    settle(&mut runtime);
+    assert_eq!(text_of(&runtime, "item-search-input").as_deref(), Some("divine"), "the query stays");
+    assert_eq!(text_of(&runtime, "item-search-selected-0-name").as_deref(), Some("Divine Crown"));
+
+    // A second Enter unstars the same row.
+    press(&mut runtime, rune::Key::Enter);
+    settle(&mut runtime);
+    assert!(runtime.find("item-search-selected-0").is_none(), "unstarred");
+
+    // `Ctrl ⌫` clears the query, the results and the starred strip in one go.
+    press(&mut runtime, rune::Key::Enter);
+    settle(&mut runtime);
+    assert!(runtime.find("item-search-selected-0").is_some());
+    runtime.key(rune::KeyEvent { key: rune::Key::Backspace, mods: rune::Mods { ctrl: true, ..rune::Mods::default() } });
+    settle(&mut runtime);
+    assert_eq!(text_of(&runtime, "item-search-input").as_deref(), Some(""));
+    assert_eq!(text_of(&runtime, "item-search-count").as_deref(), Some("0 bases"));
+    assert!(runtime.find("item-search-selected-0").is_none());
+}
+
+/// The card's footer hints do what their keys do: `Star` stars the highlighted row, `Reset`
+/// clears the search.
+#[test]
+fn the_item_search_footer_hints_star_and_reset() {
+    // `divine` matches three base items, so the card is taller than the scene's window; the
+    // footer has to be inside the window for its press to land.
+    let mut runtime = runtime_sized(GameId::Poe2, Kind::ItemSearch, (500.0, 320.0));
+    type_query(&mut runtime, "item-search-input", "divine");
+    assert_eq!(text_of(&runtime, "item-search-footer-label").as_deref(), Some("poe.ninja prices"));
+
+    click(&mut runtime, "item-search-hint-star");
+    settle(&mut runtime);
+    assert_eq!(text_of(&runtime, "item-search-selected-0-name").as_deref(), Some("Divine Crown"));
+
+    click(&mut runtime, "item-search-hint-reset");
+    settle(&mut runtime);
+    assert_eq!(text_of(&runtime, "item-search-input").as_deref(), Some(""));
+    assert!(runtime.find("item-search-selected-0").is_none());
+}
+
 /// `WidgetXpTracker.vue`: the scene's fixed level 72 / area 80 state prints a `98.3%`
-/// penalty, `Over: -1`, the untested-range asterisk, and the level in its input.
+/// penalty, `Over ideal -1`, the untested-range asterisk, and the level in its input.
 #[test]
 fn the_xp_tracker_shows_the_logs_levels_and_penalty() {
     let runtime = runtime_game(GameId::Poe2, Kind::XpTracker);
     assert_eq!(text_of(&runtime, "xp-tracker-level").as_deref(), Some("72"));
-    assert_eq!(text_of(&runtime, "xp-tracker-exp-label").as_deref(), Some("Exp *:"));
-    assert_eq!(text_of(&runtime, "xp-tracker-exp-value").as_deref(), Some("98.3%"));
-    assert_eq!(text_of(&runtime, "xp-tracker-over-label").as_deref(), Some("Over:"));
+    assert_eq!(text_of(&runtime, "xp-tracker-level-label").as_deref(), Some("Level"));
+    assert_eq!(text_of(&runtime, "xp-tracker-exp-label").as_deref(), Some("Experience"));
+    assert_eq!(text_of(&runtime, "xp-tracker-exp-value").as_deref(), Some("98.3%*"));
+    assert_eq!(text_of(&runtime, "xp-tracker-over-label").as_deref(), Some("Over ideal"));
     assert_eq!(text_of(&runtime, "xp-tracker-over-value").as_deref(), Some("-1"));
 
-    // The reference's card is 192 × 40 (`target/screens/poe2/xp-tracker.png`). Inter's metrics
-    // make its content 2.6 pt wider than the reference's face, so the measured width is 194.6.
+    // The design's card (the mock's 8/14 padding and two-line columns), measured at 206.4 × 60.
     let elements = runtime.elements();
     let card = element(&elements, "xp-tracker").expect("the card");
-    assert!((card.rect[2] - 194.625).abs() <= 2.0, "width {}", card.rect[2]);
-    assert!((card.rect[3] - 40.0).abs() <= 2.0, "height {}", card.rect[3]);
+    assert!((card.rect[2] - 206.375).abs() <= 2.0, "width {}", card.rect[2]);
+    assert!((card.rect[3] - 60.0).abs() <= 2.0, "height {}", card.rect[3]);
 
     // APT has no experience tracker, so its scenes cannot open one.
     assert!(widgets::scene("widget-xp-tracker").is_none(), "PoE1 has no client-log widget");
