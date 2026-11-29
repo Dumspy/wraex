@@ -1726,7 +1726,10 @@ fn clicking_a_lower_widget_raises_it_and_saves_the_order() {
     assert_eq!(card_ids(&app), vec![Some(strip), Some(menu)], "the `auto` card paints first");
 
     let mut runtime = overlay_runtime(app);
-    let (x, y) = runtime.find("image-strip").expect("the strip's card");
+    // Press the card's header: the design's add tile sits in the middle of the body and is a
+    // button of its own, and Rune runs only the innermost press handler (see
+    // `docs/rune-issues.md`), so a press there would not reach `Widget.vue`'s mousedown.
+    let (x, y) = runtime.find("image-strip-header").expect("the strip's card");
     runtime.pointer_move(x, y);
     runtime.pointer_down(x, y);
     runtime.pointer_up(x, y);

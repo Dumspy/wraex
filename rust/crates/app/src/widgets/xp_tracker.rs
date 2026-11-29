@@ -18,13 +18,22 @@
 //! The live shell only runs for PoE2 (`crate::client_log`); a scene feeds the widget a fixed
 //! state (`--scene poe2-widget-xp-tracker`).
 
+use rune::tok::TextStyle;
 use rune::{Align, El, col, row, text, text_input};
 use serde::Deserialize;
 
 use super::lenient;
 use crate::client_log::State;
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
+use crate::ui::ds::overlay_card;
 use crate::widgets::{Overlay, Project, Widget};
+
+/// The level input's 14/600 value, as the mock sets it.
+const LEVEL: TextStyle = TextStyle::new(14.0, 600.0).lh(20.0);
+/// A column's 11 pt label (`Level`, `Experience`, `Over ideal`), 2 pt above the value.
+const LABEL: TextStyle = ds::type_::SMALL;
+/// A column's 16/600 headline value (`100.0%`, `0`).
+const VALUE: TextStyle = TextStyle::new(16.0, 600.0).lh(20.0);
 
 /// `WidgetSpec.type`.
 pub const WM_TYPE: &str = "experience-tracker";
@@ -96,20 +105,17 @@ pub fn view<S: 'static>(overlay: &Overlay, widget: &Widget, project: Project<S>)
     let over = get_over_ideal(state.player_level, state.area_level);
     let penalty = exp_penalty_text(state.player_level, state.area_level);
 
-    let font = type_::SM;
-    let input = text_input(&overlay.xp_input, font)
+    let input = text_input(&overlay.xp_input, LEVEL)
         .key("xp-tracker-level")
-        .h(font.line_px())
+        .h(26.0)
+        .w(40.0)
         .single_line()
         .align(Align::Center)
-        .w(theme::rem(2.0))
-        .px(theme::rem(0.25))
-        .border(1.0, rune::Color::TRANSPARENT)
-        .border_layout()
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(900))
-        .caret(theme::gray(300), theme::gray(400).alpha(0.35))
-        .color(theme::gray(300))
+        .px(0.0)
+        .radius(ds::RADIUS_CONTROL)
+        .fill(rune::Color::WHITE.alpha(0.08))
+        .caret(ds::fg_secondary(), rune::Color::WHITE.alpha(0.2))
+        .color(ds::fg())
         .label("Character level")
         .on_edit(move |s: &mut S| &mut project(s).xp_input)
         .on_input_key(|_s: &mut S, event: &rune::KeyEvent, _tx: &mut rune::Tx| match &event.key {
@@ -125,52 +131,45 @@ pub fn view<S: 'static>(overlay: &Overlay, widget: &Widget, project: Project<S>)
             }
         });
 
-    // `.xpContainer`: `min-h-10 flex flex-row justify-between items-center px-2 rounded
-    // bg-gray-800 border-4 border-gray-900`, `min-w-48`/`min-w-32` by `showExp`.
-    let mut card = row()
-        .key("xp-tracker")
-        .min_h(theme::rem(2.5))
-        .min_w(if show_exp { theme::rem(12.0) } else { theme::rem(8.0) })
-        .px(theme::rem(0.5))
+    // The mock's `Level` column: a muted label above the level's pill.
+    let level = col()
+        .key("xp-tracker-level-column")
         .items_center()
-        .justify_between()
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(800))
-        .border(4.0, theme::gray(900))
-        .border_layout()
-        .shadow(1.0, 3.0, rune::Color::BLACK.alpha(0.75))
+        .gap(2.0)
+        .child(text("Level").key("xp-tracker-level-label").font(LABEL).color(ds::fg_muted()))
         .child(input);
 
+    let mut content = row().key("xp-tracker-stats").gap(14.0).items_center().child(level);
+
     if show_exp {
-        let color = if penalty == "100.0" { theme::green(600) } else { theme::red(600) };
+        let color = if penalty == "100.0" { ds::green() } else { ds::red() };
+        // The reference marks a value it could not verify for high levels with `*`; the design
+        // has one value per column, so the mark follows the number.
         let asterisk = if has_asterisk(state.player_level, state.area_level) { "*" } else { "" };
-        card = card.child(
-            row()
-                .key("xp-tracker-exp")
-                .items_center()
-                .gap(theme::rem(0.25))
-                .child(text(format!("Exp {asterisk}:")).key("xp-tracker-exp-label").font(font).color(theme::gray(100)))
-                .child(text(format!("{penalty}%")).key("xp-tracker-exp-value").font(font).color(color)),
-        );
+        content = content.child(stat("xp-tracker-exp", "Experience", format!("{penalty}%{asterisk}"), color));
     }
 
     let over_color = if over < 0.0 {
-        theme::red(600)
+        ds::red()
     } else if over == 0.0 || over == 1.0 {
-        theme::green(600)
+        ds::green()
     } else {
-        theme::gray(100)
+        ds::fg()
     };
-    card.child(
-        row()
-            .key("xp-tracker-over")
-            .items_center()
-            .gap(theme::rem(0.25))
-            .child(text("Over:").key("xp-tracker-over-label").font(font).color(theme::gray(100)))
-            .child(
-                text(wraex_core::js::number_to_string(over)).key("xp-tracker-over-value").font(font).color(over_color),
-            ),
-    )
+    content = content.child(stat("xp-tracker-over", "Over ideal", wraex_core::js::number_to_string(over), over_color));
+
+    // `padding: 8px 14px 8px 8px`, a 14 pt gap: the design's strip over the game.
+    overlay_card("xp-tracker").pl(8.0).pr(14.0).py(8.0).child(content)
+}
+
+/// One labelled statistic: a muted 11 pt label above a 16/600 value in `color`.
+fn stat(key: &str, label: &str, value: String, color: rune::Color) -> El {
+    col()
+        .key(key)
+        .gap(2.0)
+        .items_start()
+        .child(text(label).key(format!("{key}-label")).font(LABEL).color(ds::fg_muted()))
+        .child(text(value).key(format!("{key}-value")).font(VALUE).color(color))
 }
 
 /// The card's column root, for the scene's `widget::card` match.

@@ -1232,19 +1232,24 @@ fn panel_press(overlay: &mut Overlay, id: u32, action: &'static str) {
                     overlay.title = TextEdit::new(title);
                 }
             } else {
-                // `toggleEdit`: `wm.setFlag(settings, 'settings::widget=<wmId>', true)` then
-                // `wm.show(settings)`, so the settings window opens on that widget's page.
-                if let Some(settings) =
-                    overlay.widgets.iter().find(|widget| widget.wm_type == SETTINGS).map(|w| w.wm_id)
-                {
-                    overlay.set_flag(settings, &format!("settings::widget={id}"), true);
-                    overlay.show(settings);
-                }
-                overlay.actions.push(Action::EditInSettings(id));
+                edit_in_settings(overlay, id);
             }
         }
         _ => {}
     }
+}
+
+/// `Widget.vue`'s `toggleEdit` for a widget that does not edit inline: the settings window
+/// opens on that widget's page.
+///
+/// `wm.setFlag(settings, 'settings::widget=<wmId>', true)` then `wm.show(settings)`, and an
+/// [`Action::EditInSettings`] for the shell. A widget's own footer can offer the same action.
+pub fn edit_in_settings(overlay: &mut Overlay, id: u32) {
+    if let Some(settings) = overlay.widgets.iter().find(|widget| widget.wm_type == SETTINGS).map(|w| w.wm_id) {
+        overlay.set_flag(settings, &format!("settings::widget={id}"), true);
+        overlay.show(settings);
+    }
+    overlay.actions.push(Action::EditInSettings(id));
 }
 
 /// The move handles `Widget.vue` draws while `isMoving` (`shownHandles`), around the card, and
@@ -1350,34 +1355,29 @@ pub fn scene(slug: &str) -> Option<(GameId, Kind)> {
 /// The size a widget scene renders at: the card's own, which is what
 /// `tools/golden/screens/widgets.mjs` screenshots (`#widget-<wmId> > div`).
 ///
-/// The menu's width is its buttons' and textarea's content width, which Rune measures for
-/// itself; these are the reference's own sizes, measured from `target/screens/<game>/menu.png`
-/// (`470×78` for PoE1's four buttons and `509×78` for EE2's five, a wider `XP` bar). A ported
-/// card a few points narrower leaves the window's right edge empty rather than hiding the
-/// difference.
+/// The menu has not adopted the redesign yet: its width is its buttons' and textarea's content
+/// width, measured from `target/screens/<game>/menu.png` (`470×78` for PoE1's four buttons and
+/// `509×78` for EE2's five). The rest is the redesign's card sizes — the mocks' fixed widths
+/// (`docs/design/screens/`) or, for the delve grid, the game panel's measured cell size plus the
+/// hint pill below it. A card a few points narrower leaves the window's edge empty rather than
+/// hiding the difference.
 pub fn scene_size(game: GameId, kind: Kind) -> (f32, f32) {
     match kind {
         Kind::Menu => match game {
             GameId::Poe2 => (509.0, 78.0),
             GameId::Poe1 => (470.0, 78.0),
         },
-        Kind::Stopwatch => (170.0, 40.0),
-        Kind::ImageStrip => (200.0, 136.0),
+        Kind::Stopwatch => (293.0, 50.0),
+        Kind::ImageStrip => (440.0, 238.0),
         Kind::DelveGrid => {
             let metrics = delve_grid::Metrics::for_overlay(crate::HEIGHT);
-            (metrics.width, metrics.height)
+            (metrics.width, metrics.height + delve_grid::HINT_GAP + delve_grid::HINT_HEIGHT)
         }
-        // The cards' own sizes, measured from `target/screens/<game>/item-search.png` and
-        // `stash-search.png`: the item search is `min-width: 24rem` plus its padding and the
-        // switch's room, the stash search the width of its entries.
-        Kind::ItemSearch => (384.0, 125.0),
-        Kind::StashSearch => match game {
-            GameId::Poe2 => (160.0, 176.0),
-            GameId::Poe1 => (166.0, 176.0),
-        },
-        // `.xpContainer`: `min-w-48` (12 rem) with its border, `min-h-10` (2.5 rem); measured
-        // from `target/screens/poe2/xp-tracker.png`.
-        Kind::XpTracker => (192.0, 40.0),
+        // The design's cards: the item search's mock is 500 pt wide, the stash search's 300.
+        Kind::ItemSearch => (500.0, 220.0),
+        Kind::StashSearch => (300.0, 230.0),
+        // The design's `Level`/`Experience`/`Over ideal` card (the mock's 206.4 × 60).
+        Kind::XpTracker => (206.375, 60.0),
     }
 }
 
