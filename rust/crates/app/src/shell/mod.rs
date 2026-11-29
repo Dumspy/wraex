@@ -2445,6 +2445,13 @@ impl App {
         if self.game == GameId::Poe1 && self.price_check.open && self.price_check.on_key(event, tx) {
             return true;
         }
+        if self.game == GameId::Poe2
+            && let Some(check) = self.poe2.as_mut()
+            && check.open
+            && check.on_key(event, tx)
+        {
+            return true;
+        }
         self.with_live(|_, live| live.overlay_key(event)).unwrap_or(false)
     }
 
@@ -2862,8 +2869,7 @@ pub(crate) fn window_size(game: GameId, shown: &Shown) -> Option<(f32, f32)> {
     match shown {
         Shown::None => None,
         Shown::Settings => Some((crate::settings::WIDTH, crate::settings::HEIGHT)),
-        Shown::ItemCheck | Shown::PriceCheck => Some((crate::poe1::price_check::WIDTH, HEIGHT)),
-        Shown::Poe2 => Some((crate::poe2::price_check::WIDTH, HEIGHT)),
+        Shown::ItemCheck | Shown::PriceCheck | Shown::Poe2 => Some((crate::poe1::price_check::WIDTH, HEIGHT)),
         Shown::QuickMath => Some((crate::quick_math::WIDTH, crate::quick_math::HEIGHT)),
         Shown::Widget(name) => widgets::Kind::from_wm_type(name).map(|kind| widgets::scene_size(game, kind)),
     }

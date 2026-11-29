@@ -716,14 +716,13 @@ fn the_windows_window_is_the_overlay() {
     }
 }
 
-/// PoE1's price check is the redesign's 560 pt card
-/// (`docs/design/screens/00-price-check-bulk.html`); PoE2's window still has upstream's width
-/// until its own redesign lands, so the two are no longer the same size.
+/// The price check's width is the redesign's 560 pt card in both games
+/// (`docs/design/screens/00-price-check-bulk.html`), so one window serves both.
 #[test]
-#[expect(clippy::float_cmp_const, reason = "the design's own two constant widths")]
-fn the_price_checks_keep_their_own_widths() {
+#[expect(clippy::float_cmp_const, reason = "both widths are the design's 560 pt card")]
+fn both_games_price_checks_are_the_same_width() {
+    assert_eq!(crate::poe1::price_check::WIDTH, crate::poe2::price_check::WIDTH);
     assert_eq!(crate::poe1::price_check::WIDTH, 560.0, "the design's card");
-    assert_eq!(crate::poe2::price_check::WIDTH, 460.0, "`28.75rem`, upstream's window");
 }
 
 #[test]

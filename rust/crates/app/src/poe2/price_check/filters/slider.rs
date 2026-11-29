@@ -2,16 +2,17 @@
 //! roll, with a tick at the roll and the bounds' numbers at the ends.
 //!
 //! A pointer drag sets the roll's min or max (whichever end the mode allows); the port
-//! draws the bar and leaves dragging to the min/max fields above it.
+//! draws the bar and leaves dragging to the min/max fields above it. The redesign draws it
+//! with the design system's fills (`docs/design/screens/00-price-check-bulk.html`).
 
-use rune::{Color, El, el, row, text};
+use rune::{El, el, row, text};
 use wraex_core::num::f64_to_f32;
 use wraex_poe2::filters::MinMax;
 
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 
-/// The track's width: `style="width: 12.5rem"`.
-const TRACK: f32 = 12.5 * theme::REM;
+/// The track's width: `style="width: 12.5rem"` at the 16 pt root.
+const TRACK: f32 = 200.0;
 /// `p-0.5`: the band is inset by two points either side.
 const INSET: f32 = 2.0;
 
@@ -43,7 +44,7 @@ fn state(min: Option<f64>, max: Option<f64>, bounds: MinMax) -> State {
     }
 }
 
-/// `StatRollSlider.vue`: `mr-4`, 12.5 rem wide.
+/// `StatRollSlider.vue`: 200 pt wide, on the design's control fill.
 #[expect(
     clippy::suboptimal_flops,
     reason = "the bar's geometry is `StatRollSlider.vue`'s CSS arithmetic; `mul_add` rounds differently"
@@ -60,22 +61,25 @@ pub fn view(index: usize, roll: f64, min: Option<f64>, max: Option<f64>, bounds:
     let (left, right, tick) = (f64_to_f32(left), f64_to_f32(right), f64_to_f32(tick));
 
     let bound = |value: f64, inclusive: bool, key: String| {
-        let color = if inclusive { theme::gray(900) } else { theme::gray(500) };
-        text(wraex_core::js::number_to_string(value)).key(key).font(type_::SM).color(color)
+        text(wraex_core::js::number_to_string(value)).key(key).font(ds::type_::SMALL).color(if inclusive {
+            ds::fg_muted()
+        } else {
+            ds::fg_secondary()
+        })
     };
 
-    // `bg-gray-700 rounded p-0.5 h-5 items-center`: the bounds' numbers sit at the ends,
-    // the grey band covers the rolls the filter excludes, and the tick marks the roll.
+    // The bounds' numbers sit at the ends, the band covers the rolls the filter excludes, and
+    // the tick marks the roll.
     row()
         .key(format!("stat-{index}-slider"))
         .w(TRACK)
-        .h(theme::rem(1.25))
-        .mr(theme::rem(1.0))
+        .h(20.0)
+        .mr(12.0)
         .items_center()
-        .radius(theme::ROUNDED)
-        .fill(theme::gray(700))
+        .radius(ds::RADIUS_CONTROL)
+        .fill(ds::control_fill())
         .padding(INSET)
-        .child(bound(bounds.min, state.min_inclusive, format!("stat-{index}-slider-min")).pl(theme::rem(0.25)))
+        .child(bound(bounds.min, state.min_inclusive, format!("stat-{index}-slider-min")).pl(4.0))
         .child(
             row()
                 .key(format!("stat-{index}-slider-fill"))
@@ -89,19 +93,16 @@ pub fn view(index: usize, roll: f64, min: Option<f64>, max: Option<f64>, bounds:
                         .h_full()
                         .items_center()
                         .radius(INSET)
-                        .fill(theme::gray(400))
+                        .fill(ds::row_hover())
                         // `background-clip: content-box`: the band is inset again.
                         .padding(INSET)
                         .child(el().w(tick))
-                        .child(el().key(format!("stat-{index}-slider-tick")).w(2.0).h_full().fill(Color::BLACK))
+                        .child(el().key(format!("stat-{index}-slider-tick")).w(2.0).h_full().fill(ds::fg()))
                         .child(el().grow(1.0))
                         // The bounds' numbers sit at the track's ends in the reference; the
                         // band covers the right one once the roll's range reaches it, which is
                         // the mode a unique's rows are in.
-                        .child(
-                            bound(bounds.max, state.max_inclusive, format!("stat-{index}-slider-max"))
-                                .pr(theme::rem(0.25)),
-                        ),
+                        .child(bound(bounds.max, state.max_inclusive, format!("stat-{index}-slider-max")).pr(4.0)),
                 )
                 .child(el().w(right)),
         )
