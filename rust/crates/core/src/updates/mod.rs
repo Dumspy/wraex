@@ -321,12 +321,13 @@ mod tests {
 
     #[test]
     fn check_asks_github_for_the_latest_release() {
-        let github = github(200, release("v0.2.0"));
+        // `check` compares with the crate's own version, so the release is one no bump reaches.
+        let github = github(200, release("v999.0.0"));
         let info = check(&github, 42, Some(NoDownloadReason::NotSupported));
         assert_eq!(
             info,
             UpdateInfo::UpdateAvailable {
-                version: "0.2.0".into(),
+                version: "999.0.0".into(),
                 no_download_reason: Some(NoDownloadReason::NotSupported)
             }
         );

@@ -4794,7 +4794,7 @@ dependencies = [
 
 [[package]]
 name = "wraex-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arboard",
  "dirs",
@@ -4813,7 +4813,7 @@ dependencies = [
 
 [[package]]
 name = "wraex-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fancy-regex",
  "indexmap",
@@ -4828,7 +4828,7 @@ dependencies = [
 
 [[package]]
 name = "wraex-game"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -4837,7 +4837,7 @@ dependencies = [
 
 [[package]]
 name = "wraex-golden"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4846,7 +4846,7 @@ dependencies = [
 
 [[package]]
 name = "wraex-platform"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cookie_store",
  "libc",
@@ -4862,7 +4862,7 @@ dependencies = [
 
 [[package]]
 name = "wraex-poe1"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "indexmap",
  "serde",
@@ -4874,7 +4874,7 @@ dependencies = [
 
 [[package]]
 name = "wraex-poe2"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "indexmap",
  "serde",

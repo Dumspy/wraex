@@ -759,7 +759,7 @@ fn ultimatum_check_config(case: &str) -> serde_json::Value {
 }
 
 /// The version the "update ready" About scene shows as downloaded.
-pub const READY_VERSION: &str = "0.2.0";
+pub const READY_VERSION: &str = "0.3.0";
 
 /// The PoE1 corpus cases the reference screenshots render (`tools/golden/screens/cases.mjs`).
 ///
@@ -1392,7 +1392,7 @@ mod tests {
     #[test]
     fn the_about_page_offers_a_ready_update() {
         let mut runtime = runtime("settings-poe1-about-ready");
-        assert_eq!(text_of(&runtime, "about-update-name").as_deref(), Some("Update ready: 0.2.0"));
+        assert_eq!(text_of(&runtime, "about-update-name").as_deref(), Some("Update ready: 0.3.0"));
         assert_eq!(
             text_of(&runtime, "about-update-state").as_deref(),
             Some("It installs automatically when you quit.")
