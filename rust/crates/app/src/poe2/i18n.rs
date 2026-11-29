@@ -20,6 +20,15 @@ use wraex_poe2::data::source;
 /// The `en` messages, relative to the game data root (`poe2::data::source`).
 const PATH: &str = "en/app_i18n.json";
 
+/// The redesign's own labels (`docs/design/screens/00-price-check-bulk.html`), which EE2's
+/// `app_i18n.json` has no entry for: the bulk table's columns and the trade error's wording.
+const EXTRA: &[(&str, &str)] = &[
+    ("trade_result.rate", "Rate"),
+    ("trade_result.trade_site", "Trade site"),
+    ("trade_result.rate_limited", "Trade site is rate limiting"),
+    ("trade_result.rate_limited_help", "Retry after {0} seconds, or open this search on the trade site."),
+];
+
 /// A node of the message tree: a translated string, or a group of them that a dotted key
 /// descends through (`vue-i18n`'s nested messages).
 #[derive(Debug, Deserialize)]
@@ -48,6 +57,9 @@ fn load() -> HashMap<String, Message> {
 
 /// `t(key)`: the message at `key`, or `key` itself.
 pub fn t(key: &str) -> String {
+    if let Some((_, message)) = EXTRA.iter().find(|(extra, _)| *extra == key) {
+        return (*message).to_owned();
+    }
     match lookup(key) {
         Some(Message::Text(message)) => message.clone(),
         _ => key.to_owned(),

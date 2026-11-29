@@ -13,7 +13,7 @@ use wraex_poe1::trade::Api;
 use crate::poe1::i18n;
 use crate::poe1::price_check::PriceCheck;
 use crate::poe1::price_check::view::Project;
-use crate::theme::{self, text as type_};
+use crate::theme::{self, ds, text as type_};
 use crate::ui::{self, icon};
 
 /// The listed-time radios (`OnlineFilterCore.vue`), in template order.
@@ -37,6 +37,12 @@ const CURRENCY: [(&str, &str); 4] = [
 
 /// `OnlineFilter.vue`'s label: a history icon, the filter's name and the warning colour.
 pub fn view<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> El {
+    select(check, api, project)
+}
+
+/// The redesign's `Online ⌄` select (`docs/design/screens/00-price-check-bulk.html`): a
+/// control-filled pill whose label is the filter's state, opening the same panel.
+pub fn select<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> El {
     let filters = check.item_filters();
     let offline = filters.is_some_and(|filters| filters.trade.offline);
     let label = if offline {
@@ -47,20 +53,21 @@ pub fn view<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> El
         i18n::t("Online")
     };
     let warning = filters.is_some_and(show_warning);
-    let color = if warning { theme::orange(500) } else { theme::gray(500) };
+    let color = if warning { ds::orange() } else { ds::fg_secondary() };
     row()
         .key("online-filter")
-        .mr(theme::rem(0.25))
-        .px(theme::rem(0.5))
+        .h(22.0)
+        .px(6.0)
+        .gap(4.0)
         .items_center()
-        .gap(theme::rem(0.25))
-        .radius(theme::ROUNDED)
+        .radius(5.0)
+        .fill(ds::row_hover())
         .focusable(true)
         .role("button")
         .label(label.clone())
         .on_press(move |s: &mut S| project(s).toggle_online_filter())
-        .child(icon::history(theme::rem(0.875), color))
-        .child(text(label).key("online-filter-label").font(type_::SM).color(color).truncate())
+        .child(text(label).key("online-filter-label").font(ds::type_::CAPTION).color(color).truncate())
+        .child(icon::chevron(9.0, false, color))
 }
 
 /// `showWarning`: a restricted listed time or currency turns the label orange.

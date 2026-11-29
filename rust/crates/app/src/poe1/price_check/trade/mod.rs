@@ -389,31 +389,58 @@ fn fetch_rows(
     Ok(rows)
 }
 
-/// `TradeListing.vue`/`TradeBulk.vue`'s `ui-error-box`: the site's error, with Retry and
-/// Browser (which opens the search on the trade site and hides the results).
-pub(super) fn error_box<S: 'static>(error: &str, project: Project<S>) -> El {
-    let message = if error.contains("JSON") {
-        crate::poe1::i18n::t("app.leagues_failed_help")
-    } else {
-        format!("Error: {error}")
-    };
-    let retry = crate::ui::button("trade-retry", &crate::poe1::i18n::t("Retry"))
-        .focusable(true)
-        .on_press(move |s: &mut S| project(s).start_search());
-    let browser = crate::ui::button("trade-browser", &crate::poe1::i18n::t("Browser")).focusable(true).on_press_tx(
-        move |s: &mut S, tx: &mut rune::Tx| {
-            if let Some(url) = project(s).trade_link()
-                && let Err(error) = tx.open_url(&url)
-            {
-                wraex_platform::log!("could not open {url}: {error}");
+/// `TradeListing.vue`/`TradeBulk.vue`'s `ui-error-box`, drawn as the design's red-tint panel
+/// (`docs/design/screens/01-price-check-errors.html`). Retry and Open in browser are the card
+/// footer's hints; the panel states the failure and what it means.
+pub(super) fn error_box<S: 'static>(error: &str, _project: Project<S>) -> El {
+    let (title, detail) = error.split("Retry after ").nth(1).map_or_else(
+        || {
+            if error.contains("JSON") {
+                (crate::poe1::i18n::t("trade_result.error"), crate::poe1::i18n::t("app.leagues_failed_help"))
+            } else {
+                (crate::poe1::i18n::t("trade_result.error"), format!("Error: {error}"))
             }
-            project(s).reset_search();
+        },
+        |seconds| {
+            let seconds = seconds.trim_end_matches(|c: char| !c.is_ascii_digit());
+            (
+                crate::poe1::i18n::t("trade_result.rate_limited"),
+                crate::poe1::i18n::fmt("trade_result.rate_limited_help", &[seconds]),
+            )
         },
     );
-    rune::col().key("trade-error").w_full().mt(crate::theme::rem(0.5)).child(
-        crate::ui::error_box(&crate::poe1::i18n::t("trade_result.error"), &message)
-            .child(crate::ui::actions([retry, browser])),
-    )
+    rune::row()
+        .key("trade-error")
+        .w_full()
+        .my(12.0)
+        .px(14.0)
+        .py(12.0)
+        .gap(12.0)
+        .items_center()
+        .radius(10.0)
+        .fill(crate::theme::ds::red_tint())
+        .border(1.0, crate::theme::ds::red().alpha(0.25))
+        .border_layout()
+        .child(crate::ui::icon::clock(18.0, crate::theme::ds::red()))
+        .child(
+            rune::col()
+                .key("trade-error-text")
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    rune::text(title)
+                        .key("trade-error-name")
+                        .font(crate::theme::ds::type_::BODY_MEDIUM)
+                        .color(crate::theme::ds::fg()),
+                )
+                .child(
+                    rune::text(detail)
+                        .key("trade-error-message")
+                        .font(crate::theme::ds::type_::BODY)
+                        .color(crate::theme::ds::fg_secondary()),
+                ),
+        )
 }
 
 /// `CheckedItem.vue`'s `trade-listing`/`trade-bulk`: the table for the active API.

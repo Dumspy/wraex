@@ -1,17 +1,31 @@
 //! `FilterBtnNumeric.vue` and `FilterBtnLogical.vue`: the chips above the stat rows.
+//!
+//! The redesign draws both as small pill toggles: [`ds::control_fill`] at rest,
+//! [`ds::segment_active`] while the filter is on, 12 pt text and a 6 pt radius
+//! (`docs/design/screens/00-price-check-bulk.html`'s segmented track).
 
-use rune::{Color, El, row, text};
+use rune::{El, row, text};
 
 use crate::poe1::i18n;
 use crate::poe1::price_check::view::Project;
 use crate::poe1::price_check::{InputField, NumericFilter, NumericPart, PriceCheck};
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::ui::art;
 use crate::ui::icon;
 
-use super::{FieldStyle, LINE, NumberField, number_field, number_width};
+use super::{FieldStyle, NumberField, number_field, number_width};
+
+/// A chip's text: [`ds::type_::CAPTION`]'s 12/16 line with the pill's 1 pt padding above and
+/// below, so the pill is 18 pt tall.
+const CHIP_HEIGHT: f32 = 18.0;
+
+/// The chip's image (an influence badge), 12 pt so it sits inside the 16 pt line.
+const CHIP_IMAGE: f32 = 12.0;
 
 /// `FilterBtnNumeric.vue`: the label toggles the filter, the min/max fields edit it.
+///
+/// The chip is a pill: the label is [`ds::fg_secondary`] and the value [`ds::fg`], as the
+/// design draws a labelled value (`Item Level:` `85`).
 pub fn numeric<S: 'static>(check: &PriceCheck, which: NumericFilter, project: Project<S>) -> El {
     let Some(filter) = check.numeric(which) else {
         return row().key(format!("btn-{}", which.key()));
@@ -20,21 +34,19 @@ pub fn numeric<S: 'static>(check: &PriceCheck, which: NumericFilter, project: Pr
     let has_max = filter.max.is_some();
     let min_field = InputField::Numeric(which, NumericPart::Min);
     let min_width = number_width(check.input(&min_field.key()).map_or("", |edit| edit.text.as_str()));
-    let corners = if has_max { [theme::ROUNDED, 0.0, 0.0, theme::ROUNDED] } else { [theme::ROUNDED; 4] };
     let mut chip = row()
         .key(format!("btn-{}", which.key()))
-        .h(LINE)
+        .h(CHIP_HEIGHT)
+        .pl(8.0)
+        .pr(8.0)
+        .gap(3.0)
         .items_center()
-        .pr(theme::rem(0.25))
-        .fill(theme::gray(900))
-        .radius(theme::ROUNDED)
-        .border(1.0, if active { theme::gray(500) } else { Color::TRANSPARENT })
-        .border_layout()
+        .radius(ds::RADIUS_CONTROL)
+        .fill(if active { ds::segment_active() } else { ds::control_fill() })
         .child(
             row()
                 .key(format!("btn-{}-name", which.key()))
                 .h_full()
-                .pl(theme::rem(0.5))
                 .items_center()
                 .focusable(true)
                 .role("button")
@@ -43,25 +55,33 @@ pub fn numeric<S: 'static>(check: &PriceCheck, which: NumericFilter, project: Pr
                 .child(
                     text(numeric_label(which))
                         .key(format!("btn-{}-label", which.key()))
-                        .font(type_::SM)
-                        .color(theme::gray(200)),
+                        .font(ds::type_::CAPTION)
+                        .color(ds::fg_secondary()),
                 ),
         )
         .child(number_field(
             check,
-            NumberField { field: min_field, width: min_width, placeholder: "", corners, style: FieldStyle::Chip },
+            NumberField {
+                field: min_field,
+                width: min_width,
+                placeholder: "",
+                label: &numeric_label(which),
+                color: chip_text(active),
+                style: FieldStyle::Chip,
+            },
             project,
         ));
     if has_max {
         let max_field = InputField::Numeric(which, NumericPart::Max);
         let max_width = number_width(check.input(&max_field.key()).map_or("", |edit| edit.text.as_str()));
-        chip = chip.child(text("–").font(type_::SM).color(theme::gray(400))).child(number_field(
+        chip = chip.child(text("–").font(ds::type_::CAPTION).color(ds::fg_muted())).child(number_field(
             check,
             NumberField {
                 field: max_field,
                 width: max_width,
                 placeholder: "…",
-                corners: [0.0, theme::ROUNDED, theme::ROUNDED, 0.0],
+                label: &numeric_label(which),
+                color: chip_text(active),
                 style: FieldStyle::Chip,
             },
             project,
@@ -76,7 +96,7 @@ pub struct Logical<'a> {
     /// The chip's element key (`btn-<key>`) and label.
     pub key: &'a str,
     pub label: &'a str,
-    /// `filter.disabled` inverted: the chip's border is gray-500 while on.
+    /// `filter.disabled` inverted: an on chip takes [`ds::segment_active`] and [`ds::fg`].
     pub active: bool,
     /// `statsVisibility.disabled` for the stats chip: its chevron is drawn only while the
     /// block is collapsed.
@@ -106,41 +126,43 @@ impl<'a> Logical<'a> {
     }
 }
 
-/// `FilterBtnLogical.vue`: one boolean chip.
+/// `FilterBtnLogical.vue`: one boolean pill.
 ///
 /// `collapse` is the stats chip's chevron: the reference passes `statsVisibility.disabled`,
 /// so the chevron is drawn only while the block is collapsed, pointing down. `image` is the
 /// chip's `img` prop (an influence badge).
 pub fn logical<S: 'static>(chip: Logical<'_>, on_press: impl Fn(&mut S) + 'static) -> El {
     let Logical { key, label, active, collapse, image } = chip;
-    let mut chip = row()
+    let mut pill = row()
         .key(format!("btn-{key}"))
-        .h(LINE)
-        .pl(theme::rem(0.25))
-        .pr(theme::rem(0.5))
+        .h(CHIP_HEIGHT)
+        .pl(8.0)
+        .pr(8.0)
+        .gap(4.0)
         .items_center()
-        .fill(theme::gray(900))
-        .radius(theme::ROUNDED)
-        .border(1.0, if active { theme::gray(500) } else { Color::TRANSPARENT })
-        .border_layout()
+        .radius(ds::RADIUS_CONTROL)
+        .fill(if active { ds::segment_active() } else { ds::control_fill() })
         .focusable(true)
         .role("button")
         .label(label)
         .on_press(on_press);
     if let Some(image) = image {
-        chip = chip.child(super::image(&image, theme::rem(1.25)));
+        pill = pill.child(super::image(&image, CHIP_IMAGE));
     }
-    chip = chip.child(
-        text(label).key(format!("btn-{key}-label")).font(type_::SM).color(theme::gray(200)).pl(theme::rem(0.25)),
-    );
+    pill = pill.child(text(label).key(format!("btn-{key}-label")).font(ds::type_::CAPTION).color(if active {
+        ds::fg()
+    } else {
+        ds::fg_secondary()
+    }));
     if collapse == Some(true) {
-        chip = chip.child(
-            icon::chevron(theme::rem(0.75), false, theme::gray(400))
-                .key(format!("btn-{key}-chevron"))
-                .pl(theme::rem(0.5)),
-        );
+        pill = pill.child(icon::chevron(9.0, false, ds::fg_secondary()).key(format!("btn-{key}-chevron")));
     }
-    chip
+    pill
+}
+
+/// A chip's value: [`ds::fg`] while the filter is on, [`ds::fg_secondary`] while it is off.
+fn chip_text(active: bool) -> rune::Color {
+    if active { ds::fg() } else { ds::fg_secondary() }
 }
 
 /// `t('item.item_level')` without its `{0}`: the value is the chip's own field.

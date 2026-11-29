@@ -1,28 +1,26 @@
 //! `web/settings/debug.vue`: the log-keys toggle over the host's log tail.
 //!
-//! The app has no log buffer yet (logging comes with the tray/updater wiring), so the
-//! `<pre>` is drawn empty where upstream prints `Host.logs`.
+//! The app has no log buffer yet (logging comes with the tray/updater wiring), so the log
+//! area is drawn empty where upstream prints `Host.logs`.
 
-use rune::{El, col, row, text};
+use rune::{El, col, text};
 
-use crate::settings::pages::{checkbox, tr};
+use crate::settings::pages::{page, switch_setting, tr};
 use crate::settings::{Field, Project, Settings};
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 
 pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
-    col()
-        .key("page-debug")
-        .w_full()
+    page("page-debug")
         .h_full()
         .min_h(0.0)
-        .child(row().key("debug-options").w_full().padding(theme::rem(0.5)).child(checkbox(
+        .child(switch_setting(
             settings,
             "debug-log-keys",
-            Field::Root("logKeys"),
             &tr(settings, "settings.debug_hotkeys"),
+            Field::Root("logKeys"),
             project,
-        )))
-        .child(row().key("debug-logs").w_full().grow(1.0).min_h(0.0).padding(theme::rem(0.5)).items_start().child(
-            text(String::new()).key("debug-logs-text").font(type_::SM.family(theme::FAMILY_EXO2)).by_line().grow(1.0),
+        ))
+        .child(col().key("debug-logs").w_full().grow(1.0).min_h(0.0).pt(10.0).child(
+            text(String::new()).key("debug-logs-text").font(ds::type_::SMALL).color(ds::fg_muted()).by_line().grow(1.0),
         ))
 }

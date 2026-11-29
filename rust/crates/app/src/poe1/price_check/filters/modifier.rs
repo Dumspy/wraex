@@ -1,7 +1,7 @@
 //! `FilterModifier.vue`: one stat row — checkbox, text, tags, tiers, roll fields — with
 //! `FilterModifierTiers.vue` and `FilterModifierOptions.vue` folded in.
 
-use rune::{Color, El, col, el, row, text};
+use rune::{El, col, row, text};
 use wraex_core::Rarity;
 use wraex_poe1::filters::{FilterTag, StatFilter};
 use wraex_poe1::parser::calc_q20::get_trade_max_quality;
@@ -12,13 +12,14 @@ use wraex_poe1::parser::modifiers::StatSource;
 use crate::poe1::i18n;
 use crate::poe1::price_check::view::Project;
 use crate::poe1::price_check::{InputField, NumericPart, PriceCheck, StatPath};
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::ui::art;
+use crate::ui::ds::check_tile;
 use crate::ui::icon;
 
 use super::{
-    FieldStyle, NumberField, ROLL_WIDTH, is_mini, modifier_text, number_field, shows_quality, shows_tag, stat_text,
-    tag_badge, tag_label,
+    FieldStyle, NumberField, ROLL_WIDTH, is_mini, modifier_text_colored, number_field, shows_quality, shows_tag,
+    stat_text, tag_badge, tag_label,
 };
 
 /// `FilterModifier.vue`.
@@ -29,10 +30,6 @@ use super::{
 #[expect(
     clippy::too_many_arguments,
     reason = "one argument per prop FilterModifier.vue takes, plus the view's state projection"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "line-for-line port of `FilterModifier.vue`'s template (ref/apt/renderer/src/web/price-check/filters/FilterModifier.vue)"
 )]
 pub fn view<S: 'static>(
     check: &PriceCheck,
@@ -50,27 +47,25 @@ pub fn view<S: 'static>(
     let show_bounds = item.rarity == Some(Rarity::Unique);
     let options = roll_options(filter);
 
-    let mut main = col().grow(1.0).min_w(0.0);
-    let mut first = row().key(format!("stat-{key}-line")).w_full().min_w(0.0).items_center();
-    let mut label_area = row().grow(1.0).shrink().items_center().mr(theme::rem(0.5));
-    label_area = label_area.child(checkbox(filter, path, project));
+    let mut main = col().grow(1.0).min_w(0.0).gap(2.0);
+    let mut first = row().key(format!("stat-{key}-line")).w_full().min_w(0.0).items_center().gap(6.0);
+    let mut label_area = row().grow(1.0).min_w(0.0).shrink().items_center().gap(4.0);
     label_area = label_area.child(label(filter, mini, path, project));
     if let Some(open) = expanded {
         let group = super::path_group(path);
         label_area = label_area.child(
             row()
                 .key(format!("stat-{key}-expand"))
-                .w(theme::rem(1.25))
-                .pl(theme::rem(0.375))
-                .items_center()
+                .size(16.0, 16.0)
+                .center()
                 .focusable(true)
                 .role("button")
                 .label("expand")
                 .on_press(move |s: &mut S| project(s).toggle_group_expanded(group))
                 .child(if open {
-                    icon::chevron(theme::rem(0.875), false, theme::gray(500))
+                    icon::chevron(9.0, false, ds::fg_muted())
                 } else {
-                    icon::chevron_right(theme::rem(0.875), theme::gray(500))
+                    icon::chevron_right(9.0, ds::fg_muted())
                 }),
         );
     }
@@ -88,15 +83,11 @@ pub fn view<S: 'static>(
     main = main.child(first);
 
     if !mini {
-        let mut second = row().key(format!("stat-{key}-meta")).w_full().pt(1.0);
-        let mut gutter = row().w(theme::rem(1.25)).items_start();
+        let mut second = row().key(format!("stat-{key}-meta")).w_full().min_w(0.0).items_center().gap(6.0);
         if filter.hidden.is_some() {
-            gutter = gutter.child(icon::eye_slash(theme::rem(0.75), theme::gray(600)).mt(theme::rem(0.125)));
+            second = second.child(icon::eye_slash(11.0, ds::fg_muted()));
         }
-        second = second.child(gutter);
-        let mut body = col().grow(1.0).min_w(0.0);
-        let mut line = row().w_full().min_w(0.0).items_start();
-        let mut tags = row().grow(1.0).min_w(0.0).items_center().gap(theme::rem(0.5));
+        let mut tags = row().grow(1.0).min_w(0.0).items_center().gap(4.0).flex_wrap();
         if filter.not == Some(true) {
             tags = tags.child(tag_badge(&i18n::t("filters.tag_not"), FilterTag::PSEUDO));
         }
@@ -109,29 +100,29 @@ pub fn view<S: 'static>(
         if let Some(options) = &options {
             tags = tags.child(options_view(path, filter, options, true, project));
         }
-        line = line.child(tags).child(el().w(theme::rem(6.0) + 1.0));
-        body = body.child(line);
+        second = second.child(tags);
+        main = main.child(second);
         if let Some(reminder) = &filter.reminder_text {
-            body = body.child(
+            main = main.child(
                 text(reminder)
                     .key(format!("stat-{key}-reminder"))
-                    .font(type_::SM.italic())
-                    .color(theme::gray(500))
-                    .fill(theme::gray(800))
-                    .pr(theme::rem(0.5)),
+                    .font(ds::type_::CAPTION.italic())
+                    .color(ds::fg_muted()),
             );
         }
-        second = second.child(body);
-        main = main.child(second);
     }
 
     let mut root = row()
         .key(format!("stat-{key}"))
         .w_full()
-        .py(theme::rem(0.5))
+        .px(6.0)
+        .py(5.0)
+        .gap(8.0)
         .items_center()
-        .border_sides([0.0, 0.0, 1.0, 0.0], theme::gray(700))
-        .border_layout();
+        .radius(ds::RADIUS_ROW)
+        .border_sides([0.0, 0.0, 1.0, 0.0], ds::divider())
+        .border_layout()
+        .child(check_button(filter, path, project));
     // `FilterModifier.vue`'s `.filter:not(:hover) > .mods { display: none }`: the sources
     // panel is drawn by the block (an anchored overlay) only while this row is hovered.
     if shows_source_info(check, filter) {
@@ -145,7 +136,7 @@ pub fn view<S: 'static>(
         });
     }
     if grouped {
-        root = root.pl(theme::rem(1.25));
+        root = root.pl(12.0);
     }
     root = root.child(main);
     if let Some(anointment) = super::anointment::view(filter) {
@@ -154,43 +145,46 @@ pub fn view<S: 'static>(
     root
 }
 
-/// The row's checkbox: `far fa-square text-gray-500`/`fas fa-check-square`,
-/// `filter.disabled = !disabled`. `#price-window` is `text-gray-200`, so a checked box is drawn
-/// in it (the check is a hole); a disabled row's outline is `gray-500`.
-fn checkbox<S: 'static>(filter: &StatFilter, path: StatPath, project: Project<S>) -> El {
+/// The row's check tile: a [`check_tile`] button, `filter.disabled = !checked`.
+fn check_button<S: 'static>(filter: &StatFilter, path: StatPath, project: Project<S>) -> El {
     let checked = !filter.disabled;
-    let ink = theme::gray(500);
-    let paper = theme::gray(200);
     row()
         .key(format!("stat-{}-toggle", path.key()))
-        .w(theme::rem(1.25))
-        .items_center()
+        .size(22.0, 22.0)
+        .center()
+        .shrink()
         .focusable(true)
         .role("button")
         .label(if checked { "checked" } else { "unchecked" })
         .on_press(move |s: &mut S| project(s).toggle_stat(path))
-        .child(icon::checkbox(14.0, checked, ink, paper))
+        .child(check_tile(checked))
 }
 
-/// The text button: `smartToggle` on a press.
+/// The text button: `smartToggle` on a press. A checked row's text is [`ds::fg`], an
+/// unchecked one's [`ds::fg_secondary`].
 fn label<S: 'static>(filter: &StatFilter, mini: bool, path: StatPath, project: Project<S>) -> El {
     let key = path.key();
     let mut button = row()
         .key(format!("stat-{key}-label"))
         .shrink()
+        .min_w(0.0)
         .items_center()
+        .gap(4.0)
         .focusable(true)
         .role("button")
         .on_press(move |s: &mut S| project(s).smart_toggle_stat(path));
     if let Some(icon) = filter.mercenary.as_ref().and_then(|mercenary| mercenary.icon.as_deref()) {
         // `<img v-if="filter.mercenary?.icon" :src="filter.mercenary.icon">`
-        button = button.child(super::image(&art::Picture::cdn(icon), theme::rem(1.0)).mr(theme::rem(0.25)));
+        button = button.child(super::image(&art::Picture::cdn(icon), 14.0));
     }
     if filter.not == Some(true) && mini {
-        button = button.child(tag_badge(&i18n::t("filters.tag_not"), FilterTag::PSEUDO).mr(theme::rem(0.25)));
+        button = button.child(tag_badge(&i18n::t("filters.tag_not"), FilterTag::PSEUDO));
     }
     let roll = filter.roll.as_ref().map(|roll| roll.value);
-    button.child(modifier_text(&format!("stat-{key}-text"), &stat_text(filter), roll, type_::SM).truncate())
+    let color = if filter.disabled { ds::fg_secondary() } else { ds::fg() };
+    button.child(
+        modifier_text_colored(&format!("stat-{key}-text"), &stat_text(filter), roll, ds::type_::BODY, color).truncate(),
+    )
 }
 
 /// `FilterModifierTiers.vue`: the tier badges a modifier's sources carry.
@@ -230,7 +224,7 @@ fn tiers(filter: &StatFilter, item: &Item, path: StatPath) -> El {
         }
     }
     tags.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let mut out = row().key(format!("stat-{}-tiers", path.key())).items_center().gap(theme::rem(0.25));
+    let mut out = row().key(format!("stat-{}-tiers", path.key())).items_center().gap(4.0);
     for (index, (kind, tier)) in tags.iter().enumerate() {
         let label = if *kind == "merc-gilded" {
             i18n::t("filters.tier_gilded")
@@ -242,21 +236,17 @@ fn tiers(filter: &StatFilter, item: &Item, path: StatPath) -> El {
     out
 }
 
-/// One `.tier-1`, `.tier-2`, `.not-tier-1` or `.merc-gilded` badge.
+/// One `.tier-1`, `.tier-2`, `.not-tier-1` or `.merc-gilded` badge: the [`super::tag_badge`]
+/// pill with [`ds::gold`] text.
 fn tier_badge(index: usize, kind: &'static str, label: &str) -> El {
-    let mut badge = row().key(format!("tier-{kind}-{index}")).radius(theme::ROUNDED).px(theme::rem(0.25)).center_y();
-    match kind {
-        "tier-1" => badge = badge.fill(theme::yellow(500)).child(icon::badge_text(label, Color::BLACK)),
-        "tier-2" => {
-            badge = badge
-                .border(1.0, theme::yellow(500))
-                .border_layout()
-                .child(icon::badge_text(label, theme::yellow(500)));
-        }
-        "merc-gilded" => badge = badge.fill(theme::yellow(700)).child(icon::badge_text(label, theme::yellow(100))),
-        _ => badge = badge.fill(theme::gray(700)).child(icon::badge_text(label, Color::BLACK)),
-    }
-    badge
+    row()
+        .key(format!("tier-{kind}-{index}"))
+        .radius(ds::RADIUS_KEYCAP)
+        .px(5.0)
+        .py(1.0)
+        .center_y()
+        .fill(ds::keycap())
+        .child(text(label).font(ds::type_::SMALL).color(ds::gold()))
 }
 
 /// `FilterModifierOptions.vue`'s `RollOption`.
@@ -283,8 +273,8 @@ fn roll_options(filter: &StatFilter) -> Option<Vec<RollOption>> {
     None
 }
 
-/// The roll-option buttons. `always` draws the checked one with a dashed border (the second
-/// line's style), otherwise a solid one while the filter itself is on.
+/// The roll-option buttons. `always` draws the checked one on the active fill (the second
+/// line's style), otherwise the active fill tracks the filter being on.
 fn options_view<S: 'static>(
     path: StatPath,
     filter: &StatFilter,
@@ -294,34 +284,30 @@ fn options_view<S: 'static>(
 ) -> El {
     let checked = filter.option.as_ref().map(|option| option.value);
     let enabled = !filter.disabled;
-    let mut out = row().key(format!("stat-{}-options", path.key())).items_center().gap(theme::rem(0.25));
+    let mut out = row().key(format!("stat-{}-options", path.key())).items_center().gap(4.0);
     for (index, option) in options.iter().enumerate() {
         let value = option.value;
         let is_checked = checked == Some(value);
-        let mut button = row()
-            .key(format!("stat-{}-option-{index}", path.key()))
-            .min_w(theme::rem(2.5))
-            .px(theme::rem(0.5))
-            .items_center()
-            .justify_center()
-            .fill(theme::gray(700))
-            .radius(theme::ROUNDED)
-            .border_layout()
-            .focusable(true)
-            .role("button")
-            .label(option.text.clone())
-            .on_press(move |s: &mut S| project(s).click_stat_option(path, value));
-        button = if is_checked && always {
-            button
-                .border(1.0, theme::gray(500))
-                .border_dash(3.0, 2.0)
-                .child(icon::badge_text(&option.text, theme::gray(400)))
-        } else if is_checked && enabled {
-            button.border(1.0, theme::gray(500)).child(icon::badge_text(&option.text, theme::gray(300)))
-        } else {
-            button.border(1.0, Color::TRANSPARENT).child(icon::badge_text(&option.text, theme::gray(400)))
-        };
-        out = out.child(button);
+        let highlighted = if always { is_checked } else { is_checked && enabled };
+        out = out.child(
+            row()
+                .key(format!("stat-{}-option-{index}", path.key()))
+                .px(5.0)
+                .py(1.0)
+                .items_center()
+                .justify_center()
+                .radius(ds::RADIUS_KEYCAP)
+                .fill(if highlighted { ds::segment_active() } else { ds::keycap() })
+                .focusable(true)
+                .role("button")
+                .label(option.text.clone())
+                .on_press(move |s: &mut S| project(s).click_stat_option(path, value))
+                .child(text(option.text.as_str()).font(ds::type_::SMALL).color(if highlighted {
+                    ds::fg()
+                } else {
+                    ds::fg_secondary()
+                })),
+        );
     }
     out
 }
@@ -329,14 +315,13 @@ fn options_view<S: 'static>(
 /// `FilterModifier.vue`'s input slot: the q20 notice, roll-source images, minus and plus.
 fn inputs<S: 'static>(check: &PriceCheck, filter: &StatFilter, item: &Item, path: StatPath, project: Project<S>) -> El {
     let key = path.key();
-    let mut block = row().key(format!("stat-{key}-inputs")).items_center().gap(theme::rem(0.25)).shrink();
+    let mut block = row().key(format!("stat-{key}-inputs")).items_center().gap(4.0).shrink();
     if shows_quality(filter.first_trade_id()) {
         block = block.child(
             text(i18n::fmt("item.prop_quality", &[&wraex_core::js::number_to_string(get_trade_max_quality(item))]))
                 .key(format!("stat-{key}-quality"))
-                .font(rune::tok::TextStyle::new(13.0, 400.0).lh(13.0))
-                .color(theme::gray(500))
-                .pr(theme::rem(0.25)),
+                .font(ds::type_::SMALL)
+                .color(ds::fg_muted()),
         );
     }
     let (volatile, reflecting, increased) = roll_tags(filter);
@@ -344,24 +329,25 @@ fn inputs<S: 'static>(check: &PriceCheck, filter: &StatFilter, item: &Item, path
         // `FilterModifier.vue`'s `rollTags`: `/images/VolatileVaalOrb.png` or
         // `/images/ReflectingMist.png`.
         let name = if volatile { "VolatileVaalOrb.png" } else { "ReflectingMist.png" };
-        block = block.child(super::image(&art::Picture::local(name), theme::rem(1.25)));
+        block = block.child(super::image(&art::Picture::local(name), 14.0));
     }
     if increased {
-        block = block.child(super::image(&art::Picture::local("increased.png"), theme::rem(1.25)));
+        block = block.child(super::image(&art::Picture::local("increased.png"), 14.0));
     }
     let min_field = InputField::Stat(path, NumericPart::Min);
     let max_field = InputField::Stat(path, NumericPart::Max);
     block.child(
         row()
             .items_center()
-            .gap(1.0)
+            .gap(4.0)
             .child(number_field(
                 check,
                 NumberField {
                     field: min_field,
                     width: ROLL_WIDTH,
                     placeholder: "min",
-                    corners: [theme::ROUNDED, 0.0, 0.0, theme::ROUNDED],
+                    label: "min",
+                    color: ds::fg(),
                     style: FieldStyle::Roll,
                 },
                 project,
@@ -372,7 +358,8 @@ fn inputs<S: 'static>(check: &PriceCheck, filter: &StatFilter, item: &Item, path
                     field: max_field,
                     width: ROLL_WIDTH,
                     placeholder: "max",
-                    corners: [0.0, theme::ROUNDED, theme::ROUNDED, 0.0],
+                    label: "max",
+                    color: ds::fg(),
                     style: FieldStyle::Roll,
                 },
                 project,

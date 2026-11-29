@@ -2439,7 +2439,36 @@ impl App {
     /// `AppSpec::on_key`: keys the window's widget did not take. While the overlay holds the
     /// keyboard they are upstream's `handleExtraCommands` (Escape and Ctrl+W give the game its
     /// focus, the overlay key toggles); otherwise the widget keeps them.
-    pub fn on_key(&mut self, event: &rune::KeyEvent, _tx: &mut Tx) -> bool {
+    pub fn on_key(&mut self, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        // The price-check card's own keys come first: Escape closes it rather than handing the
+        // game its focus, and Enter, Ctrl C/R/K and Up/Down act on the card.
+        if self.game == GameId::Poe1 && self.price_check.open && self.price_check.on_key(event, tx) {
+            return true;
+        }
+        if self.game == GameId::Poe2
+            && let Some(check) = self.poe2.as_mut()
+            && check.open
+            && check.on_key(event, tx)
+        {
+            return true;
+        }
+        // Only the widget on top takes the keyboard: the settings window and the quick-math
+        // bar cover the item check when they are open.
+        let item_check_on_top = !self.quick_math.open && self.settings.as_ref().is_none_or(|settings| !settings.open);
+        if item_check_on_top {
+            if let Some(check) = &mut self.item_check
+                && check.open
+                && check.key(event)
+            {
+                return true;
+            }
+            if let Some(check) = &mut self.item_check_poe2
+                && check.open
+                && check.key(event)
+            {
+                return true;
+            }
+        }
         self.with_live(|_, live| live.overlay_key(event)).unwrap_or(false)
     }
 
@@ -2494,6 +2523,14 @@ impl App {
     /// `MAIN->CLIENT::item-text` for `price-check`: the window for the copied item, in the
     /// league the trade site lists.
     fn open_price_check(&mut self, live: &mut Live, text: &str) {
+        // The item check's own "Price check" row: the price check replaces it, as an exclusive
+        // widget gives the window to the next one.
+        if let Some(check) = &mut self.item_check {
+            check.open = false;
+        }
+        if let Some(check) = &mut self.item_check_poe2 {
+            check.open = false;
+        }
         // `self.mode`, not `Mode::Live`: a test's shell opens the window on the recordings.
         self.open_price_check_for(PriceCheckRequest {
             game: live.game,

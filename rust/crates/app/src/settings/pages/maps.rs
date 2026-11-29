@@ -10,7 +10,7 @@ use wraex_core::js::json_value;
 
 use crate::settings::pages::{tr, tr_fmt};
 use crate::settings::{Field, Project, Settings, maps, maps_mut};
-use crate::theme::{self, text as type_};
+use crate::theme;
 use crate::trade::Mode;
 use crate::ui;
 use crate::ui::field::Kind;
@@ -218,7 +218,7 @@ fn search_field<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     };
     let edit_key = "maps-search".to_owned();
     let change_key = "maps-search".to_owned();
-    ui::field::text_field(
+    let field = ui::field::text_field(
         &ui::field::TextFieldProps {
             edit,
             key: "maps-search",
@@ -231,7 +231,8 @@ fn search_field<S: 'static>(settings: &Settings, project: Project<S>) -> El {
             let text = project(s).edit_text(&change_key);
             project(s).maps_search = text;
         },
-    )
+    );
+    ui::ds::input_frame(field).color(theme::ds::fg())
 }
 
 /// The profile's own decided stats: outdated ones first, then everything the area-mod list
@@ -282,50 +283,76 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     let found = rows.len();
 
     let mut root = col().key("page-maps").w_full().h_full().min_h(0.0);
-    let mut toolbar = row().key("maps-toolbar").w_full().padding(theme::rem(0.25)).items_center().flex_wrap();
-    toolbar = toolbar.child(row().key("maps-search-box").w(theme::rem(8.4375)).child(search_field(settings, project)));
-    toolbar = toolbar.child(row().key("maps-only-selected").mx(theme::rem(0.5)).child(ui::toggle(
-        "maps-only-selected-toggle",
-        &tr(settings, "map_check.search_selected"),
-        only_selected,
-        move |s: &mut S| {
-            let next = !project(s).maps_only_selected;
-            project(s).maps_only_selected = next;
-        },
-    )));
-    toolbar = toolbar.child(row().key("maps-show-new").ml(theme::rem(1.0)).child(ui::toggle(
-        "maps-show-new-toggle",
-        &tr(settings, "map_check.new_mods_icon"),
-        settings.bool(Field::Maps("showNewStats")),
-        move |s: &mut S| {
-            let on = project(s).bool(Field::Maps("showNewStats"));
-            project(s).set_bool(Field::Maps("showNewStats"), !on);
-        },
-    )));
+    let mut toolbar = row().key("maps-toolbar").w_full().h(48.0).gap(16.0).items_center();
+    toolbar = toolbar.child(row().key("maps-search-box").w(220.0).child(search_field(settings, project)));
+    let only_label = tr(settings, "map_check.search_selected");
+    toolbar = toolbar.child(
+        row()
+            .key("maps-only-selected")
+            .gap(8.0)
+            .items_center()
+            .child(theme_switch("maps-only-selected-toggle", &only_label, only_selected, move |s: &mut S| {
+                let next = !project(s).maps_only_selected;
+                project(s).maps_only_selected = next;
+            }))
+            .child(
+                text(only_label)
+                    .key("maps-only-selected-label")
+                    .font(theme::ds::type_::BODY)
+                    .color(theme::ds::fg_secondary()),
+            ),
+    );
+    let new_label = tr(settings, "map_check.new_mods_icon");
+    toolbar = toolbar.child(
+        row()
+            .key("maps-show-new")
+            .gap(8.0)
+            .items_center()
+            .child(theme_switch(
+                "maps-show-new-toggle",
+                &new_label,
+                settings.bool(Field::Maps("showNewStats")),
+                move |s: &mut S| {
+                    let on = project(s).bool(Field::Maps("showNewStats"));
+                    project(s).set_bool(Field::Maps("showNewStats"), !on);
+                },
+            ))
+            .child(
+                text(new_label)
+                    .key("maps-show-new-label")
+                    .font(theme::ds::type_::BODY)
+                    .color(theme::ds::fg_secondary()),
+            ),
+    );
     root = root.child(toolbar);
 
     // The list's header: the count, then the three decision colours.
-    let mut header = row().key("maps-header").w_full().py(theme::rem(0.25)).items_center();
+    let mut header = row()
+        .key("maps-header")
+        .w_full()
+        .h(28.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme::ds::divider())
+        .border_layout();
     header = header.child(
         text(tr_fmt(settings, "map_check.search_stat_col", &[&found.to_string()]))
             .key("maps-stat-col")
-            .font(theme::leading_none(type_::SM))
+            .font(theme::ds::type_::LABEL)
+            .color(theme::ds::fg_muted())
             .grow(1.0)
             .min_w(0.0)
-            .pl(theme::rem(0.5))
             .truncate(),
     );
     header = header.child(
         row()
             .key("maps-legend")
-            .gap(theme::rem(0.25))
+            .gap(4.0)
             .items_center()
-            // `padding-right: calc(0.875rem + 2.350rem)`: the radios' 0.875 rem marker plus
-            // the two gaps and boxes the rows put to their right.
-            .pr(theme::rem(0.875 + 2.35))
-            .child(legend("maps-legend-warn", theme::orange(600), ui::icon::warning))
-            .child(legend("maps-legend-deadly", theme::red(700), ui::icon::skull))
-            .child(legend("maps-legend-good", theme::green(700), ui::icon::check)),
+            // The decision buttons' width plus the Remove control the rows put to their right.
+            .pr(110.0)
+            .child(legend("maps-legend-warn", theme::ds::orange(), ui::icon::warning))
+            .child(legend("maps-legend-deadly", theme::ds::red(), ui::icon::skull))
+            .child(legend("maps-legend-good", theme::ds::green(), ui::icon::check)),
     );
     root = root.child(header);
 
@@ -337,16 +364,14 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     root.child(list)
 }
 
-/// One coloured legend square, 32 pt wide (`w-8 py-1`): `fa-exclamation-triangle`,
-/// `fa-skull-crossbones` and `fa-check` at the page's 14 pt, in its `text-gray-100`.
+/// A [`crate::theme::ds::switch`], for the page's toggles.
+fn theme_switch<S: 'static>(key: &str, label: &str, on: bool, on_press: impl Fn(&mut S) + 'static) -> El {
+    crate::ui::ds::switch(key, label, on, on_press)
+}
+
+/// One legend badge: the decision's glyph on its tint, 22 pt square.
 fn legend(key: &str, color: rune::Color, glyph: fn(f32, rune::Color) -> El) -> El {
-    row()
-        .key(key.to_owned())
-        .w(theme::rem(2.0))
-        .py(theme::rem(0.25))
-        .fill(color)
-        .justify_center()
-        .child(glyph(type_::SM.size, theme::gray(100)))
+    row().key(key.to_owned()).size(22.0, 22.0).radius(5.0).fill(color.alpha(0.14)).center().child(glyph(11.0, color))
 }
 
 /// `SettingsMatcherEntry.vue`: the tag, the stat text, the three decision radios and Remove.
@@ -356,37 +381,51 @@ fn entry<S: 'static>(settings: &Settings, area: &AreaMod, index: usize, profile:
     let game = settings.game;
     let matcher = area.matcher.clone();
 
-    let mut label = row()
-        .key(format!("maps-{index}-label"))
-        .grow(1.0)
-        .min_w(0.0)
-        .px(theme::rem(0.5))
-        .items_center()
-        .gap(theme::rem(0.25));
+    let mut label = row().key(format!("maps-{index}-label")).grow(1.0).min_w(0.0).items_center().gap(6.0);
     if area.tag != Tag::None {
         label = label.child(tag_badge(format!("maps-{index}-tag"), area.tag.label(game), area.tag));
     }
     label = label.child(
-        text(area.matcher.clone()).key(format!("maps-{index}-matcher")).font(theme::leading_none(type_::SM)).truncate(),
+        text(area.matcher.clone())
+            .key(format!("maps-{index}-matcher"))
+            .font(theme::ds::type_::BODY)
+            .color(theme::ds::fg())
+            .truncate(),
     );
 
-    let mut controls = row().key(format!("maps-{index}-controls")).items_center().gap(theme::rem(1.0));
+    let mut controls = row().key(format!("maps-{index}-controls")).items_center().gap(4.0);
     // `controls-auto-hide`: upstream lays the decision radios out but `.row:not(:hover)` hides
     // them, so an undecided row shows only its text. A screenshot is never hovered.
     if removable {
         for (value, key) in [("w", "warn"), ("d", "deadly"), ("g", "good")] {
             let checked = at == value;
             let matcher = matcher.clone();
-            controls =
-                controls.child(ui::radio_icon(&format!("maps-{index}-{key}"), key, checked, move |s: &mut S| {
+            let color = match value {
+                "w" => theme::ds::orange(),
+                "d" => theme::ds::red(),
+                _ => theme::ds::green(),
+            };
+            let glyph: fn(f32, rune::Color) -> El = match value {
+                "w" => ui::icon::warning,
+                "d" => ui::icon::skull,
+                _ => ui::icon::check,
+            };
+            controls = controls.child(decision_button(
+                &format!("maps-{index}-{key}"),
+                key,
+                checked,
+                color,
+                glyph,
+                move |s: &mut S| {
                     set_decision(project(s), &matcher, value);
-                }));
+                },
+            ));
         }
         // `fa-trash-alt` for an outdated wording, `fa-times` otherwise (`w-4`, 14 pt glyph).
         let glyph = if area.tag == Tag::Outdated {
-            ui::icon::trash(type_::SM.size, theme::red(400))
+            ui::icon::trash(12.0, theme::ds::red())
         } else {
-            ui::icon::times(type_::SM.size, theme::gray(400))
+            ui::icon::times(12.0, theme::ds::fg_muted())
         };
         controls = controls.child(
             row()
@@ -406,27 +445,57 @@ fn entry<S: 'static>(settings: &Settings, area: &AreaMod, index: usize, profile:
     row()
         .key(format!("maps-{index}"))
         .w_full()
-        .h(theme::rem(2.0))
+        .h(32.0)
         .items_center()
-        .hover(theme::gray(700))
+        .hover(theme::ds::row_hover())
+        .border_sides([0.0, 0.0, 1.0, 0.0], theme::ds::divider())
+        .border_layout()
         .child(label)
-        .child(row().key(format!("maps-{index}-keys")).items_center().gap(theme::rem(1.0)).child(controls))
+        .child(row().key(format!("maps-{index}-keys")).items_center().gap(4.0).child(controls))
+}
+
+/// One decision's 22 pt tinted button: its glyph bright while the profile took it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one glyph button: its key, label, state, colour, glyph and press handler"
+)]
+fn decision_button<S: 'static>(
+    key: &str,
+    label: &str,
+    checked: bool,
+    color: rune::Color,
+    glyph: fn(f32, rune::Color) -> El,
+    on_press: impl Fn(&mut S) + 'static,
+) -> El {
+    let mut button = row()
+        .key(key.to_owned())
+        .size(22.0, 22.0)
+        .radius(5.0)
+        .center()
+        .focusable(true)
+        .role("radio")
+        .a11y_value(if checked { "checked" } else { "unchecked" })
+        .label(label.to_owned())
+        .on_press(on_press);
+    button = if checked {
+        button.fill(color.alpha(0.16)).border(1.0, color.alpha(0.5)).border_layout()
+    } else {
+        button.fill(theme::ds::control_fill())
+    };
+    button.child(glyph(11.0, if checked { color } else { theme::ds::fg_muted() }))
 }
 
 /// `.tag-heist` (`bg-red-800`), `.tag-uber` (`bg-gray-900` with a gray-700 outline) and
 /// `.tag-outdated` (`bg-red-400 text-black`).
 fn tag_badge(key: String, label: &str, tag: Tag) -> El {
-    let mut badge = row().key(key).px(theme::rem(0.25)).radius(theme::ROUNDED).center_y();
+    let mut badge = row().key(key).px(5.0).py(1.0).radius(4.0).center_y();
     badge = match tag {
-        Tag::HeistExclusive => badge.fill(theme::red(800)).child(text(label.to_owned()).font(type_::XS)),
+        Tag::HeistExclusive | Tag::Outdated => badge
+            .fill(theme::ds::red().alpha(0.12))
+            .child(text(label.to_owned()).font(theme::ds::type_::SMALL).color(theme::ds::red())),
         Tag::UberMapExclusive => badge
-            .fill(theme::gray(900))
-            .border(1.0, theme::gray(700))
-            .border_layout()
-            .child(text(label.to_owned()).font(type_::XS)),
-        Tag::Outdated => {
-            badge.fill(theme::red(400)).child(text(label.to_owned()).font(type_::XS).color(rune::Color::BLACK))
-        }
+            .fill(theme::ds::control_fill())
+            .child(text(label.to_owned()).font(theme::ds::type_::SMALL).color(theme::ds::fg_secondary())),
         Tag::None => badge,
     };
     badge
