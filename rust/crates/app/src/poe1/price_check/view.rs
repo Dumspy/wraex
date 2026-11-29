@@ -1,86 +1,254 @@
-//! `PriceCheckWindow.vue` and `CheckedItem.vue` in Rune: the window's frame and the item it
-//! shows.
+//! `PriceCheckWindow.vue` and `CheckedItem.vue` in Rune: the window's card, its header, the
+//! poe.ninja estimate and the results (`docs/design/screens/00-price-check-bulk.html`,
+//! `01-price-check-errors.html`).
 //!
-//! Ported: the window itself, the title bar with its `⇄ rate` popover, the item header
-//! (`FilterName.vue`), the trend row (`PriceTrend.vue`, `ItemQuickPrice.vue`), the filters
-//! block (`FiltersBlock.vue`), the Search row and the listings (`TradeListing.vue`,
-//! `TradeBulk.vue`, `OnlineFilter.vue`, `TradeLinks.vue`), and the expected-value boxes
-//! (`StackValue.vue`, `DustValue.vue`).
+//! Ported: the window itself, the header with the `⇄ rate` popover and the league control, the
+//! item's estimate band (`PriceTrend.vue`), the filters block (`FiltersBlock.vue`, its own
+//! module), the Search row and the listings (`TradeListing.vue`, `TradeBulk.vue`,
+//! `OnlineFilter.vue`, `TradeLinks.vue`), and the expected-value boxes (`StackValue.vue`,
+//! `DustValue.vue`).
 
-use rune::{Align, Color, Cx, El, Shape, Side, canvas, col, el, rich, row, text};
+use rune::{Align, Color, Cx, El, Shape, Side, canvas, col, el, row, spacer, text};
+use wraex_core::GameId;
 use wraex_core::js::number_to_string;
 use wraex_core::num::{f64_to_f32, usize_to_f32};
 use wraex_game::ParseError;
-use wraex_poe1::filters::create_item_filters::category_to_trade_id;
-use wraex_poe1::filters::{ItemFilters, SearchFilter};
 use wraex_poe1::parser::item::Item;
+use wraex_poe1::parser::meta::ItemCategory;
 use wraex_poe1::prices::{CurrencyValue, display_rounding};
 use wraex_poe1::trends::{Forecast, TrendChange, delta_from_graph, is_valuable_basetype};
 
 use crate::poe1::i18n;
 use crate::poe1::price_check::trade;
 use crate::poe1::price_check::{PriceCheck, WIDTH};
-use crate::theme::{self, text as type_};
+use crate::theme::{self, ds};
 use crate::ui::art::{self, Picture};
+use crate::ui::ds::{Hint, card, card_header_slots, footer, keycap, select_button};
 use crate::ui::{self, icon};
 
 /// How a view reaches its own state. Rune runs a handler with the app's state (`&mut S`), so a
 /// window that isn't the whole app is rendered with the projection that finds it.
 pub type Project<S> = fn(&mut S) -> &mut PriceCheck;
 
-/// `FilterName.vue`'s label when the filters carry neither a name, a base type nor a category.
-const NO_LABEL: &str = "??? Report if you see this text";
+/// The title the unknown-item card falls back to when the parser names no reason.
+const NO_LABEL: &str = "Unknown Item";
 
-/// The price-check window: `#price-window`, 28.75 rem wide.
-pub fn view<S: 'static>(check: &PriceCheck, cx: &mut Cx<S>, project: Project<S>) -> El {
+/// The price-check window: one 560 pt card (`docs/design/screens/00-price-check-bulk.html`).
+pub fn view<S: 'static>(check: &PriceCheck, _cx: &mut Cx<S>, project: Project<S>) -> El {
     if !check.open {
         return el().key("price-check");
     }
-    // `text-gray-200` on `#price-window`, inherited by everything inside it.
-    cx.foreground(theme::gray(200));
-    let title_bar = ui::title_bar(check.title())
-        // `PriceCheckWindow.vue`'s title-bar slot: the `⇄ 891` exchange-rate button,
-        // which opens the divine-orb table, or an empty `w-8` spacer.
-        .leading(title_leading(check, project))
-        .on_close(move |s: &mut S| project(s).close())
-        .build();
-    let mut root = col()
-        .key("price-check")
+    let mut root = card("price-check")
         .w(WIDTH)
         .h_full()
-        .fill(theme::gray(800))
-        // `#price-window` has no scrolling itself (the listings do), and its background is the
-        // card's: nothing may draw outside it, or over the game it shows as black stripes.
-        .clip_rounded(0.0)
-        .child(title_bar)
-        .child(body(check, project));
+        .child(header(check, project))
+        .child(body(check, project))
+        .child(footer_bar(check, project));
+    // `PriceCheckWindow.vue`'s `<ui-popover v-if="stableOrbCost">`: the chaos-per-divine table,
+    // anchored under the header's rate button.
     if check.exchange_open {
         root = root.child(exchange_popover(check));
     }
     root
 }
 
-/// `PriceCheckWindow.vue`'s `<ui-popover v-if="stableOrbCost">`: the chaos-per-divine
-/// button, with the `0.1 … 0.9 div` table in its popover.
-fn title_leading<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
+/// The card's header: the item's art, its name (coloured by rarity), the class/base · iLvl ·
+/// corruption line, and the exchange rate, league and close controls.
+fn header<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
+    let Some(item) = check.item() else {
+        return error_header(check, project);
+    };
+    let info = item.info();
+    // The clipboard's name, then its base type, then the database entry's name: a virtual
+    // item (the item search's pick) carries only the last one.
+    let title = [item.name.as_str(), item.base_type_or_name(), info.name.as_str()]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .unwrap_or(NO_LABEL);
+    let color = title_color(item);
+    let name = text(title)
+        .key("filter-name-text")
+        .font(ds::type_::TITLE)
+        .color(color)
+        .truncate()
+        .focusable(true)
+        .role("button")
+        .label(title.to_owned())
+        .on_press(move |s: &mut S| project(s).toggle_accuracy());
+    let subtitle = subtitle(check, item, project);
+    card_header_slots(
+        "price-check-header",
+        Some(art::picture(GameId::Poe1, &Picture::cdn(info.icon.clone()), (30.0, 30.0)).key("price-check-icon")),
+        name,
+        subtitle,
+        Some(
+            row()
+                .key("price-check-header-actions")
+                .gap(8.0)
+                .items_center()
+                .child(exchange_button(check, project))
+                .child(select_button("league-select", check.title(), |_s: &mut S| {
+                    // The reference's title press asks the shell to open the league list; this
+                    // port reads the league from the shell's startup work, so the control is
+                    // the header's label for it (`PriceCheckWindow.vue`'s `title`).
+                }))
+                .child(close_button(project)),
+        ),
+    )
+}
+
+/// The unknown-item card's header (`01-price-check-errors.html`): a red-tinted alert tile, the
+/// error's title and the `Esc` keycap that closes it.
+fn error_header<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
+    let (title, subtitle) = match &check.item {
+        Err(ParseError::Rejected { key }) => (i18n::t(key), name_plate(&check.text)),
+        _ => (NO_LABEL.to_owned(), name_plate(&check.text)),
+    };
+    let subtitle = subtitle.map(|subtitle| {
+        text(subtitle).key("price-check-subtitle").font(ds::type_::CAPTION).color(ds::fg_secondary()).truncate()
+    });
+    card_header_slots(
+        "price-check-header",
+        Some(
+            row()
+                .key("price-check-error-icon")
+                .size(30.0, 30.0)
+                .radius(7.0)
+                .fill(ds::red().alpha(0.12))
+                .center()
+                .child(icon::alert(16.0, ds::red())),
+        ),
+        text(title).key("error-name").font(ds::type_::TITLE).color(ds::fg()).truncate(),
+        subtitle,
+        // The mock's trailing `Esc` keycap: it is the close control, as the button is on the
+        // item card, and Escape does the same.
+        Some(
+            row()
+                .key("titlebar-close")
+                .radius(ds::RADIUS_KEYCAP)
+                .focusable(true)
+                .role("button")
+                .label("Esc")
+                .on_press(move |s: &mut S| project(s).close())
+                .child(keycap("Esc")),
+        ),
+    )
+}
+
+/// The `Doom Loop · Imaginary Ring` line of a clipboard block the parser rejected: its name
+/// and base type, when the block carries a well-formed name plate. `None` for text that is not
+/// an item at all.
+fn name_plate(text: &str) -> Option<String> {
+    let mut lines = text.lines();
+    lines.next()?.strip_prefix("Item Class: ")?;
+    lines.next()?.strip_prefix("Rarity: ")?;
+    let name = lines.next()?.trim();
+    let base = lines.next()?.trim();
+    let mut parts = vec![name.to_owned()];
+    if !base.is_empty() && base != "--------" {
+        parts.push(base.to_owned());
+    }
+    Some(parts.join(" \u{b7} "))
+}
+
+/// The rarity colour the design gives a name: currency, unique and rare, else the primary text.
+fn title_color(item: &Item) -> Color {
+    if item.category == Some(ItemCategory::Currency) {
+        return ds::currency();
+    }
+    match item.rarity {
+        Some(wraex_core::Rarity::Unique) => ds::unique(),
+        Some(wraex_core::Rarity::Rare) => ds::rare(),
+        _ => ds::fg(),
+    }
+}
+
+/// The header's second line: the item class (or its base type), its level and, when the filters
+/// carry one, the corruption toggle.
+fn subtitle<S: 'static>(check: &PriceCheck, item: &Item, project: Project<S>) -> Option<El> {
+    let mut parts: Vec<El> = Vec::new();
+    let class =
+        item.category.as_ref().map_or_else(|| item.base_type.clone(), |category| Some(category.as_str().to_owned()));
+    if let Some(class) = class.filter(|class| !class.is_empty()) {
+        parts.push(text(class).key("price-check-class").font(ds::type_::CAPTION).color(ds::fg_secondary()));
+    }
+    if let Some(level) = item.item_level {
+        if !parts.is_empty() {
+            parts.push(text("·").font(ds::type_::CAPTION).color(ds::fg_muted()));
+        }
+        parts.push(
+            text(format!("iLvl {}", number_to_string(level)))
+                .key("price-check-ilvl")
+                .font(ds::type_::CAPTION)
+                .color(ds::fg_secondary()),
+        );
+    }
+    if let Some(corrupted) = check.item_filters().and_then(|filters| filters.corrupted.as_ref()) {
+        if !parts.is_empty() {
+            parts.push(text("·").font(ds::type_::CAPTION).color(ds::fg_muted()));
+        }
+        let (label, color) = if !corrupted.value {
+            (i18n::t("item.not_corrupted"), ds::fg_secondary())
+        } else if corrupted.twice {
+            (i18n::t("item.twice_corrupted"), ds::red())
+        } else {
+            (i18n::t("item.corrupted"), ds::red())
+        };
+        parts.push(
+            row()
+                .key("corrupted")
+                .focusable(true)
+                .role("button")
+                .label(label.clone())
+                .on_press(move |s: &mut S| project(s).toggle_corrupted())
+                .child(text(label).key("corrupted-label").font(ds::type_::CAPTION).color(color)),
+        );
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut line = row().key("price-check-subtitle").gap(6.0).items_center();
+    for part in parts {
+        line = line.child(part);
+    }
+    Some(line)
+}
+
+/// The `⇄ 891` rate button that opens the divine-orb table, or nothing before the prices land.
+fn exchange_button<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     let Some(rate) = check.stable_orb_cost() else {
-        // `v-else-if="xchgRateLoading()"` spins a glyph; the spacer stands in for both.
-        return el().key("titlebar-slot").w(theme::rem(2.0)).h_full();
+        return el().key("titlebar-slot").w(0.0).h(20.0);
     };
     let label = number_to_string(rate);
     row()
         .key("titlebar-exchange")
-        .h_full()
-        .px(theme::rem(0.5))
-        .pt(1.0)
+        .h(22.0)
+        .px(6.0)
+        .gap(4.0)
         .items_center()
-        .gap(theme::rem(0.25))
+        .radius(ds::RADIUS_CONTROL)
+        .hover(ds::row_hover())
         .focusable(true)
         .role("button")
         .label(format!("\u{21c4} {label}"))
         .on_press(move |s: &mut S| project(s).toggle_exchange())
-        .child(icon::exchange(theme::rem(0.875), theme::gray(600)))
-        .child(text(label).key("titlebar-exchange-rate").font(type_::SM).color(theme::gray(600)))
+        .child(icon::exchange(12.0, ds::fg_secondary()))
+        .child(text(label).key("titlebar-exchange-rate").font(ds::type_::BODY).color(ds::fg_secondary()))
+}
+
+/// The header's close button (`title="Close"`): the same action as Escape.
+fn close_button<S: 'static>(project: Project<S>) -> El {
+    row()
+        .key("titlebar-close")
+        .size(22.0, 22.0)
+        .radius(ds::RADIUS_CONTROL)
+        .center()
+        .hover(ds::red_tint())
+        .focusable(true)
+        .role("button")
+        .label("Close")
+        .on_press(move |s: &mut S| project(s).close())
+        .child(icon::times(11.0, ds::fg_secondary()))
 }
 
 /// The exchange-rate popover: `ItemQuickPrice` for one divine, then `0.1 … 0.9 div ⇒ N c`.
@@ -106,7 +274,7 @@ fn exchange_popover(check: &PriceCheck) -> El {
             row().key(format!("exchange-row-{tenth}")).pl(theme::rem(0.25)).child(
                 text(format!("{} div \u{21d2} {} c", number_to_string(divine), number_to_string(chaos)))
                     .key(format!("exchange-{tenth}"))
-                    .font(type_::BASE)
+                    .font(theme::text::BASE)
                     .color(theme::gray(900)),
             ),
         );
@@ -114,179 +282,76 @@ fn exchange_popover(check: &PriceCheck) -> El {
     // tippy's light theme: a white frame with four points of padding.
     row()
         .key("exchange-popover")
-        .padding(theme::rem(0.25))
-        .radius(theme::ROUNDED)
+        .padding(4.0)
+        .radius(ds::RADIUS_CONTROL)
         .fill(Color::WHITE)
+        .border(1.0, ds::border())
+        .border_layout()
+        .shadow(8.0, 24.0, theme::ds::card_shadow())
         .child(content)
         .anchored("titlebar-exchange", Side::Bottom, Align::Start, 4.0)
 }
 
-/// The part under the title bar: an error, or the item.
+/// The card under the header: the estimate band, then the filters, the results and the values.
 fn body<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
+    if check.item.is_err() {
+        return error_body(check);
+    }
     let mut body = col().key("price-check-body").w_full().grow(1.0).min_h(0.0);
-    match &check.item {
-        Err(ParseError::Rejected { key }) => {
-            // `t(item.error.name)` and `t(item.error.message)`: `item.parse_error` with
-            // `item.parse_error_help`, or `item.unknown` with `item.unknown_help`.
-            let name = i18n::t(key);
-            let help = i18n::t(&format!("{key}_help"));
-            body = body
-                .child(ui::error_box(&name, &help).mx(theme::rem(1.0)).mt(theme::rem(1.0)))
-                // `<pre class="bg-gray-900 rounded m-4 overflow-x-hidden p-2">`: the reference
-                // lays the lines out as they are, and a trailing newline adds no line.
-                .child(
-                    text(check.text.trim_end())
-                        .key("error-raw-text")
-                        .font(type_::SM)
-                        .by_line()
-                        .mx(theme::rem(1.0))
-                        .mb(theme::rem(1.0))
-                        .padding(theme::rem(0.5))
-                        .radius(theme::ROUNDED)
-                        .fill(theme::gray(900)),
-                );
-        }
-        Ok(item) => {
-            // `p-4 layout-column min-h-0`
-            let mut checked = col()
-                .key("checked-item")
-                .w_full()
-                .grow(1.0)
-                .padding(theme::rem(1.0))
-                .min_h(0.0)
-                .child(filter_name(check.item_filters(), project));
-            if let Some(trend) = trend(check, project) {
-                checked = checked.child(trend);
-            }
-            checked = checked.child(crate::poe1::price_check::filters::view(check, project));
-            checked =
-                checked.child(if check.do_search { listings(check, project) } else { search_row(check, project) });
-            if let Some(stack) = stack_value(check) {
-                checked = checked.child(stack);
-            }
-            if let Some(dust) = dust_value(item) {
-                checked = checked.child(dust);
-            }
-            body = body.child(checked);
-        }
+    if let Some(estimate) = estimate::<S>(check) {
+        body = body.child(estimate);
     }
-    body
-}
-
-/// `FilterName.vue`: the item name (or its category) on a dark bar, with the corruption state
-/// on the right and the two toggles both of them carry.
-fn filter_name<S: 'static>(filters: Option<&ItemFilters>, project: Project<S>) -> El {
-    let label = filters.map_or_else(|| NO_LABEL.to_owned(), name_label);
-    let active = filters.is_some_and(show_as_active);
-    let name = row()
-        .key("filter-name")
-        .grow(1.0)
-        .min_w(0.0)
-        .px(theme::rem(0.5))
-        .radius(theme::ROUNDED)
-        // `border-gray-500` while the exact search is the active one, `border-gray-900` (the
-        // bar's own colour) while the relaxed search is: the border only shows the difference.
-        .border(1.0, if active { theme::gray(500) } else { theme::gray(900) })
-        // A CSS border takes room in the box, so the 20 pt line inside makes the button 22 pt
-        // tall, as upstream's bordered `.px-2` button is.
-        .border_layout()
-        .center_y()
-        .focusable(true)
-        .role("button")
-        .on_press(move |s: &mut S| project(s).toggle_accuracy())
-        .child(text(label).key("filter-name-text").font(type_::SM).truncate());
-    let mut bar = row()
-        .key("filter-name-bar")
+    let Some(item) = check.item() else { return body };
+    // `p-4 layout-column min-h-0`
+    let mut checked = col()
+        .key("checked-item")
         .w_full()
-        .justify_between()
-        .fill(theme::gray(900))
-        .radius(theme::ROUNDED)
-        .mb(theme::rem(0.5))
-        .child(name);
-    if let Some(corrupted) = filters.and_then(|filters| filters.corrupted.as_ref()) {
-        let (label, color) = if !corrupted.value {
-            (i18n::t("item.not_corrupted"), theme::gray(600))
-        } else if corrupted.twice {
-            (i18n::t("item.twice_corrupted"), theme::red(500))
-        } else {
-            (i18n::t("item.corrupted"), theme::red(500))
-        };
-        bar = bar.child(
-            row()
-                .key("corrupted")
-                .px(theme::rem(0.5))
-                .center_y()
-                .focusable(true)
-                .role("button")
-                .on_press(move |s: &mut S| project(s).toggle_corrupted())
-                .child(text(label).key("corrupted-label").font(type_::SM).color(color)),
-        );
+        .grow(1.0)
+        .padding(16.0)
+        .min_h(0.0)
+        .child(crate::poe1::price_check::filters::view(check, project));
+    checked = checked.child(if check.do_search { listings(check, project) } else { search_row(check, project) });
+    if let Some(stack) = stack_value(check) {
+        checked = checked.child(stack);
     }
-    bar
+    if let Some(dust) = dust_value(item) {
+        checked = checked.child(dust);
+    }
+    body.child(checked)
 }
 
-/// `FilterName.vue`'s `label`: the active search's item name, else its base type, else
-/// `Category: <the trade site's name for the category>`.
-fn name_label(filters: &ItemFilters) -> String {
-    let active = active_search(filters);
-    if let Some(name) = &active.name {
-        return name.clone();
+/// The unknown-item card's body: the help line and the raw text in the design's mono block.
+fn error_body(check: &PriceCheck) -> El {
+    let help = match &check.item {
+        Err(ParseError::Rejected { key }) => i18n::t(&format!("{key}_help")),
+        _ => String::new(),
+    };
+    let mut body = col().key("price-check-body").w_full().grow(1.0).min_h(0.0).gap(12.0).px(16.0).py(14.0);
+    if !help.is_empty() {
+        body = body.child(text(help).key("error-message").font(ds::type_::BODY).color(ds::fg_secondary()));
     }
-    if let Some(base_type) = &active.base_type {
-        return base_type.clone();
-    }
-    if let Some(category) = &active.category {
-        let id = category_to_trade_id(category).unwrap_or_default().replace('.', "_");
-        return i18n::fmt("item_category.prop", &[&i18n::t(&format!("item_category.{id}"))]);
-    }
-    NO_LABEL.to_owned()
+    // `<pre class="bg-gray-900 rounded m-4 overflow-x-hidden p-2">`: the reference lays the
+    // lines out as they are, and a trailing newline adds no line.
+    body.child(
+        text(check.text.trim_end())
+            .key("error-raw-text")
+            .font(ds::type_::BODY.family(theme::FAMILY_SYSTEM_MONO).lh(17.0))
+            .by_line()
+            .padding(theme::rem(0.625))
+            .radius(8.0)
+            .fill(ds::control_fill())
+            .color(ds::fg_secondary()),
+    )
 }
 
-/// `FilterName.vue`'s `showAsActive`: the exact search is in use, and the name's border says so.
-fn show_as_active(filters: &ItemFilters) -> bool {
-    let active = active_search(filters);
-    if active.sub.as_ref().is_some_and(|sub| sub.disabled != Some(true)) {
-        return false;
-    }
-    filters.search_relaxed.as_ref().and_then(|relaxed| relaxed.disabled).unwrap_or(false)
-}
-
-/// The search `FilterName.vue` reads: the relaxed one unless it's disabled, else the exact one.
-fn active_search(filters: &ItemFilters) -> &SearchFilter {
-    match &filters.search_relaxed {
-        Some(relaxed) if relaxed.disabled != Some(true) => relaxed,
-        _ => &filters.search_exact,
-    }
-}
-
-/// `PriceTrend.vue`: the item's price from poe.ninja with the 7-day sparkline, or the
-/// fallback row that just names the item. `None` where the reference draws no row.
-fn trend<S: 'static>(check: &PriceCheck, _project: Project<S>) -> Option<El> {
+/// `PriceTrend.vue`: the item's poe.ninja estimate, its 7-day trend and sparkline. `None` when
+/// poe.ninja has no price for the item (the header already names it).
+fn estimate<S: 'static>(check: &PriceCheck) -> Option<El> {
     let item = check.item()?;
     let info = item.info();
+    let price = check.price_info()?;
     // `fraction`: `filters.stackSize != null`
     let fraction = check.item_filters().is_some_and(|filters| filters.stack_size.is_some());
-
-    let Some(price) = check.price_info() else {
-        // `showFallback`: a craftable item, a Mercenary Warrant and Viscera get no row.
-        let fallback = info.craftable.is_none() && info.ref_name != "Mercenary Warrant" && info.ref_name != "Viscera";
-        if !fallback {
-            return None;
-        }
-        let base = item.unique_base.as_ref().unwrap_or(info);
-        return Some(
-            row().key("trend").w_full().min_h(theme::rem(3.0)).pb(theme::rem(1.0)).items_center().child(
-                ui::QuickPrice::new("trend", None)
-                    .currency_text()
-                    .item_size(base.w, base.h)
-                    .item_img(Picture::cdn(info.icon.clone()))
-                    .build()
-                    .grow(1.0)
-                    .justify_center(),
-            ),
-        );
-    };
-
     // `item.info.refName === 'Divine Orb'` keeps its chaos price; anything else switches to
     // divines once it is worth one (`autoCurrency`).
     let currency = if info.ref_name == "Divine Orb" {
@@ -294,49 +359,81 @@ fn trend<S: 'static>(check: &PriceCheck, _project: Project<S>) -> Option<El> {
     } else {
         check.prices.prices().auto_currency(price.info.chaos)
     };
-    let mut quick =
-        ui::QuickPrice::new("trend", Some(currency)).fraction(fraction).item_img(Picture::cdn(info.icon.clone()));
-    quick = if is_valuable_basetype(item) {
+    let amount = display_rounding(currency.min, fraction);
+    let icon = if currency.currency == "div" { "divine.png" } else { "chaos.png" };
+    let mut per = row().key("trend-per").gap(4.0).items_center();
+    per = per.child(text("per").key("trend-per-label").font(ds::type_::BODY).color(ds::fg_secondary()));
+    per = if is_valuable_basetype(item) {
         // `<template #item><span class="text-gray-400">{{ t(':base_item') }}</span></template>`
-        quick.slot(
-            text(i18n::t("trade_result.base_item")).key("trend-base-item").font(type_::BASE).color(theme::gray(400)),
+        per.child(
+            text(i18n::t("trade_result.base_item"))
+                .key("trend-base-item")
+                .font(ds::type_::BODY)
+                .color(ds::fg_secondary()),
         )
     } else {
-        // `:item-base="item.uniqueBase ?? item.info"`
-        let base = item.unique_base.as_ref().unwrap_or(info);
-        quick.item_size(base.w, base.h)
+        per.child(text(item.name.clone()).key("trend-per-name").font(ds::type_::BODY).color(ds::fg_secondary()))
     };
 
-    let mut line = row()
+    let mut band = row()
         .key("trend")
         .w_full()
-        .min_h(theme::rem(3.0))
-        .pb(theme::rem(1.0))
+        .gap(14.0)
         .items_center()
-        .child(quick.build().grow(1.0).justify_center());
-    // The trend button keeps its natural width beside the centred price row.
+        .px(16.0)
+        .py(14.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], ds::divider())
+        .child(
+            col()
+                .key("trend-estimate")
+                .gap(4.0)
+                .child(text("poe.ninja estimate").key("trend-caption").font(ds::type_::CAPTION).color(ds::fg_muted()))
+                .child(
+                    row()
+                        .key("trend-price-row")
+                        .gap(6.0)
+                        .items_center()
+                        .child(text(amount).key("trend-price").font(ds::type_::HEADLINE).color(ds::fg()))
+                        .child(art::local(GameId::Poe1, icon, 26.0).key("trend-currency-icon"))
+                        .child(per),
+                ),
+        )
+        .child(spacer());
     if let Some(change) = delta_from_graph(&price.info.graph) {
-        line = line.child(trend_change::<S>(&change, &price.url));
+        band = band.child(trend_change::<S>(&change, &price.url)).child(sparkline(&change));
     }
-    Some(line)
+    Some(band)
 }
 
-/// `PriceTrend.vue`'s `trend-btn`: the forecast, the label and the sparkline. It opens
-/// the item's poe.ninja page.
+/// `PriceTrend.vue`'s `trend-btn`: the forecast over the `7 days` caption, opening the item's
+/// poe.ninja page.
 fn trend_change<S: 'static>(change: &TrendChange, url: &str) -> El {
+    let color = match change.forecast {
+        Forecast::Down => ds::red(),
+        Forecast::Up => ds::green(),
+        Forecast::Const => ds::fg_secondary(),
+    };
+    let mut value = row().key("trend-change-line").gap(2.0).items_center();
+    if change.forecast == Forecast::Const {
+        // `<span class="pr-1 text-gray-600 font-sans leading-none">±</span>`
+        value = value.child(text("\u{b1}").key("trend-change-sign").font(ds::type_::BODY).color(ds::fg_secondary()));
+    }
+    value = value.child(text(change.text.clone()).key("trend-change").font(ds::type_::BODY_MEDIUM).color(color));
+    let column = col().key("trend-change-text").items_end().gap(2.0).child(value).child(
+        text(i18n::t("trade_result.graph_7d")).key("trend-change-label").font(ds::type_::CAPTION).color(ds::fg_muted()),
+    );
     let unavailable = url.to_owned();
     let mut button = row()
         .key("trend-change-button")
+        .gap(10.0)
         .items_center()
-        .gap(theme::rem(0.5))
-        .my(-(theme::rem(0.125)))
-        .py(theme::rem(0.125))
-        .px(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .hover(theme::gray(700))
+        .radius(ds::RADIUS_CONTROL)
+        .padding(2.0)
+        .hover(ds::row_hover())
         .focusable(true)
         .role("button")
-        .label(format!("{} {}", change.text, i18n::t("trade_result.graph_7d")));
+        .label(format!("{} {}", change.text, i18n::t("trade_result.graph_7d")))
+        .child(column);
     if !unavailable.is_empty() {
         // `openNinja`: the item's poe.ninja page.
         button = button.on_press_tx(move |_s: &mut S, tx: &mut rune::Tx| {
@@ -345,44 +442,19 @@ fn trend_change<S: 'static>(change: &TrendChange, url: &str) -> El {
             }
         });
     }
-
-    let mut text_line = row().key("trend-change-line").items_center();
-    match change.forecast {
-        // `fa-angle-double-down pr-1 text-red-600`, `fa-angle-double-up pr-1 text-green-500`
-        Forecast::Down => {
-            text_line = text_line.child(icon::chevrons(theme::rem(0.875), false, theme::red(600)).mr(theme::rem(0.25)));
-        }
-        Forecast::Up => {
-            text_line =
-                text_line.child(icon::chevrons(theme::rem(0.875), true, theme::green(500)).mr(theme::rem(0.25)));
-        }
-        // `<span class="pr-1 text-gray-600 font-sans leading-none">±</span>`
-        Forecast::Const => {
-            text_line = text_line.child(
-                rune::rich("\u{b1}", vec![rune::Span::new(0, 2).mono().color(theme::gray(600))])
-                    .key("trend-change-sign")
-                    .font(theme::leading_none(type_::SM))
-                    .mr(theme::rem(0.25)),
-            );
-        }
-    }
-    text_line = text_line.child(text(change.text.clone()).key("trend-change").font(type_::BASE));
-
-    let column = col().key("trend-change-text").items_center().child(text_line).child(
-        text(i18n::t("trade_result.graph_7d"))
-            .key("trend-change-label")
-            .font(theme::leading_none(type_::XS))
-            .color(theme::gray(500)),
-    );
-
-    button.child(column).child(sparkline(change))
+    button
 }
 
-/// The 7-day graph: an area under a thin line, in the `w-12 h-8` box ApexCharts draws it
-/// in. The plot is the box's lower 16 points, as the reference's chart is.
+/// The 64×32 seven-day graph: a 1.5 pt line in the trend's colour, no area fill.
 fn sparkline(change: &TrendChange) -> El {
-    const W: f32 = 48.0;
-    const H: f32 = 16.0;
+    const W: f32 = 64.0;
+    const H: f32 = 24.0;
+    const TOP: f32 = 4.0;
+    let color = match change.forecast {
+        Forecast::Down => ds::red(),
+        Forecast::Up => ds::green(),
+        Forecast::Const => ds::fg_secondary(),
+    };
     let span = (change.draw_max - change.draw_min).max(f64::MIN_POSITIVE);
     let last = usize_to_f32(change.points.len().saturating_sub(1).max(1));
     let points: Vec<[f32; 2]> = change
@@ -390,22 +462,19 @@ fn sparkline(change: &TrendChange) -> El {
         .iter()
         .enumerate()
         .map(|(index, value)| {
-            [usize_to_f32(index) * W / last, f64_to_f32((change.draw_max - value) / span * f64::from(H))]
+            [usize_to_f32(index) * W / last, f64_to_f32((change.draw_max - value) / span * f64::from(H)) + TOP]
         })
         .collect();
-    let mut area = points.clone();
-    area.push([W, H]);
-    area.push([0.0, H]);
-    let shape = Shape::new().fill(area, theme::gray(700).alpha(0.85)).stroke(points, 1.0, theme::gray(500));
+    let shape = Shape::new().stroke(points, 1.5, color);
     col()
         .key("trend-sparkline")
-        .w(theme::rem(3.0))
-        .h(theme::rem(2.0))
+        .w(W)
+        .h(32.0)
         .justify_end()
-        .child(canvas(shape).key("trend-sparkline-chart").size(W, H))
+        .child(canvas(shape).key("trend-sparkline-chart").size(W, 32.0))
 }
 
-/// `TradeListing.vue` / `TradeBulk.vue`, and `OnlineFilter.vue`'s panel while open.
+/// `CheckedItem.vue`'s trade area: the table, and `OnlineFilter.vue`'s panel while open.
 fn listings<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     if check.item().is_none() {
         return el().key("trade-area");
@@ -413,8 +482,7 @@ fn listings<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     let api = check.trade.api(check);
     // The listing is the card's scrolling part: when the filters and the boxes below leave
     // it less height than its table needs, it shrinks (`.shrink()` + `.min_h(0)`) and the
-    // table scrolls inside it, instead of growing past the card's background
-    // (`CheckedItem.vue`'s `layout-column min-h-0` with `overflow-y-auto` inside).
+    // table scrolls inside it.
     let mut area = col().key("trade-area").w_full().shrink().min_h(0.0).child(trade::view(check, project));
     if check.online_open {
         area = area.child(trade::online::panel(check, api, project));
@@ -422,20 +490,29 @@ fn listings<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     area
 }
 
-/// `CheckedItem.vue`'s `!doSearch` row: the Search button, and the trade-site link.
+/// `CheckedItem.vue`'s `!doSearch` row: the Search button and the trade-site link.
 fn search_row<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     row()
         .key("search-row")
         .w_full()
+        .h(34.0)
         .items_center()
         .justify_between()
-        // `<div class="flex w-40">` around the button, which is at least `min-width: 5rem`.
         .child(
-            row().key("search-group").w(theme::rem(10.0)).child(
-                ui::button("search", "Search")
-                    .min_w(theme::rem(5.0))
+            row().key("search-group").child(
+                row()
+                    .key("search")
+                    .h(28.0)
+                    .px(12.0)
+                    .radius(ds::RADIUS_CONTROL)
+                    .fill(ds::control_fill())
+                    .hover(ds::row_hover())
+                    .items_center()
                     .focusable(true)
-                    .on_press(move |s: &mut S| project(s).start_search()),
+                    .role("button")
+                    .label("Search")
+                    .on_press(move |s: &mut S| project(s).start_search())
+                    .child(text("Search").key("search-label").font(ds::type_::BODY_MEDIUM).color(ds::fg())),
             ),
         )
         // `TradeLinks.vue`: the query URL until a search has an id.
@@ -462,14 +539,10 @@ fn stack_value(check: &PriceCheck) -> Option<El> {
         format!("{} {}", display_rounding(price.min, false), price.currency)
     };
 
-    // `<div class="flex text-gray-400 leading-none">`: a block in CSS, so each `w-1/2` half is
-    // half of the box. Rune's row is content-sized without `w_full`, which would shrink both
-    // halves to their text and pull the two readings together.
+    // Two half-width readings, each a `w-1/2` block in the reference.
     let half = |key: &str| row().key(key.to_owned()).w_frac(0.5).min_w(0.0).items_center();
-    // `<i class="fas fa-arrow-right text-gray-600 px-1 text-xs"></i>`, with a space on each
-    // side of it in the template: 4 pt around a 12 pt glyph, plus the text's own space. A
-    // margin, because `.px` would sit inside the icon's fixed 12 pt box.
-    let arrow = || icon::arrow_right(theme::rem(0.75), theme::rem(0.75), theme::gray(600)).mx(theme::rem(0.5));
+    // A space's width on each side of the arrow, as the template's `px-1` and spaces give.
+    let arrow = || icon::arrow_right(12.0, 12.0, ds::fg_muted()).mx(8.0);
     let left = half("stack-value-have")
         .child(muted(i18n::t("trade_result.you_have")))
         .child(muted_times())
@@ -480,7 +553,7 @@ fn stack_value(check: &PriceCheck) -> Option<El> {
     if let Some(max) = item.stack_size.as_ref().and_then(|stack| stack.max) {
         value = value.child(
             half("stack-value-stack")
-                .pl(theme::rem(0.5))
+                .pl(8.0)
                 .child(muted(i18n::t("trade_result.stack")))
                 .child(muted_times())
                 .child(muted(format!(" {}", number_to_string(max))).key("stack-value-stack-amount"))
@@ -489,54 +562,108 @@ fn stack_value(check: &PriceCheck) -> Option<El> {
         );
     }
 
-    Some(dashed_box("stack-value").child(value))
+    Some(stat_box("stack-value").child(value))
 }
 
-/// `p-2 border-dashed border border-gray-600 rounded mt-2 text-gray-400 leading-none`.
-fn dashed_box(key: &str) -> El {
-    row()
-        .key(key.to_owned())
-        .w_full()
-        .mt(theme::rem(0.5))
-        .padding(theme::rem(0.5))
-        .radius(theme::ROUNDED)
-        .border(1.0, theme::gray(600))
-        .border_dash(4.0, 4.0)
-        .border_layout()
+/// A muted strip under the results: the design's control fill and 8 pt radius.
+fn stat_box(key: &str) -> El {
+    row().key(key.to_owned()).w_full().mt(8.0).padding(8.0).radius(8.0).fill(ds::control_fill())
 }
 
-/// A `text-gray-400 leading-none` run inside an expected-value box.
+/// A secondary run inside a stat box.
 fn muted(label: impl Into<String>) -> El {
-    text(label).font(theme::leading_none(type_::SM)).color(theme::gray(400))
+    text(label).font(ds::type_::BODY).color(ds::fg_secondary())
 }
 
 /// `<span class="font-sans">×</span>`, with the space the template puts before it.
 fn muted_times() -> El {
-    rich(" \u{d7}", vec![rune::Span::new(0, 3).mono().color(theme::gray(400))]).font(theme::leading_none(type_::SM))
+    text(" \u{d7}").font(ds::type_::BODY).color(ds::fg_secondary())
 }
 
 /// `DustValue.vue`: `Disenchanting → 36,225 × dust` for an item with a dust value.
 fn dust_value(item: &Item) -> Option<El> {
     let dust = item.dust_equivalent?;
     Some(
-        dashed_box("dust-value")
+        stat_box("dust-value")
             .items_center()
             .child(muted(i18n::t("item.disenchanting")))
-            .child(icon::arrow_right(theme::rem(0.75), theme::rem(0.75), theme::gray(600)).px(theme::rem(0.25)))
+            .child(icon::arrow_right(12.0, 12.0, ds::fg_muted()).px(4.0))
             .child(muted(grouped(dust)).key("dust-value-amount"))
             .child(muted_times())
             // `<img class="w-5 -my-5 inline-block" src="/images/dust.png">`: the dust icon,
             // pulled out of the line.
-            .child(
-                art::local(wraex_core::GameId::Poe1, "dust.png", theme::rem(1.25))
-                    .my(-(theme::rem(1.25)))
-                    .key("dust-value-icon"),
-            ),
+            .child(art::local(GameId::Poe1, "dust.png", 20.0).my(-20.0).key("dust-value-icon")),
     )
 }
 
+/// The footer's key hints and its status on the left (`docs/design/screens/00-price-check-bulk.html`).
+fn footer_bar<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
+    if check.item.is_err() {
+        let left = check
+            .status()
+            .map(|status| text(status).key("price-check-status").font(ds::type_::BODY).color(ds::fg_secondary()));
+        return footer(
+            "price-check-footer",
+            left,
+            vec![
+                Hint::tx("error-copy", "Copy item text", "Ctrl C", false, move |s: &mut S, tx: &mut rune::Tx| {
+                    project(s).copy_item_text(tx);
+                }),
+                Hint::new("error-reload", "Reload trade data", "\u{21b5}", true, move |s: &mut S| {
+                    project(s).reload_prices();
+                }),
+            ],
+        );
+    }
+    if check.do_search && check.trade.error.is_some() {
+        let left = check
+            .retry_label()
+            .map(|label| text(label).key("error-retry-label").font(ds::type_::BODY).color(ds::fg_secondary()));
+        return footer(
+            "price-check-footer",
+            left,
+            vec![
+                Hint::tx("error-browser", "Open in browser", "\u{21b5}", true, move |s: &mut S, tx: &mut rune::Tx| {
+                    project(s).open_in_browser(tx);
+                }),
+                Hint::new("error-retry", "Retry", "Ctrl R", false, move |s: &mut S| {
+                    project(s).retry();
+                }),
+            ],
+        );
+    }
+    let left = check.status().map_or_else(
+        || {
+            stack_size(check).map(|size| {
+                text(format!("Stack size {}", number_to_string(size)))
+                    .key("price-check-stack-size")
+                    .font(ds::type_::BODY)
+                    .color(ds::fg_secondary())
+            })
+        },
+        |status| Some(text(status).key("price-check-status").font(ds::type_::BODY).color(ds::fg_secondary())),
+    );
+    footer(
+        "price-check-footer",
+        left,
+        vec![
+            Hint::tx("price-check-copy", "Copy whisper", "\u{21b5}", true, move |s: &mut S, tx: &mut rune::Tx| {
+                project(s).copy_whisper(tx);
+            }),
+            Hint::new("price-check-actions", "Actions", "Ctrl K", false, move |s: &mut S| {
+                project(s).open_actions();
+            }),
+        ],
+    )
+}
+
+/// The stack the item text carries (`Stack Size: 3/20`), for the bulk footer.
+fn stack_size(check: &PriceCheck) -> Option<f64> {
+    check.item().and_then(|item| item.stack_size.as_ref()).map(|stack| stack.value)
+}
+
 /// `Number#toLocaleString()`'s grouping for a whole number ("36,225").
-fn grouped(value: f64) -> String {
+pub(crate) fn grouped(value: f64) -> String {
     let negative = value < 0.0;
     let text = number_to_string(value.abs().trunc());
     let (whole, fraction) = text.split_once('.').unwrap_or((text.as_str(), ""));
