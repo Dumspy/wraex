@@ -323,7 +323,6 @@ fn hidden_widgets_are_not_drawn() {
 /// top. Its box takes the clicks — below the window too — so a click anywhere inside it never
 /// reaches the overlay's background layer (the bug where the settings closed on its first click).
 #[test]
-#[expect(clippy::float_cmp_const, reason = "the drawn rect is exactly the window size it was laid out at")]
 fn the_settings_window_covers_the_overlay_and_takes_its_clicks() {
     let mut app = overlay_app();
     app.settings = Some(crate::settings::Settings::scene(GameId::Poe1, Page::Hotkeys));
@@ -334,11 +333,11 @@ fn the_settings_window_covers_the_overlay_and_takes_its_clicks() {
 
     assert_eq!(
         rect_of(&runtime, "settings-window"),
-        [400.0, 0.0, crate::settings::WIDTH, crate::settings::HEIGHT],
-        "centred horizontally, at the top of the game"
+        [(size.0 - 900.0) * 0.5, (size.1 - 600.0) * 0.5, 900.0, 600.0],
+        "the design's card, centred over the game"
     );
     assert!(runtime.find("settings-menu-hotkeys").is_some(), "the pages are drawn");
-    assert!(runtime.find("titlebar-close").is_some(), "the title bar's close is there");
+    assert!(runtime.find("settings-footer").is_some(), "the card's footer is there");
     // Below the window, still inside the settings widget's root: the widget's own box.
     let picked = runtime.element_at(100.0, 1000.0).and_then(|picked| picked.key().map(str::to_owned));
     assert_ne!(picked.as_deref(), Some("overlay-background"), "a click inside the settings window is the widget's");

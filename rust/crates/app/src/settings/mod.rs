@@ -45,9 +45,10 @@ use wraex_core::updates::UpdateInfo;
 
 use crate::trade::Mode;
 
-/// The settings window's maximum size: `.window`'s `max-width: 50rem; max-height: 38rem`.
-pub const WIDTH: f32 = 50.0 * crate::theme::REM;
-pub const HEIGHT: f32 = 38.0 * crate::theme::REM;
+/// The settings window's size: the design's 920×620 frame, with a 900×600 card inside it
+/// (`docs/design/screens/05-settings-general.html`).
+pub const WIDTH: f32 = 920.0;
+pub const HEIGHT: f32 = 620.0;
 
 /// How a view reaches the settings state: Rune runs a handler with the app's state (`&mut S`),
 /// so a window that isn't the whole app is rendered with the projection that finds it.
@@ -85,14 +86,20 @@ impl Page {
         Self::About,
     ];
 
-    /// The menu's groups: a separator goes under each group (`flatJoin`).
-    pub const MENU: [&'static [Self]; 5] = [
+    /// The menu's groups: a divider goes under each group, and League mechanics has the
+    /// design's muted heading. The mock's Delve item has no page of its own in the port (its
+    /// hotkey lives on Hotkeys), so the heading's group holds Ultimatum alone.
+    pub const MENU: [&'static [Self]; 6] = [
         &[Self::Hotkeys, Self::Chat],
         &[Self::General],
-        &[Self::PriceCheck, Self::Maps, Self::Ultimatum, Self::ItemCheck],
+        &[Self::PriceCheck, Self::Maps, Self::ItemCheck],
+        &[Self::Ultimatum],
         &[Self::Leveling],
         &[Self::Debug, Self::About],
     ];
+
+    /// The muted heading above each [`Page::MENU`] group, where the design gives one.
+    pub const MENU_HEADINGS: [Option<&'static str>; 6] = [None, None, None, Some("League mechanics"), None, None];
 
     /// Whether the game has this page: APT has no leveling widget, so its settings window has
     /// no Leveling page either, and Ultimatum is PoE1's.

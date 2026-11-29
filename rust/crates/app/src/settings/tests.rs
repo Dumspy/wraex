@@ -104,7 +104,9 @@ fn every_settings_page_shows_its_labels() {
                 })
                 .count();
             assert_eq!(menu, Page::for_game(game).count(), "{game:?}/{page:?}: menu entries");
-            assert!(runtime.find("titlebar-title").is_some(), "{game:?}/{page:?}: title bar");
+            assert!(runtime.find("settings-window").is_some(), "{game:?}/{page:?}: the card");
+            assert!(runtime.find("settings-page-title").is_some(), "{game:?}/{page:?}: page title");
+            assert!(runtime.find("titlebar").is_none(), "{game:?}/{page:?}: no title bar");
             assert!(runtime.find("settings-save").is_some(), "{game:?}/{page:?}: Save");
             assert!(runtime.find("settings-cancel").is_some(), "{game:?}/{page:?}: Cancel");
         }
@@ -118,21 +120,23 @@ fn every_settings_page_shows_its_labels() {
         assert!(general.find("general-font-size-input").is_some(), "{game:?}: font size field");
 
         let hotkeys = scene(game, Page::Hotkeys);
-        assert!(has_text(&hotkeys, "You can clear hotkey"), "{game:?}: hotkeys banner");
+        assert!(has_text(&hotkeys, "Backspace clears a hotkey"), "{game:?}: hotkeys hint");
         assert!(has_text(&hotkeys, "Auto-hide Mode"), "{game:?}: price check hotkey row");
         assert!(hotkeys.find("hotkeys-overlay-input").is_some(), "{game:?}: overlay key field");
         assert_eq!(text_of(&hotkeys, "hotkeys-price-check-ctrl-label").as_deref(), Some("Ctrl"));
         // Wraex's own bar: a row of its own, with the default hotkey from `fill_defaults`.
         assert!(has_text(&hotkeys, "Quick math"), "{game:?}: quick-math row");
+        let keys: Vec<String> =
+            (0..2).filter_map(|index| text_of(&hotkeys, &format!("hotkeys-quick-math-input-key-{index}"))).collect();
         assert_eq!(
-            text_of(&hotkeys, "hotkeys-quick-math-input-value").as_deref(),
-            Some(crate::quick_math::DEFAULT_KEY),
+            keys,
+            crate::quick_math::DEFAULT_KEY.split(" + ").collect::<Vec<_>>(),
             "{game:?}: the bar's default hotkey"
         );
         assert!(has_text(&hotkeys, "Stash tab scrolling"), "{game:?}: stash scroll");
 
         let chat = scene(game, Page::Chat);
-        assert!(has_text(&chat, "press Enter"), "{game:?}: chat send toggle");
+        assert!(has_text(&chat, "Send command"), "{game:?}: chat send toggle");
         assert!(chat.find("chat-add").is_some(), "{game:?}: Add command");
         assert!(chat.find("chat-command-0").is_some(), "{game:?}: first command");
 
@@ -233,7 +237,9 @@ fn recording_a_hotkey_produces_upstreams_string() {
     let settings = runtime.state.settings.as_ref().unwrap();
     assert_eq!(settings.string(Field::Root("overlayKey")), "Ctrl + Alt + D");
     assert!(settings.recording.is_none(), "one release ends the capture");
-    assert_eq!(text_of(&runtime, "hotkeys-overlay-input-value").as_deref(), Some("Ctrl + Alt + D"));
+    let keys: Vec<String> =
+        (0..3).filter_map(|index| text_of(&runtime, &format!("hotkeys-overlay-input-key-{index}"))).collect();
+    assert_eq!(keys, ["Ctrl", "Alt", "D"], "one keycap per key");
 
     // Backspace clears a field that isn't required.
     click(&mut runtime, "hotkeys-delve-grid-input");
@@ -276,7 +282,9 @@ fn recording_the_quick_math_hotkey_writes_its_root_key() {
     );
     let settings = runtime.state.settings.as_ref().unwrap();
     assert_eq!(settings.string(Field::Root(key)), "Ctrl + Q");
-    assert_eq!(text_of(&runtime, "hotkeys-quick-math-input-value").as_deref(), Some("Ctrl + Q"));
+    let keys: Vec<String> =
+        (0..2).filter_map(|index| text_of(&runtime, &format!("hotkeys-quick-math-input-key-{index}"))).collect();
+    assert_eq!(keys, ["Ctrl", "Q"], "one keycap per key");
 
     // Backspace clears it (the field is not required): `null` means no hotkey.
     click(&mut runtime, "hotkeys-quick-math-input");
@@ -510,35 +518,100 @@ fn save_through_the_window_writes_the_working_copy() {
     drop(std::fs::remove_file(store.path()));
 }
 
-/// `settings-patrons`: upstream's sidebar is as wide as its "Support development on" block;
-/// the port draws the thank-you box in its place, and it must stay inside the menu column
-/// (the box used to size itself to the label and spill over the page).
+/// The sidebar: the design's nav groups, with a divider between them and the muted heading
+/// above League mechanics.
 #[test]
-fn the_thank_you_box_fits_the_menu_column() {
+fn the_sidebar_groups_the_pages_like_the_mock() {
     let runtime = scene(GameId::Poe1, Page::Hotkeys);
     let elements = runtime.elements();
     let find = |key: &str| {
         elements.iter().find(|element| element.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no `{key}`"))
     };
+    let card = find("settings-window");
     let menu = find("settings-menu");
-    let box_ = find("settings-thank-you");
-    let label = find("settings-thank-you-label");
-    assert!(box_.rect[0] >= menu.rect[0], "{:?} starts inside {:?}", box_.rect, menu.rect);
+    assert_eq!(menu.rect[2].to_bits(), 216.0_f32.to_bits(), "the design's 216 pt sidebar");
     assert!(
-        box_.rect[0] + box_.rect[2] <= menu.rect[0] + menu.rect[2] + 0.5,
-        "the box ends at {} but the menu at {}",
-        box_.rect[0] + box_.rect[2],
-        menu.rect[0] + menu.rect[2]
+        menu.rect[0] >= card.rect[0] && menu.rect[0] - card.rect[0] <= 1.0,
+        "the sidebar starts at the card's left"
     );
-    // The label wraps inside the box rather than drawing past it.
-    assert!(label.rect[2] <= box_.rect[2] + 0.5, "{:?} vs {:?}", label.rect, box_.rect);
-    assert!(label.rect[1] + label.rect[3] <= box_.rect[1] + box_.rect[3] + 0.5);
-    assert!(label.rect[3] > theme::text::SM.line_px(), "the long label wraps onto a second line");
+    let footer = find("settings-footer");
+    assert!(menu.rect[1] + menu.rect[3] <= footer.rect[1] + 0.5, "the sidebar ends at the footer");
+
+    // Every page in the game's list has a nav row, and the selected one carries the row fill.
+    for page in Page::for_game(GameId::Poe1) {
+        assert!(find(&format!("settings-menu-{}", page.slug())).rect[2] > 0.0);
+    }
+    assert!(
+        elements.iter().any(|element| element.key.as_deref() == Some("settings-menu-heading-3")),
+        "League mechanics"
+    );
+    assert!(find("settings-quit").rect[2] > 0.0, "Quit Wraex stays at the bottom");
 }
 
-/// The about page's "Check now" hands the request to a worker: the press shows upstream's
-/// checking state at once (no blocking HTTPS call), the page draws it, and the answer lands
-/// through [`Settings::poll`].
+/// The footer's status follows the working copy: no changes at rest, `Unsaved changes` after a
+/// switch, and the next Save clears it.
+#[test]
+fn the_footer_reports_unsaved_changes() {
+    let mut runtime = scene(GameId::Poe1, Page::General);
+    assert!(runtime.find("settings-status").is_none(), "a fresh window has nothing to report");
+    click(&mut runtime, "general-restore-clipboard");
+    assert_eq!(text_of(&runtime, "settings-status").as_deref(), Some("Unsaved changes"));
+    click(&mut runtime, "settings-save");
+    assert!(!runtime.state.settings.as_ref().unwrap().open, "Save closes the window");
+}
+
+/// Escape closes the window the way the close button does; Ctrl S writes the working copy.
+#[test]
+fn escape_cancels_and_ctrl_s_saves() {
+    let mut runtime = scene(GameId::Poe1, Page::General);
+    click(&mut runtime, "general-restore-clipboard");
+    runtime.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    let settings = runtime.state.settings.as_ref().expect("the window");
+    assert!(!settings.open, "Escape closes the settings window");
+    assert!(settings.saved["restoreClipboard"] == serde_json::Value::Bool(false), "nothing was saved");
+
+    let mut runtime = scene(GameId::Poe1, Page::General);
+    click(&mut runtime, "general-restore-clipboard");
+    runtime.key(rune::KeyEvent {
+        key: rune::Key::Command('s'),
+        mods: rune::Mods { cmd: true, ctrl: true, ..rune::Mods::default() },
+    });
+    runtime.frame(1.0 / 60.0);
+    let settings = runtime.state.settings.as_ref().expect("the window");
+    assert!(!settings.open, "Ctrl S saves and closes");
+    assert_eq!(settings.saved["restoreClipboard"], serde_json::Value::Bool(true));
+}
+
+/// About's footer hint is a real key too: Enter installs a downloaded update.
+#[test]
+fn enter_installs_a_ready_update() {
+    let mut app = App::settings_scene(GameId::Poe1, Page::About);
+    app.settings.as_mut().expect("the window").update = UpdateInfo::UpdateDownloaded { version: "0.2.0".to_owned() };
+    let mut runtime = runtime(app);
+    release(&mut runtime, rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    let settings = runtime.state.settings.as_ref().expect("the window");
+    assert!(settings.requests.install, "Enter asks the shell to install");
+    assert!(settings.open, "a scene cannot quit");
+}
+
+/// A file path opens the native picker and takes the chosen path into the config.
+#[test]
+fn choosing_a_log_file_writes_its_path() {
+    let mut runtime = page_runtime(App::settings_scene(GameId::Poe1, Page::General));
+    click(&mut runtime, "general-client-log-choose");
+    let (kind, _) = runtime.file_dialog().expect("the press opens a dialog");
+    assert_eq!(kind, rune::FileDialogKind::Open);
+    runtime.resolve_file_dialog(Some(std::path::PathBuf::from("/games/Client.txt"))).expect("the dialog is open");
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(
+        runtime.state.settings.as_ref().unwrap().string(Field::Root("clientLog")),
+        "/games/Client.txt",
+        "the picked path is the working copy's"
+    );
+    assert_eq!(text_of(&runtime, "general-client-log-value").as_deref(), Some("/games/Client.txt"));
+}
+
 #[test]
 fn a_config_without_the_quick_math_key_gets_its_default() {
     for game in [GameId::Poe1, GameId::Poe2] {

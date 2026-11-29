@@ -69,3 +69,13 @@ re-check each entry: drop the workaround if the bug is gone.
   `q` the same way — and falls back to the bare search/exchange page when the encoded link would
   exceed the limit (`MAX_LINK_LEN`). A refusal is logged with `wraex_platform::log!` instead of
   dropped (`rust/crates/core/src/trade/site_link.rs`, `rust/crates/app/src/poe{1,2}/price_check/trade/`).
+
+## No baseline alignment in a flex row
+
+- **Seen:** the settings pages put a 16/600 page title beside a 13 pt muted hint
+  (`docs/design/screens/06-settings-hotkeys.html`, `align-items: baseline`), so the two texts
+  share a baseline.
+- **Cause:** Rune's `El` has `items_center`/`items_start`/`items_end` but no baseline alignment
+  for a row.
+- **Workaround:** the title row centres its items (`rust/crates/app/src/settings/window.rs`); the
+  two sizes' 22 pt and 18 pt lines centre closely enough that the difference is one point.

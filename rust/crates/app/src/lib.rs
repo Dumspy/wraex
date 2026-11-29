@@ -1282,13 +1282,11 @@ mod tests {
         for (slug, _) in SCENES {
             let runtime = runtime(slug);
             if slug.starts_with("settings-") {
-                let title = if slug.starts_with("settings-poe2-") {
-                    "Settings - Exiled Exchange 2"
-                } else {
-                    "Settings - Awakened PoE Trade"
-                };
-                assert_eq!(text_of(&runtime, "titlebar-title").as_deref(), Some(title), "{slug}");
-                assert!(runtime.find("titlebar-close").is_some(), "{slug}: close button");
+                // The design's settings window is one card with its own sidebar, not a
+                // title-bar window.
+                assert!(runtime.find("titlebar").is_none(), "{slug}: no title bar");
+                assert!(runtime.find("settings-window").is_some(), "{slug}: the card");
+                assert_eq!(text_of(&runtime, "settings-menu-title-text").as_deref(), Some("Settings"), "{slug}");
             } else if is_item_check_scene(slug) {
                 // `WidgetItemCheck.vue` is an overlay card: upstream's overlay draws no title bar
                 // over it either (its hover actions panel is not ported).
@@ -1314,8 +1312,8 @@ mod tests {
     /// settings-…` needs no `--size`; a price-check scene keeps the price-check window's.
     #[test]
     fn a_settings_scene_is_as_large_as_the_settings_window() {
-        assert_eq!(settings::WIDTH.to_bits(), 800.0_f32.to_bits(), "`max-width: 50rem`");
-        assert_eq!(settings::HEIGHT.to_bits(), 608.0_f32.to_bits(), "`max-height: 38rem`");
+        assert_eq!(settings::WIDTH.to_bits(), 920.0_f32.to_bits(), "the design's window width");
+        assert_eq!(settings::HEIGHT.to_bits(), 620.0_f32.to_bits(), "the design's window height");
         assert_eq!(scene_size(Some("settings-poe1-hotkeys")), (settings::WIDTH, settings::HEIGHT));
         assert_eq!(scene_size(Some("settings-poe2-about")), (settings::WIDTH, settings::HEIGHT));
         assert_eq!(scene_size(Some("settings-poe1-about-ready")), (settings::WIDTH, settings::HEIGHT));
@@ -1327,11 +1325,12 @@ mod tests {
         let runtime = runtime("settings-poe1-hotkeys");
         let elements = runtime.elements();
         let window = element(&elements, "settings-window").expect("the settings window");
-        assert_eq!([window.rect[0], window.rect[1]], [0.0, 0.0]);
         assert_eq!(
             [window.rect[2].to_bits(), window.rect[3].to_bits()],
-            [settings::WIDTH.to_bits(), settings::HEIGHT.to_bits()]
+            [900.0_f32.to_bits(), 600.0_f32.to_bits()],
+            "the design's card inside the 920×620 window"
         );
+        assert_eq!([window.rect[0], window.rect[1]], [10.0, 10.0], "centred in the backdrop");
     }
 
     /// `settings-poe1-about-ready`: the About page draws the downloaded state, and its
@@ -1339,10 +1338,10 @@ mod tests {
     #[test]
     fn the_about_page_offers_a_ready_update() {
         let mut runtime = runtime("settings-poe1-about-ready");
-        assert_eq!(text_of(&runtime, "about-update-name").as_deref(), Some("Update available: 0.2.0"));
+        assert_eq!(text_of(&runtime, "about-update-name").as_deref(), Some("Update ready: 0.2.0"));
         assert_eq!(
             text_of(&runtime, "about-update-state").as_deref(),
-            Some("It will be installed automatically on exit")
+            Some("It installs automatically when you quit.")
         );
         assert_eq!(text_of(&runtime, "about-install-label").as_deref(), Some("Install now"));
 
