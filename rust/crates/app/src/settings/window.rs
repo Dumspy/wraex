@@ -1,129 +1,167 @@
-//! `SettingsWindow.vue`: the window's frame — title bar, menu, the selected page and the
-//! Save/Cancel footer.
+//! The settings window's frame (`docs/design/screens/05-settings-general.html`): one card
+//! holding the sidebar, the selected page and the Save/Cancel footer.
+//!
+//! Save and Cancel are real keys as well as footer buttons: Escape closes the window the way
+//! the close button does (a live shell re-reads the file it saved last), and Ctrl S writes the
+//! working copy through [`Settings::save`]. A hotkey that is capturing keys hears Escape first,
+//! so it records it as a hotkey instead of closing the window.
 
-use rune::{Color, Cx, El, KeyEvent, col, el, row, text};
+use rune::tok::TextStyle;
+use rune::{Cx, El, Key, KeyEvent, col, el, row, text};
+use wraex_core::GameId;
+use wraex_core::updates::UpdateInfo;
 
 use crate::settings::hotkey;
+use crate::settings::pages::about;
 use crate::settings::{Page, Project, Settings, t};
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::trade::Mode;
-use crate::ui;
+use crate::ui::ds::{Hint, card, footer, list_row};
 
-/// The settings window: `#settings-window`, its menu and the page under it.
+/// The sidebar's width (`216`, docs/design).
+const SIDEBAR: f32 = 216.0;
+
+/// A nav item's height (`30`).
+const NAV_ROW: f32 = 30.0;
+
+/// The nav's own title: `14/600`.
+const TITLE: TextStyle = TextStyle::new(14.0, 600.0).lh(18.0).features("'tnum' 1");
+
+/// A page's title: `16/600`.
+const PAGE_TITLE: TextStyle = TextStyle::new(16.0, 600.0).lh(22.0).features("'tnum' 1");
+
+/// The settings window: the card's sidebar, the page under it and the footer.
 pub fn view<S: 'static>(settings: &Settings, cx: &mut Cx<S>, project: Project<S>) -> El {
     if !settings.open {
         return el().key("settings");
     }
-    // `.text-gray-100` inside the content column.
-    cx.foreground(theme::gray(100));
+    cx.foreground(ds::fg());
 
-    let title_bar =
-        ui::title_bar(t(settings.game, "settings.title")).on_close(move |s: &mut S| project(s).cancel()).build();
-
-    let window = col()
-        .key("settings-window")
+    let body = row()
+        .key("settings-body")
         .w_full()
-        .max_w(crate::settings::WIDTH)
-        .h(theme::rem(38.0))
-        .fill(theme::gray(800))
+        .grow(1.0)
         .min_h(0.0)
-        .child(title_bar)
-        .child(
-            row()
-                .key("settings-body")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(menu(settings, project))
-                .child(content(settings, project)),
-        );
+        .child(menu(settings, project))
+        .child(content(settings, project));
 
-    // `SettingsWindow.vue` is the widget: its root only holds the window (upstream has the
-    // patrons' blocks above it, which the port does not draw), so it has no background of its
-    // own and must not paint over the game — the overlay draws it as a card covering the game.
+    let frame = card("settings-window")
+        .w(crate::settings::WIDTH - 20.0)
+        .h(crate::settings::HEIGHT - 20.0)
+        .child(body)
+        .child(footer_bar(settings, project));
+
+    // The window's own keys: Escape closes, Ctrl S saves, and About's Enter installs. They sit
+    // on the scene's root, so they work with nothing focused as well as from a control; a field
+    // that is recording a hotkey keeps Escape, which the release recorder hears instead.
     col()
         .key("settings")
         .w_full()
         .h_full()
-        .items_center()
-        .child(window)
-        // The recorder: a release anywhere while a field is armed writes the hotkey
-        // (`HotkeyInput.vue` listens on its own input; the root hears every release, which also
-        // covers Tab).
-        .on_key_up(move |s: &mut S, event: &KeyEvent, tx: &mut rune::Tx| {
-            hotkey::record(project(s), event, tx.physical_key())
+        .center()
+        .fill(ds::backdrop())
+        .on_key(move |s: &mut S, event: &KeyEvent, _tx: &mut rune::Tx| {
+            let settings = project(s);
+            if settings.recording.is_some() {
+                return false;
+            }
+            if event.key == Key::Escape {
+                settings.cancel();
+                return true;
+            }
+            if event.key == Key::Enter
+                && settings.page == Page::About
+                && matches!(settings.update, UpdateInfo::UpdateDownloaded { .. })
+            {
+                about::request_install(settings);
+                return true;
+            }
+            if event.is_command('s')
+                || ((event.mods.ctrl || event.mods.cmd)
+                    && matches!(&event.key, Key::Text(text) if text.eq_ignore_ascii_case("s")))
+            {
+                if let Err(error) = settings.save() {
+                    settings.save_error = Some(format!("Save failed: {error}"));
+                }
+                return true;
+            }
+            false
         })
+        .on_key_up(move |s: &mut S, event: &KeyEvent, tx: &mut rune::Tx| {
+            // A hotkey that is capturing keys hears the release, Escape included.
+            if hotkey::record(project(s), event, tx.physical_key()) {
+                return true;
+            }
+            // About's hint names ↵; a release reaches the root even with nothing focused.
+            let settings = project(s);
+            if event.key == Key::Enter
+                && settings.page == Page::About
+                && matches!(settings.update, UpdateInfo::UpdateDownloaded { .. })
+            {
+                about::request_install(settings);
+                return true;
+            }
+            false
+        })
+        .child(frame)
 }
 
-/// The menu column: `pl-2 pt-2 bg-gray-900`, one button per page. Upstream's column has
-/// `min-width: 10rem` but grows to its widest child (the support block's "Support
-/// development on", 11.25 rem); Wraex draws no support block, so the width is fixed there to
-/// keep the content column where the reference puts it.
+/// The sidebar: the title, the page groups with their dividers and the Quit row.
 fn menu<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     let mut column = col()
         .key("settings-menu")
-        .w(theme::rem(11.25))
-        .fill(theme::gray(900))
-        .pl(theme::rem(0.5))
-        .pt(theme::rem(0.5))
-        .gap(theme::rem(0.25));
+        .w(SIDEBAR)
+        .h_full()
+        .fill(ds::footer())
+        .border_sides([0.0, 1.0, 0.0, 0.0], ds::divider())
+        .border_layout()
+        .px(8.0)
+        .py(12.0)
+        .gap(2.0);
 
-    // `menuByType`'s groups with the pages this game has: APT has no Leveling page.
-    let groups: Vec<Vec<Page>> = Page::MENU
-        .iter()
-        .map(|pages| pages.iter().copied().filter(|page| page.applies_to(settings.game)).collect())
-        .filter(|pages: &Vec<Page>| !pages.is_empty())
-        .collect();
-    for (group, pages) in groups.iter().enumerate() {
-        for page in pages.iter().copied() {
-            let active = settings.page == page;
-            let label = t(settings.game, page.title_key());
+    column = column.child(
+        row()
+            .key("settings-menu-title")
+            .w_full()
+            .px(10.0)
+            .pt(4.0)
+            .pb(10.0)
+            .child(text("Settings").key("settings-menu-title-text").font(TITLE).color(ds::fg())),
+    );
+
+    let groups = menu_groups(settings.game);
+    for (group, (heading, pages)) in groups.into_iter().enumerate() {
+        if group > 0 {
             column = column.child(
-                row()
-                    .key(format!("settings-menu-{}", page.slug()))
-                    .w_full()
-                    .padding(theme::rem(0.5))
-                    .corners([theme::ROUNDED, 0.0, 0.0, theme::ROUNDED])
-                    .fill(if active { theme::gray(800) } else { Color::TRANSPARENT })
-                    .hover(theme::gray(800))
-                    .items_center()
-                    .focusable(true)
-                    .role("button")
-                    .a11y_value(if active { "selected" } else { "not selected" })
-                    .label(label.clone())
-                    .on_press(move |s: &mut S| project(s).open_page(page))
-                    .child(
-                        text(label)
-                            .key(format!("settings-menu-{}-label", page.slug()))
-                            .font(theme::leading_none(type_::SM))
-                            .color(if active { theme::gray(400) } else { theme::gray(600) })
-                            .truncate(),
-                    ),
+                row().key(format!("settings-menu-separator-{group}")).h(1.0).mx(10.0).my(6.0).fill(ds::divider()),
             );
         }
-        if group.saturating_add(1) < groups.len() {
-            // `<div class="border-b mx-2 border-gray-800" />`
+        if let Some(heading) = heading {
             column = column.child(
-                row().key(format!("settings-menu-separator-{group}")).h(1.0).mx(theme::rem(0.5)).fill(theme::gray(800)),
+                row()
+                    .key(format!("settings-menu-heading-{group}"))
+                    .w_full()
+                    .px(10.0)
+                    .pt(4.0)
+                    .pb(2.0)
+                    .child(text(heading).font(ds::type_::SMALL).color(ds::fg_muted())),
             );
+        }
+        for page in pages.iter().copied() {
+            column = column.child(nav_item(settings, page, project));
         }
     }
 
     // `App.quit`: the tray's Quit action. A live window hands it to the shell, which installs a
     // downloaded update on the way out (`Settings::requests`); a scene quits at once.
-    column = column.child(
-        row()
-            .key("settings-quit")
-            .mt(theme::rem(0.5))
-            .mr(theme::rem(0.5))
-            .px(theme::rem(0.25))
-            .py(theme::rem(0.25))
-            .radius(theme::ROUNDED)
-            .border(1.0, theme::gray(800))
-            .border_layout()
+    column.child(el().grow(1.0)).child(
+        list_row("settings-quit", false)
+            .h(NAV_ROW)
+            .px(10.0)
+            .gap(8.0)
             .focusable(true)
             .role("button")
-            .label(t(settings.game, "app.quit"))
+            .label("Quit Wraex")
             .on_press_tx(move |s: &mut S, tx: &mut rune::Tx| {
                 let settings = project(s);
                 match settings.mode {
@@ -131,108 +169,119 @@ fn menu<S: 'static>(settings: &Settings, project: Project<S>) -> El {
                     Mode::Replay => tx.quit(),
                 }
             })
-            .child(
-                text(t(settings.game, "app.quit")).key("settings-quit-label").font(type_::SM).color(theme::gray(600)),
-            ),
-    );
-
-    // The patrons strip: upstream scrolls the backers' names in a bar under the window.
-    // Wraex has no patrons data in the crate yet (`patrons.json` is deferred), so only the
-    // thank-you box is drawn, at the bottom of the menu column where the reference puts its
-    // (equally static) "Support development on" block.
-    column = column.child(el().grow(1.0));
-    column.child(
-        row().key("settings-patrons").w_full().padding(theme::rem(0.25)).child(
-            row()
-                .key("settings-thank-you")
-                .w_full()
-                .fill(theme::gray(800))
-                .radius(theme::ROUNDED)
-                .padding(theme::rem(0.25))
-                .center()
-                .child(
-                    text(t(settings.game, "settings.thank_you"))
-                        .key("settings-thank-you-label")
-                        .w_full()
-                        .wrap()
-                        .min_w(0.0)
-                        .align(rune::Align::Center)
-                        .font(type_::SM)
-                        .color(theme::gray(400)),
-                ),
-        ),
+            .child(text("Quit Wraex").key("settings-quit-label").font(ds::type_::BODY).color(ds::fg_secondary())),
     )
 }
 
-/// The page's column and the Save/Cancel footer under it.
-fn content<S: 'static>(settings: &Settings, project: Project<S>) -> El {
-    col()
-        .key("settings-content")
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .fill(theme::gray(900))
-        .child(
-            col()
-                .key("settings-page-scroll")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .fill(theme::gray(800))
-                .corners([theme::ROUNDED, 0.0, 0.0, theme::ROUNDED])
-                .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(crate::settings::pages::view(settings, project)),
-        )
-        .child(footer(settings, project))
+/// The menu's groups with the design's heading, in order: Hotkeys and Chat, General, the
+/// checks, League mechanics (Ultimatum), Leveling, then Debug and About.
+fn menu_groups(game: GameId) -> Vec<(Option<&'static str>, Vec<Page>)> {
+    Page::MENU
+        .iter()
+        .zip(Page::MENU_HEADINGS)
+        .map(|(pages, heading)| {
+            let pages = pages.iter().copied().filter(|page| page.applies_to(game)).collect::<Vec<Page>>();
+            (heading, pages)
+        })
+        .filter(|(_, pages)| !pages.is_empty())
+        .collect()
 }
 
-/// `border-t bg-gray-900 border-gray-600 p-2 flex justify-end gap-x-2`: Save and Cancel.
-fn footer<S: 'static>(settings: &Settings, project: Project<S>) -> El {
-    let mut bar = row()
-        .key("settings-footer")
-        .w_full()
-        .padding(theme::rem(0.5))
-        .items_center()
-        .justify_end()
-        .gap(theme::rem(0.5))
-        .border_sides([1.0, 0.0, 0.0, 0.0], theme::gray(600))
-        .border_layout();
-    if let Some(error) = &settings.save_error {
-        bar = bar.child(
-            text(error.clone()).key("settings-save-error").font(type_::SM).color(theme::red(500)).grow(1.0).truncate(),
-        );
-    } else {
-        bar = bar.child(el().grow(1.0));
+/// One nav item: a selected row for the page on screen.
+fn nav_item<S: 'static>(settings: &Settings, page: Page, project: Project<S>) -> El {
+    let active = settings.page == page;
+    let label = t(settings.game, page.title_key());
+    list_row(&format!("settings-menu-{}", page.slug()), active)
+        .h(NAV_ROW)
+        .px(10.0)
+        .gap(8.0)
+        .focusable(true)
+        .role("button")
+        .a11y_value(if active { "selected" } else { "not selected" })
+        .label(label.clone())
+        .on_press(move |s: &mut S| project(s).open_page(page))
+        .child(
+            text(label)
+                .key(format!("settings-menu-{}-label", page.slug()))
+                .font(ds::type_::BODY)
+                .color(if active { ds::fg() } else { ds::fg_secondary() })
+                .truncate(),
+        )
+}
+
+/// The content column: the page title with its hint, then the scrolling page.
+fn content<S: 'static>(settings: &Settings, project: Project<S>) -> El {
+    let mut heading = row().key("settings-page-title-row").w_full().gap(10.0).items_center().mb(12.0).child(
+        text(t(settings.game, settings.page.title_key())).key("settings-page-title").font(PAGE_TITLE).color(ds::fg()),
+    );
+    if let Some(hint) = page_hint(settings) {
+        heading = heading.child(text(hint).key("settings-page-hint").font(ds::type_::BODY).color(ds::fg_muted()));
     }
-    bar.child(
-        row()
-            .key("settings-save")
-            .px(theme::rem(0.75))
-            .h(type_::SM.line_px())
-            .fill(theme::gray(800))
-            .radius(theme::ROUNDED)
-            .center_y()
-            .focusable(true)
-            .role("button")
-            .label(t(settings.game, "Save"))
-            .on_press(move |s: &mut S| {
+    col().key("settings-content").grow(1.0).min_w(0.0).min_h(0.0).px(24.0).pt(16.0).pb(16.0).child(heading).child(
+        col()
+            .key("settings-page-scroll")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(crate::settings::pages::view(settings, project)),
+    )
+}
+
+/// The muted note after a page's title, where the design gives one.
+const fn page_hint(settings: &Settings) -> Option<&'static str> {
+    match settings.page {
+        Page::Hotkeys => Some("Backspace clears a hotkey"),
+        _ => None,
+    }
+}
+
+/// The footer: the page's status on the left, Cancel and Save on the right, and on About the
+/// install hint while a downloaded update waits.
+fn footer_bar<S: 'static>(settings: &Settings, project: Project<S>) -> El {
+    let ready = match &settings.update {
+        UpdateInfo::UpdateDownloaded { version } => Some(version.clone()),
+        _ => None,
+    };
+    let status = footer_status(settings, ready.as_deref());
+    let hints = if settings.page == Page::About && ready.is_some() {
+        vec![Hint::new("settings-install", "Install now", "↵", true, move |s: &mut S| {
+            about::request_install(project(s));
+        })]
+    } else {
+        vec![
+            Hint::new("settings-cancel", "Cancel", "Esc", false, move |s: &mut S| project(s).cancel()),
+            Hint::new("settings-save", "Save", "Ctrl S", true, move |s: &mut S| {
                 if let Err(error) = project(s).save() {
                     project(s).save_error = Some(format!("Save failed: {error}"));
                 }
-            })
-            .child(text(t(settings.game, "Save")).key("settings-save-label").font(type_::SM)),
-    )
-    .child(
-        row()
-            .key("settings-cancel")
-            .px(theme::rem(0.75))
-            .h(type_::SM.line_px())
-            .center_y()
-            .items_center()
-            .focusable(true)
-            .role("button")
-            .label(t(settings.game, "Cancel"))
-            .on_press(move |s: &mut S| project(s).cancel())
-            .child(text(t(settings.game, "Cancel")).key("settings-cancel-label").font(type_::SM)),
-    )
+            }),
+        ]
+    };
+    footer("settings-footer", status, hints)
+}
+
+/// The footer's left text: the hotkeys instruction, the About update state, else whether the
+/// working copy differs from the saved config.
+fn footer_status(settings: &Settings, ready: Option<&str>) -> Option<El> {
+    if let Some(error) = &settings.save_error {
+        return Some(text(error.clone()).key("settings-status").font(ds::type_::BODY).color(ds::red()));
+    }
+    let message: Option<String> = match settings.page {
+        Page::Hotkeys => Some("Click a shortcut, then press the new keys".to_owned()),
+        Page::About => ready.map_or_else(
+            || {
+                Some(match &settings.update {
+                    UpdateInfo::CheckingForUpdate => "Checking for updates".to_owned(),
+                    UpdateInfo::Error { .. } => "The update check failed".to_owned(),
+                    UpdateInfo::UpdateNotAvailable { .. } => "Up to date".to_owned(),
+                    _ => "Not checked for updates yet".to_owned(),
+                })
+            },
+            |version| Some(format!("{} → {version} downloaded and verified", env!("CARGO_PKG_VERSION"))),
+        ),
+        _ if settings.config != settings.saved => Some("Unsaved changes".to_owned()),
+        _ => None,
+    };
+    message.map(|message| text(message).key("settings-status").font(ds::type_::BODY).color(ds::fg_secondary()))
 }
