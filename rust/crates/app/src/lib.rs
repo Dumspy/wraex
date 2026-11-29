@@ -316,9 +316,15 @@ impl App {
         app.game = game;
         match game {
             GameId::Poe2 => {
-                app.item_check_poe2 = Some(poe2::item_check::ItemCheck::from_text(&corpus_poe2(slug), Mode::Replay));
+                let mut check = poe2::item_check::ItemCheck::from_text(&corpus_poe2(slug), Mode::Replay);
+                check.scene = true;
+                app.item_check_poe2 = Some(check);
             }
-            GameId::Poe1 => app.item_check = Some(poe1::item_check::ItemCheck::from_text(&corpus(slug))),
+            GameId::Poe1 => {
+                let mut check = poe1::item_check::ItemCheck::from_text(&corpus(slug));
+                check.scene = true;
+                app.item_check = Some(check);
+            }
         }
         app
     }
@@ -395,6 +401,7 @@ impl App {
         app.price_check.reset_search();
         let mut check = poe1::item_check::ItemCheck::from_config(text, &ultimatum_check_config(case));
         check.prices = app.price_check.prices.prices().clone();
+        check.scene = true;
         app.item_check = Some(check);
         app
     }
@@ -934,6 +941,19 @@ pub fn scene_size(scene: Option<&str>) -> (f32, f32) {
     if scene == Some(ui::ds::kit::SCENE) {
         return ui::ds::kit::SIZE;
     }
+    // The redesigned item check cards render at their mocks' frame
+    // (`docs/design/screens/02-item-check.html`, `03-map-check.html`, `04-ultimatum.html`).
+    if let Some(scene) = scene {
+        if scene.starts_with("item-check-") || scene.starts_with("poe2-item-check-") {
+            return (600.0, 460.0);
+        }
+        if scene.starts_with("map-check-") || scene.starts_with("poe2-map-check-") {
+            return (600.0, 600.0);
+        }
+        if scene.starts_with("ultimatum-check-") {
+            return (600.0, 780.0);
+        }
+    }
     if scene.is_some_and(is_quick_math_scene) {
         return (quick_math::WIDTH, quick_math::HEIGHT);
     }
@@ -1209,6 +1229,8 @@ mod tests {
         let mut runtime = Runtime::with_text(app, view, size, Env::new(true, 1.0), text);
         // `AppSpec::poll` in a window; the tests drive frames themselves.
         runtime.poll = Some(|app: &mut App, clock: f64, _tx: &mut rune::Tx| app.poll(clock));
+        // `AppSpec::on_key` in a window: the shell's widget keys reach the open item check.
+        runtime.on_key = Some(App::on_key);
         runtime.frame(0.0);
         runtime
     }
@@ -2042,19 +2064,21 @@ mod tests {
 
     // ---- Item check / map check ----------------------------------------------------------
 
-    /// `MapCheck.vue` on a rare T16: the map's name, the profile buttons, every explicit stat
-    /// with the default profile's decision colours, and the outdated-wording notice the
-    /// reference shows for its own default stat list.
+    /// `MapCheck.vue` on a rare T16: the map's name, the profile picker, every explicit stat
+    /// with the default profile's marks, and the outdated-wording notice.
     #[test]
     fn the_map_check_lists_a_maps_stats_and_decisions() {
         let runtime = runtime("map-check-real-map-rare-t16-max-res");
-        assert_eq!(text_of(&runtime, "map-check-name").as_deref(), Some("Map"));
-        assert_eq!(text_of(&runtime, "map-check-profile-label").as_deref(), Some("Profile"));
-        assert_eq!(text_of(&runtime, "map-check-profile-1-text").as_deref(), Some("I"));
+        assert_eq!(text_of(&runtime, "map-check-header-title").as_deref(), Some("Horror Progression"));
+        assert_eq!(text_of(&runtime, "map-check-header-subtitle").as_deref(), Some("Map (Tier 16)"));
+        assert_eq!(
+            element(&runtime.elements(), "map-check-profile-1").and_then(|element| element.label.clone()),
+            Some("I".to_owned())
+        );
         for numeral in ["I", "II", "III"] {
             assert!(runtime.find(&format!("map-check-profile-{numeral}")).is_none(), "keyed by number");
         }
-        assert!(runtime.find("map-check-profile-3-text").is_some());
+        assert!(runtime.find("map-check-profile-3").is_some());
         let expected = [
             "Unique Boss deals 25% increased Damage",
             "Unique Boss has 30% increased Attack and Cast Speed",
@@ -2068,121 +2092,117 @@ mod tests {
             assert_eq!(text_of(&runtime, &format!("stat-{index}-text")).as_deref(), Some(*label), "row {index}");
         }
         assert!(runtime.find("stat-7").is_none(), "seven rows");
-        // `w` is a warning: `bg-orange-600`; an unmarked stat has no background of its own.
+        // `w` is a warning: the orange tint and an orange `!` tile.
         let elements = runtime.elements();
-        assert_eq!(element(&elements, "stat-5-cycle").expect("the warned row").fill, theme::orange(600));
-        assert_eq!(element(&elements, "stat-0-cycle").expect("a plain row").fill, rune::Color::TRANSPARENT);
-        assert_eq!(element(&elements, "stat-5-icon").expect("the warning icon").rect[2], 14.0);
-        assert!(runtime.find("stat-0-icon").is_none(), "no icon without a decision");
-        assert!(runtime.find("stat-5-seen-icon").is_none(), "`showNewStats` is off by default");
+        assert_eq!(element(&elements, "stat-5").expect("the warned row").fill, theme::ds::orange_tint());
+        assert_eq!(element(&elements, "stat-0").expect("a plain row").fill, rune::Color::TRANSPARENT);
+        assert_eq!(element(&elements, "stat-5-mark").expect("the warning tile").rect[2], 18.0);
+        assert!(runtime.find("stat-0-seen-icon").is_none(), "`showNewStats` is off by default");
         assert!(runtime.find("map-check-no-mods").is_none());
+        assert_eq!(text_of(&runtime, "map-check-summary-hint").as_deref(), Some("Click a mod to change its mark"));
         let outdated = text_of(&runtime, "map-check-outdated-text").expect("the wording notice");
         assert!(outdated.starts_with("Wording of some stats has been changed."), "{outdated}");
     }
 
-    /// `MapStatButton.vue`: the row cycles its profile's decision and the profile buttons switch
+    /// `MapStatButton.vue`: the row cycles its profile's mark and the profile buttons switch
     /// which character counts.
     #[test]
     fn a_map_stat_cycles_its_decision_per_profile() {
         let mut runtime = runtime("map-check-real-map-rare-t16-max-res");
-        click(&mut runtime, "stat-5-cycle");
+        click(&mut runtime, "stat-5");
         let maps = &runtime.state.item_check.as_ref().unwrap().maps;
         assert_eq!(
             maps.selected_stats.iter().find(|s| s.matcher.ends_with("maximum Resistances")).unwrap().decision,
             "g--"
         );
         settle(&mut runtime);
-        assert_eq!(element(&runtime.elements(), "stat-5-cycle").unwrap().fill, theme::green(700));
-        click(&mut runtime, "stat-5-cycle");
+        assert_eq!(element(&runtime.elements(), "stat-5").unwrap().fill, rune::Color::TRANSPARENT);
+        assert_eq!(element(&runtime.elements(), "stat-5-mark").unwrap().fill, theme::ds::green().alpha(0.18));
+        click(&mut runtime, "stat-5");
         assert_eq!(runtime.state.item_check.as_ref().unwrap().maps.selected_stats[0].decision, "s--");
         settle(&mut runtime);
-        assert_eq!(element(&runtime.elements(), "stat-5-cycle").unwrap().fill, rune::Color::TRANSPARENT);
+        assert_eq!(element(&runtime.elements(), "stat-5").unwrap().fill, rune::Color::TRANSPARENT);
 
         // Profile II has no decision for that stat, so the row loses its colour.
         click(&mut runtime, "map-check-profile-2");
         assert_eq!(runtime.state.item_check.as_ref().unwrap().maps.profile, 2);
         settle(&mut runtime);
-        assert_eq!(element(&runtime.elements(), "stat-5-cycle").unwrap().fill, rune::Color::TRANSPARENT);
-        click(&mut runtime, "stat-5-cycle");
+        assert_eq!(element(&runtime.elements(), "stat-5-mark").unwrap().fill, rune::Color::WHITE.alpha(0.05));
+        click(&mut runtime, "stat-5");
         assert_eq!(runtime.state.item_check.as_ref().unwrap().maps.selected_stats[0].decision, "sd-");
         settle(&mut runtime);
-        assert_eq!(element(&runtime.elements(), "stat-5-cycle").unwrap().fill, theme::red(700));
+        assert_eq!(element(&runtime.elements(), "stat-5").unwrap().fill, theme::ds::red_tint());
     }
 
-    /// `toggleSeenStatus` only acts while the new-mods icon is on; the eye marks a stat seen.
+    /// `toggleSeenStatus` only acts while the new-mods icon is on; the eye marks an unseen stat.
     #[test]
     fn the_eye_marks_a_stat_seen_when_new_stats_are_shown() {
         let mut runtime = runtime("map-check-real-map-rare-t16-max-res");
-        click(&mut runtime, "stat-0-seen");
-        assert!(
-            runtime.state.item_check.as_ref().unwrap().maps.selected_stats.iter().all(|stat| stat.decision != "s--")
-        );
+        assert!(runtime.find("stat-0-seen-icon").is_none(), "`showNewStats` is off by default");
 
-        // `showNewStats` is a settings toggle, not a widget control: set it, then press a profile
-        // button (the next frame draws the eye) as the settings window would have.
-        runtime.state.item_check.as_mut().unwrap().maps.show_new_stats = true;
-        click(&mut runtime, "map-check-profile-1");
+        // The footer's "New-mod icons" switch turns the setting on, as the settings page does.
+        click(&mut runtime, "map-check-show-new-switch");
+        assert!(runtime.state.item_check.as_ref().unwrap().maps.show_new_stats);
+        settle(&mut runtime);
         assert!(runtime.find("stat-0-seen-icon").is_some(), "the eye for an undecided stat");
         assert!(runtime.find("stat-5-seen-icon").is_none(), "not for a warned one");
-        click(&mut runtime, "stat-0-seen");
-        let found = runtime
-            .state
-            .item_check
-            .as_ref()
-            .unwrap()
-            .maps
-            .selected_stats
-            .iter()
-            .find(|stat| stat.matcher == "Unique Boss deals #% increased Damage");
-        assert_eq!(found.map(|stat| stat.decision.as_str()), Some("s--"), "a new entry, marked seen");
-        runtime.frame(1.0 / 60.0);
-        assert!(runtime.find("stat-0-seen-icon").is_none());
+        click(&mut runtime, "map-check-show-new-switch");
+        assert!(!runtime.state.item_check.as_ref().unwrap().maps.show_new_stats);
     }
 
-    /// A map with a picture shows it (21:9, `object-fit: cover`); a blighted map hides it and
-    /// keeps the item's own name; a map with no mods says so.
+    /// The map check and the Ultimatum check open the price check on Ctrl P while their card
+    /// is up, the same action their footer hint shows.
     #[test]
-    fn the_map_check_shows_a_maps_picture_and_its_empty_state() {
+    fn the_map_and_ultimatum_checks_take_the_price_check_key() {
+        for slug in ["map-check-real-map-rare-t16-max-res", "ultimatum-check-survive-currency"] {
+            let mut runtime = runtime(slug);
+            runtime.key(rune::KeyEvent {
+                key: rune::Key::Command('p'),
+                mods: rune::Mods { cmd: true, ..rune::Mods::default() },
+            });
+            runtime.frame(1.0 / 60.0);
+            let actions = &runtime.state.item_check.as_ref().expect("the item check").actions;
+            assert!(
+                actions.iter().any(|action| matches!(action, poe1::item_check::Action::PriceCheck(_))),
+                "{slug}: {actions:?}"
+            );
+        }
+    }
+
+    /// A map's header names the item and its base; a blighted map keeps the item's own name.
+    /// A map with no mods says so.
+    #[test]
+    fn the_map_check_shows_a_maps_name_and_its_empty_state() {
         let valdo = runtime("map-check-real-map-valdo-foil");
-        assert_eq!(text_of(&valdo, "map-check-name").as_deref(), Some("Beach"));
-        let elements = valdo.elements();
-        let picture = element(&elements, "map-check-image-picture").expect("the map's screenshot");
-        assert_eq!(picture.role, "img");
-        assert!(
-            picture.label.as_deref().is_some_and(|url| url.starts_with("https://i.imgur.com/")),
-            "{:?}",
-            picture.label
-        );
-        let frame = element(&elements, "map-check-image").expect("the 21:9 box");
-        assert!((frame.rect[2] / frame.rect[3] - 21.0 / 9.0).abs() < 0.05, "{:?}", frame.rect);
+        assert_eq!(text_of(&valdo, "map-check-header-title").as_deref(), Some("Arid Territory"));
+        assert_eq!(text_of(&valdo, "map-check-header-subtitle").as_deref(), Some("Valdo Map \u{b7} Corrupted"));
         assert_eq!(text_of(&valdo, "map-check-no-mods-text").as_deref(), Some("Item has no modifiers."));
 
-        // A blighted area has its own (unrecorded) picture and is named after the item.
+        // A blighted area is named after the rare item and carries its corruption.
         let blighted = runtime("map-check-real-map-blighted-corrupted");
-        assert_eq!(text_of(&blighted, "map-check-name").as_deref(), Some("Blighted Map"));
-        assert!(blighted.find("map-check-image").is_none());
+        assert_eq!(text_of(&blighted, "map-check-header-title").as_deref(), Some("Bleak Instigation"));
         assert_eq!(text_of(&blighted, "stat-0-text").as_deref(), Some("Area is inhabited by ranged monsters"));
         assert_eq!(text_of(&blighted, "stat-2-text").as_deref(), Some("20% increased Magic Monsters"));
     }
 
     /// The port's Inscribed Ultimatum card (`ultimatum-check-survive-currency`): the verdict
-    /// badge, both sides of the deal, the value line and one row per rolled modifier.
+    /// badge, both sides of the deal, the value columns and one row per rolled modifier.
     #[test]
     fn the_ultimatum_check_shows_the_deal_and_the_verdict() {
         let runtime = runtime("ultimatum-check-survive-currency");
-        assert_eq!(text_of(&runtime, "ultimatum-check-name").as_deref(), Some("Inscribed Ultimatum"));
-        assert_eq!(text_of(&runtime, "ultimatum-check-challenge").as_deref(), Some("Challenge: Survive"));
-        assert_eq!(text_of(&runtime, "ultimatum-check-area-level").as_deref(), Some("Area Level 83"));
-        assert_eq!(text_of(&runtime, "ultimatum-check-sacrifice").as_deref(), Some("Sacrifice: Vaal Orb \u{d7}20"));
-        assert_eq!(text_of(&runtime, "ultimatum-check-reward").as_deref(), Some("Reward: Doubles sacrificed Currency"));
-        // Vaal Orb is 4.35 chaos: the twenty it demands are 87, and doubling pays 174.
+        assert_eq!(text_of(&runtime, "ultimatum-check-header-title").as_deref(), Some("Inscribed Ultimatum"));
         assert_eq!(
-            text_of(&runtime, "ultimatum-check-value").as_deref(),
-            Some("Sacrifice worth 87c \u{b7} Reward worth 174c")
+            text_of(&runtime, "ultimatum-check-header-subtitle").as_deref(),
+            Some("Survive \u{b7} Area Level 83")
         );
-        assert_eq!(text_of(&runtime, "ultimatum-check-profit").as_deref(), Some("Profit if you win: +87c"));
+        assert_eq!(text_of(&runtime, "ultimatum-check-sacrifice-text").as_deref(), Some("Vaal Orb \u{d7}20"));
+        assert_eq!(text_of(&runtime, "ultimatum-check-reward-text").as_deref(), Some("Doubles sacrificed Currency"));
+        // Vaal Orb is 4.35 chaos: the twenty it demands are 87, and doubling pays 174.
+        assert_eq!(text_of(&runtime, "ultimatum-check-sacrifice-value-text").as_deref(), Some("87"));
+        assert_eq!(text_of(&runtime, "ultimatum-check-reward-value-text").as_deref(), Some("174"));
+        assert_eq!(text_of(&runtime, "ultimatum-check-profit").as_deref(), Some("+87"));
         assert_eq!(text_of(&runtime, "ultimatum-check-verdict-text").as_deref(), Some("Don't run"));
-        assert_eq!(element(&runtime.elements(), "ultimatum-check-verdict").unwrap().fill, theme::red(700));
+        assert_eq!(element(&runtime.elements(), "ultimatum-check-verdict").unwrap().fill, theme::ds::red().alpha(0.14));
 
         // Eight modifiers; the tier-II one carries its numeral, tier I does not.
         for index in 0..8 {
@@ -2197,14 +2217,13 @@ mod tests {
             Some("Large runes will appear that will call deadly Lightning storms if you remain in them")
         );
         let elements = runtime.elements();
-        assert_eq!(element(&elements, "ultimatum-mod-0-cycle").unwrap().fill, theme::red(700));
-        assert_eq!(element(&elements, "ultimatum-mod-3-cycle").unwrap().fill, theme::orange(600));
-        assert_eq!(element(&elements, "ultimatum-mod-1-cycle").unwrap().fill, rune::Color::TRANSPARENT);
+        assert_eq!(element(&elements, "ultimatum-mod-0").unwrap().fill, theme::ds::red_tint());
+        assert_eq!(element(&elements, "ultimatum-mod-3").unwrap().fill, theme::ds::orange_tint());
+        assert_eq!(element(&elements, "ultimatum-mod-1").unwrap().fill, rune::Color::TRANSPARENT);
         assert_eq!(
             text_of(&runtime, "ultimatum-check-monsters-text").as_deref(),
             Some("Monsters: 10% increased damage, 30% more life")
         );
-        assert!(runtime.find("ultimatum-check-show-new-icon").is_some());
     }
 
     /// Clicking a modifier marks its tier and every higher one for the profile, and the badge
@@ -2214,17 +2233,17 @@ mod tests {
         use wraex_poe1::ultimatum_check::decision;
 
         let mut runtime = runtime("ultimatum-check-altar-currency");
-        assert!(runtime.find("ultimatum-check-verdict").is_none(), "nothing is marked: fine");
+        assert_eq!(text_of(&runtime, "ultimatum-check-verdict-text").as_deref(), Some("Run"));
 
         // `Deadly Monsters` is tier I (row 5): every tier is marked.
-        click(&mut runtime, "ultimatum-mod-5-cycle");
+        click(&mut runtime, "ultimatum-mod-5");
         let config = &runtime.state.item_check.as_ref().unwrap().ultimatum;
         for tier in 1..=4 {
             assert_eq!(decision(config, 1, "Deadly Monsters", tier), Some('d'), "tier {tier}");
         }
 
         // `Razor Dance` is tier III (row 1): III and IV, not I and II.
-        click(&mut runtime, "ultimatum-mod-1-cycle");
+        click(&mut runtime, "ultimatum-mod-1");
         let config = &runtime.state.item_check.as_ref().unwrap().ultimatum;
         assert_eq!(decision(config, 1, "Razor Dance", 1), Some('-'));
         assert_eq!(decision(config, 1, "Razor Dance", 2), Some('-'));
@@ -2242,43 +2261,40 @@ mod tests {
         click(&mut runtime, "ultimatum-check-profile-2");
         let check = runtime.state.item_check.as_ref().unwrap();
         assert_eq!(check.maps.profile, 2);
-        assert!(runtime.find("ultimatum-check-verdict").is_none(), "profile II has no marks");
-        assert!(runtime.find("ultimatum-check-profile-2-text").is_some());
+        assert_eq!(text_of(&runtime, "ultimatum-check-verdict-text").as_deref(), Some("Run"));
+        assert!(runtime.find("ultimatum-check-profile-2").is_some());
     }
 
-    /// The unseen eye, with `showNewMods` on: it marks only that modifier's tier as seen.
+    /// The unseen eye, with `showNewMods` on, marks a modifier as unseen until its row is
+    /// marked; the row itself cycles marks.
     #[test]
-    fn the_ultimatum_eye_marks_a_modifier_seen() {
-        use wraex_poe1::ultimatum_check::decision;
-
+    fn the_ultimatum_eye_marks_an_unseen_modifier() {
         let mut runtime = runtime("ultimatum-check-altar-currency");
         assert!(runtime.find("ultimatum-mod-0-seen-icon").is_some(), "the eye for an unseen modifier");
-        click(&mut runtime, "ultimatum-mod-0-seen");
-        let config = &runtime.state.item_check.as_ref().unwrap().ultimatum;
-        assert_eq!(decision(config, 1, "Stalking Ruin", 1), Some('s'));
-        assert_eq!(decision(config, 1, "Razor Dance", 3), None, "another modifier keeps its own");
+        click(&mut runtime, "ultimatum-mod-0");
         runtime.frame(1.0 / 60.0);
-        assert!(runtime.find("ultimatum-mod-0-seen-icon").is_none(), "seen, so the eye goes");
+        assert!(runtime.find("ultimatum-mod-0-seen-icon").is_none(), "marked, so the eye goes");
     }
 
-    /// `ItemInfo.vue`: the item's name, the three buttons a mirrored rare gets, and the empty
-    /// grey panel under them.
+    /// `ItemInfo.vue`: the item's name, its action list and the disabled Craft of Exile row.
     #[test]
     fn the_item_check_shows_a_rare_rings_actions() {
         let mut runtime = runtime("item-check-adv-rare-ring-mirrored-catalyst");
-        assert_eq!(text_of(&runtime, "item-check-name-text").as_deref(), Some("Diamond Ring"));
-        assert_eq!(text_of(&runtime, "item-check-wiki-label").as_deref(), Some("wiki"));
-        assert_eq!(text_of(&runtime, "item-check-poedb-label").as_deref(), Some("poedb"));
-        assert_eq!(text_of(&runtime, "item-check-stash-label").as_deref(), Some("Find in Stash"));
-        assert!(runtime.find("item-check-coe").is_none(), "a mirrored item is not craftable");
-        assert!(runtime.find("item-check-info").is_some(), "the empty gray-800 panel");
+        assert_eq!(text_of(&runtime, "item-check-header-title").as_deref(), Some("Doom Band"));
+        assert_eq!(text_of(&runtime, "item-check-wiki-label").as_deref(), Some("Open wiki"));
+        assert_eq!(text_of(&runtime, "item-check-poedb-label").as_deref(), Some("Open poedb"));
+        assert_eq!(text_of(&runtime, "item-check-stash-label").as_deref(), Some("Find in stash"));
+        assert_eq!(text_of(&runtime, "item-check-coe-label").as_deref(), Some("Craft of Exile"));
+        assert!(runtime.find("item-check-info").is_none(), "no DPS or dust panel for a ring");
         assert!(runtime.state.item_check.as_ref().unwrap().actions.is_empty(), "nothing runs by itself");
 
         click(&mut runtime, "item-check-wiki");
         click(&mut runtime, "item-check-poedb");
+        click(&mut runtime, "item-check-coe");
         click(&mut runtime, "item-check-stash");
         // `fixtures/poe1/adv-rare-ring-mirrored-catalyst/item-check.json`, the reference's own
-        // answer for this item.
+        // answer for this item. The mirrored ring has no Craft of Exile page, so that row is
+        // disabled and its press does nothing.
         let fixture = item_check_fixture("poe1", "adv-rare-ring-mirrored-catalyst");
         assert_eq!(fixture.similar.name, "CLIENT->MAIN::user-action");
         let expected = vec![
@@ -2295,17 +2311,16 @@ mod tests {
         assert_eq!(&runtime.state.item_check.as_ref().unwrap().actions, &expected);
     }
 
-    /// A weapon gets its DPS grid and, being craftable, the CoE button, whose URL carries the
+    /// A weapon gets its DPS rows and, being craftable, the CoE row, whose URL carries the
     /// whole item text (`hotkeyable-actions.ts` `openCoE`).
     #[test]
     fn the_item_check_shows_a_weapons_dps_and_opens_craft_of_exile() {
         let mut runtime = runtime("item-check-adv-rare-sword-cannot-use");
-        assert_eq!(text_of(&runtime, "item-check-name-text").as_deref(), Some("Jewelled Foil"));
+        assert_eq!(text_of(&runtime, "item-check-header-title").as_deref(), Some("Havoc Bite"));
         assert_eq!(text_of(&runtime, "item-check-dps-0-label").as_deref(), Some("Physical DPS: "));
         assert_eq!(text_of(&runtime, "item-check-dps-0-value").as_deref(), Some("137"));
         assert_eq!(text_of(&runtime, "item-check-dps-1-value").as_deref(), Some("62"));
         assert_eq!(text_of(&runtime, "item-check-dps-2-value").as_deref(), Some("199"));
-        assert_eq!(text_of(&runtime, "item-check-coe-label").as_deref(), Some("CoE"));
 
         click(&mut runtime, "item-check-coe");
         let fixture = item_check_fixture("poe1", "adv-rare-sword-cannot-use");
@@ -2319,7 +2334,7 @@ mod tests {
     #[test]
     fn the_item_check_shows_dust_and_a_gems_actions() {
         let unique = runtime("item-check-adv-unique-timeless-jewel");
-        assert_eq!(text_of(&unique, "item-check-name-text").as_deref(), Some("Lethal Pride"));
+        assert_eq!(text_of(&unique, "item-check-header-title").as_deref(), Some("Lethal Pride"));
         assert_eq!(text_of(&unique, "item-check-dust-label").as_deref(), Some("Disenchanting"));
         assert_eq!(text_of(&unique, "item-check-dust-amount").as_deref(), Some("36,225"));
         let elements = unique.elements();
@@ -2327,10 +2342,60 @@ mod tests {
         assert_eq!(icon.label.as_deref(), Some("/images/dust.png"));
 
         let gem = runtime("item-check-gem-support-empower");
-        assert_eq!(text_of(&gem, "item-check-name-text").as_deref(), Some("Empower Support"));
-        assert!(gem.find("item-check-coe").is_none());
+        assert_eq!(text_of(&gem, "item-check-header-title").as_deref(), Some("Empower Support"));
         assert!(gem.find("item-check-dps").is_none());
         assert!(gem.find("item-check-dust").is_none());
+    }
+
+    /// The action list's keyboard: Up/Down move the selection, Enter runs it, and the Ctrl
+    /// shortcuts press their rows while the card is open.
+    #[test]
+    fn the_item_check_actions_take_the_keyboard() {
+        let mut runtime = runtime("item-check-adv-rare-sword-cannot-use");
+        assert_eq!(text_of(&runtime, "item-check-hint-label").as_deref(), Some("Open wiki"));
+
+        runtime.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+        runtime.frame(1.0 / 60.0);
+        assert_eq!(text_of(&runtime, "item-check-hint-label").as_deref(), Some("Open poedb"));
+        runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        runtime.frame(1.0 / 60.0);
+        let fixture = item_check_fixture("poe1", "adv-rare-sword-cannot-use");
+        assert_eq!(
+            runtime.state.item_check.as_ref().unwrap().actions,
+            vec![poe1::item_check::Action::Open(fixture.poedb)]
+        );
+
+        // The Ctrl shortcuts run a row without moving the selection.
+        runtime.key(rune::KeyEvent {
+            key: rune::Key::Command('e'),
+            mods: rune::Mods { cmd: true, ..rune::Mods::default() },
+        });
+        runtime.frame(1.0 / 60.0);
+        assert!(
+            runtime
+                .state
+                .item_check
+                .as_ref()
+                .unwrap()
+                .actions
+                .iter()
+                .any(|action| matches!(action, poe1::item_check::Action::Open(url) if url == &fixture.craft_of_exile))
+        );
+        runtime.key(rune::KeyEvent {
+            key: rune::Key::Command('p'),
+            mods: rune::Mods { cmd: true, ..rune::Mods::default() },
+        });
+        runtime.frame(1.0 / 60.0);
+        assert!(
+            runtime
+                .state
+                .item_check
+                .as_ref()
+                .unwrap()
+                .actions
+                .iter()
+                .any(|action| matches!(action, poe1::item_check::Action::PriceCheck(_)))
+        );
     }
 
     // ---- PoE2 (`ref/ee2`'s price check) ------------------------------------------------
@@ -2613,8 +2678,8 @@ mod tests {
     #[test]
     fn the_poe2_map_check_lists_a_waystones_stats() {
         let runtime = runtime("poe2-map-check-ee2-rare-map");
-        assert_eq!(text_of(&runtime, "map-check-name").as_deref(), Some("Waystone (Tier 14)"));
-        assert_eq!(text_of(&runtime, "map-check-profile-label").as_deref(), Some("Profile"));
+        assert_eq!(text_of(&runtime, "map-check-header-title").as_deref(), Some("Desolate Route"));
+        assert_eq!(text_of(&runtime, "map-check-header-subtitle").as_deref(), Some("Waystone (Tier 14)"));
         let expected = [
             "Area has patches of Shocked Ground",
             "28% increased Monster Damage",
@@ -2633,17 +2698,18 @@ mod tests {
         assert!(runtime.find("map-check-outdated-text").is_some());
     }
 
-    /// EE2's item info on a rare with a price note: the DPS grid, CoE and the `$` button, whose
-    /// stash search sends the note and, with `samePricedType: "both"`, the item's name.
+    /// EE2's item info on a rare with a price note: the DPS rows, CoE and the same-priced row,
+    /// whose stash search sends the note and, with `samePricedType: "both"`, the item's name.
     #[test]
     fn the_poe2_item_check_searches_a_priced_rare() {
         let mut runtime = runtime("poe2-item-check-note-rare-bow");
-        assert_eq!(text_of(&runtime, "item-check-name-text").as_deref(), Some("Rider Bow"));
+        assert_eq!(text_of(&runtime, "item-check-header-title").as_deref(), Some("Oblivion Strike"));
         assert_eq!(text_of(&runtime, "item-check-dps-0-value").as_deref(), Some("58"));
         assert_eq!(text_of(&runtime, "item-check-dps-1-value").as_deref(), Some("103"));
         assert_eq!(text_of(&runtime, "item-check-dps-2-value").as_deref(), Some("161"));
         assert!(runtime.find("item-check-coe").is_some());
-        assert!(runtime.find("item-check-price").is_some(), "the price note shows the `$` button");
+        assert!(runtime.find("item-check-price").is_some(), "the price note shows its row");
+        assert_eq!(text_of(&runtime, "item-check-price-label").as_deref(), Some("Search same-priced items"));
 
         click(&mut runtime, "item-check-wiki");
         click(&mut runtime, "item-check-poedb");
@@ -2658,25 +2724,26 @@ mod tests {
                 let text = action.payload.text.as_deref().expect("the note and the name");
                 assert_eq!(text, "\"~price 5 exalted\"\"Rider Bow\"");
             }
-            other @ poe2::item_check::Action::Open(_) => panic!("{other:?}"),
+            other => panic!("{other:?}"),
         }
         match &actions[3] {
             poe2::item_check::Action::Send(action) => assert_eq!(action.payload.text.as_deref(), Some("\"Rider Bow\"")),
-            other @ poe2::item_check::Action::Open(_) => panic!("{other:?}"),
+            other => panic!("{other:?}"),
         }
     }
 
-    /// A unique focus has no craft page and no DPS; an uncut gem has CoE but still no DPS.
+    /// A unique has a disabled craft row and no DPS, and no price note; an uncut gem has CoE but
+    /// still no DPS.
     #[test]
     fn the_poe2_item_check_hides_what_the_item_lacks() {
         let unique = runtime("poe2-item-check-ee2-unique-item");
-        assert_eq!(text_of(&unique, "item-check-name-text").as_deref(), Some("The Eternal Spark"));
-        assert!(unique.find("item-check-coe").is_none());
-        assert!(unique.find("item-check-price").is_none());
+        assert_eq!(text_of(&unique, "item-check-header-title").as_deref(), Some("The Eternal Spark"));
+        assert_eq!(text_of(&unique, "item-check-coe-label").as_deref(), Some("Craft of Exile"));
+        assert_eq!(text_of(&unique, "item-check-price-label").as_deref(), Some("Search same-priced items"));
         assert!(unique.find("item-check-dps").is_none());
 
         let gem = runtime("poe2-item-check-ee2-uncut-skill-gem");
-        assert_eq!(text_of(&gem, "item-check-name-text").as_deref(), Some("Uncut Skill Gem (Level 19)"));
+        assert_eq!(text_of(&gem, "item-check-header-title").as_deref(), Some("Uncut Skill Gem (Level 19)"));
         assert!(gem.find("item-check-coe").is_some());
         assert!(gem.find("item-check-dps").is_none());
     }

@@ -69,3 +69,14 @@ re-check each entry: drop the workaround if the bug is gone.
   `q` the same way — and falls back to the bare search/exchange page when the encoded link would
   exceed the limit (`MAX_LINK_LEN`). A refusal is logged with `wraex_platform::log!` instead of
   dropped (`rust/crates/core/src/trade/site_link.rs`, `rust/crates/app/src/poe{1,2}/price_check/trade/`).
+
+## No vector path element
+
+- **Seen:** drawing the redesign's header tiles (`docs/design/screens/03-map-check.html`,
+  `04-ultimatum.html`), whose icons are inline SVG paths (`<path d="M12 3l7 4v10l-7 4-7-4V7z">`,
+  a scroll rectangle).
+- **Cause:** Rune's `El` has boxes and text, but no path/polyline/shape builder, so a mock's
+  `stroke` SVG cannot be copied as-is.
+- **Workaround:** the header tiles use the same Font Awesome font the rest of the app bundles
+  (`ui::icon::map` / `ui::icon::scroll`), which keeps the mock's 30 pt tile, 7 pt radius and
+  secondary ink.
