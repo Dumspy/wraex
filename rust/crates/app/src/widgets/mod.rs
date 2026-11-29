@@ -74,6 +74,7 @@ pub mod stopwatch;
 pub mod xp_tracker;
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use rune::{Color, Cx, Drag, El, Phase, TextEdit, col, el, row, text};
 use serde::Deserialize;
@@ -982,6 +983,22 @@ impl Overlay {
             changed |= timer.update(now);
         }
         changed
+    }
+
+    /// The time until a shown stopwatch's displayed second changes, from `clock` (seconds), or
+    /// `None` when none is running.
+    ///
+    /// The live shell wakes the window for it ([`crate::App::poll_with`]): Rune rebuilds a frame
+    /// only when the poll reports a change and a wake alone is not one, so without this a running
+    /// clock would sleep until the next keypress. It is one wake per second boundary, not one
+    /// per frame.
+    pub fn next_tick_in(&self, clock: f64) -> Option<Duration> {
+        let now = clock * 1000.0;
+        self.widgets
+            .iter()
+            .filter(|widget| widget.wm_type == stopwatch::WM_TYPE && widget.wm_wants == Wants::Show)
+            .filter_map(|widget| self.timers.get(&widget.wm_id)?.next_tick_in(now))
+            .min()
     }
 
     /// The widget's actions panel: upstream's `t('widget.hide'|…)` labels, which the panel shows

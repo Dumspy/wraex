@@ -16,6 +16,7 @@
 
 use rune::tok::TextStyle;
 use rune::{El, row, text};
+use std::time::Duration;
 use wraex_core::num::f64_to_u64;
 
 use crate::theme::ds;
@@ -74,6 +75,25 @@ impl Timer {
     /// The whole seconds counted, `Duration.fromMillis(millis)`'s `h * 3600 + m * 60 + s`.
     fn seconds(&self) -> u64 {
         f64_to_u64((self.millis / 1000.0).floor().max(0.0))
+    }
+
+    /// The time until the displayed second changes, measured from `now_ms` (milliseconds), or
+    /// `None` when the clock is stopped.
+    ///
+    /// Nothing redraws between frames on its own, so a running clock has to ask for the frame
+    /// its next second lands in ([`crate::widgets::Overlay::next_tick_in`]): once a second, not
+    /// once a frame. `millis` only moves in [`Timer::update`], so a caller that runs before the
+    /// frame's poll (the shell's) still gets the remainder the clock really has.
+    pub fn next_tick_in(&self, now_ms: f64) -> Option<Duration> {
+        if !self.running {
+            return None;
+        }
+        let elapsed = self.millis + (now_ms - self.prev_tick).max(0.0);
+        let into_second = elapsed.rem_euclid(1000.0);
+        // A whole second is left on a boundary, and at least a millisecond otherwise: a wake that
+        // is already due would only redraw the second that is on screen.
+        let left_ms = (1000.0 - into_second).max(1.0);
+        Some(Duration::from_secs_f64(left_ms / 1000.0))
     }
 
     /// `formatted`: `(hours, minutes, seconds)`, each `String(...).padStart(2, '0')` (the seconds

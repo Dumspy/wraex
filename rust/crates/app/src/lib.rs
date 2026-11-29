@@ -88,6 +88,8 @@ pub struct App {
     mode: Mode,
     /// The waker `AppSpec::poll` gave the app, handed to whichever window is built later.
     waker: Option<Waker>,
+    /// [`ui::art::loaded_count`] at the last poll: a higher count is a picture to redraw.
+    images_seen: u64,
     /// The running app's OS half: the tray, the hotkeys, the clipboard and the startup work
     /// ([`shell`]). `None` in a scene, a `--snap` render and a test, which is what keeps every
     /// side effect out of them.
@@ -109,6 +111,7 @@ impl std::fmt::Debug for App {
             .field("design_kit", &self.design_kit)
             .field("mode", &self.mode)
             .field("waker", &self.waker.is_some())
+            .field("images_seen", &self.images_seen)
             .field("live", &self.live)
             .finish()
     }
@@ -179,6 +182,7 @@ impl App {
             design_kit: false,
             mode,
             waker: None,
+            images_seen: 0,
             live: None,
         }
     }
@@ -200,6 +204,7 @@ impl App {
             design_kit: false,
             mode,
             waker: None,
+            images_seen: 0,
             live: None,
         };
         app.attach_waker();
@@ -440,9 +445,14 @@ impl App {
     }
 
     /// `AppSpec::poll`: a landed answer in whichever window is open, the overlay's stopwatches
-    /// advanced to `clock`, and the item search's picked entry opened; true when something
-    /// changed.
+    /// advanced to `clock`, an image that finished loading, and the item search's picked entry
+    /// opened; true when something changed.
     pub fn poll(&mut self, clock: f64) -> bool {
+        // An image decoded or fetched on its worker drew a placeholder when its frame was built;
+        // the wake only asks for a poll, so the poll has to report the change itself.
+        let loaded = ui::art::loaded_count();
+        let images = loaded != self.images_seen;
+        self.images_seen = loaded;
         let poe1 = self.price_check.poll();
         let ticked = self.price_check.tick(clock);
         let poe2 = self.poe2.as_mut().is_some_and(poe2::price_check::PriceCheck::poll);
@@ -473,7 +483,16 @@ impl App {
             self.open_picked_item(picked);
             true
         });
-        poe1 || poe2 || settings || widgets || opened || repaired || prepared || market_updated || ticked || ticked_poe2
+        poe1 || poe2
+            || settings
+            || widgets
+            || opened
+            || repaired
+            || prepared
+            || market_updated
+            || ticked
+            || ticked_poe2
+            || images
     }
 
     /// `MAIN->CLIENT::item-text` with an item the parser never saw: the item search's
