@@ -437,7 +437,9 @@ impl App {
     /// changed.
     pub fn poll(&mut self, clock: f64) -> bool {
         let poe1 = self.price_check.poll();
+        let ticked = self.price_check.tick(clock);
         let poe2 = self.poe2.as_mut().is_some_and(poe2::price_check::PriceCheck::poll);
+        let ticked_poe2 = self.poe2.as_mut().is_some_and(|check| check.tick(clock));
         let settings = self.settings.as_mut().is_some_and(Settings::poll);
         let widgets = self.widgets.as_mut().is_some_and(|overlay| overlay.poll(clock));
         // The overlay draws every widget whose `wmWants` is `show` at once: a timer it starts
@@ -464,7 +466,7 @@ impl App {
             self.open_picked_item(picked);
             true
         });
-        poe1 || poe2 || settings || widgets || opened || repaired || prepared || market_updated
+        poe1 || poe2 || settings || widgets || opened || repaired || prepared || market_updated || ticked || ticked_poe2
     }
 
     /// `MAIN->CLIENT::item-text` with an item the parser never saw: the item search's
@@ -942,8 +944,20 @@ pub fn scene_size(scene: Option<&str>) -> (f32, f32) {
     }
     match scene.and_then(settings_scene) {
         Some(_) => (settings::WIDTH, settings::HEIGHT),
-        None => (WIDTH, HEIGHT),
+        None => scene.and_then(price_check_scene_size).unwrap_or((WIDTH, HEIGHT)),
     }
+}
+
+/// The size a price-check scene renders at: the design's 560 pt card on the mock's 640 pt
+/// backdrop, for both games.
+fn price_check_scene_size(slug: &str) -> Option<(f32, f32)> {
+    // The item check, the map check and the Ultimatum inspector have their own sizes; a
+    // settings page, a widget and the design kit are ruled out by the caller.
+    let other = ["map-check-", "item-check-", "ultimatum-check-", "poe2-map-check-", "poe2-item-check-"];
+    if other.iter().any(|prefix| slug.starts_with(prefix)) {
+        return None;
+    }
+    Some(if slug.starts_with("poe2-") { poe2::price_check::SCENE_SIZE } else { poe1::price_check::SCENE_SIZE })
 }
 
 /// Whether `slug` names the quick-math bar or one of its states.
@@ -1209,6 +1223,9 @@ mod tests {
         let mut runtime = Runtime::with_text(app, view, size, Env::new(true, 1.0), text);
         // `AppSpec::poll` in a window; the tests drive frames themselves.
         runtime.poll = Some(|app: &mut App, clock: f64, _tx: &mut rune::Tx| app.poll(clock));
+        // The live window hands keys its controls did not take to `App::on_key` (the overlay
+        // key, and the price-check card's Escape/Enter/Ctrl keys).
+        runtime.on_key = Some(App::on_key);
         runtime.frame(0.0);
         runtime
     }
@@ -1258,6 +1275,18 @@ mod tests {
         }
     }
 
+    /// One key press through the window's `App::on_key`, then the frame it lands in.
+    fn press_key(runtime: &mut Runtime<App>, key: rune::Key) {
+        runtime.key(rune::KeyEvent { key, mods: rune::Mods::default() });
+        runtime.frame(1.0 / 60.0);
+    }
+
+    /// The text the window copied, from Rune's clipboard request.
+    fn copied(runtime: &mut Runtime<App>) -> String {
+        let copy = runtime.copy_request.take().expect("a clipboard write");
+        copy.content().text().to_owned()
+    }
+
     fn click(runtime: &mut Runtime<App>, key: &str) {
         let (x, y) = runtime.find(key).unwrap_or_else(|| panic!("no element keyed `{key}`"));
         runtime.pointer_down(x, y);
@@ -1274,9 +1303,10 @@ mod tests {
         runtime.frame(1.0 / 60.0);
     }
 
-    /// The window frame, in every scene: a title bar over `bg-gray-800`.
+    /// The window frame, in every scene: a title bar or, for the redesigned price check, the
+    /// card's own header.
     #[test]
-    fn every_scene_has_the_title_bar() {
+    fn every_scene_draws_its_own_frame() {
         // With no `--scene`, the window opens on the first scene.
         assert!(App::replay(SCENES[0].0).price_check.item.is_ok());
         for (slug, _) in SCENES {
@@ -1303,7 +1333,10 @@ mod tests {
                 // The design kit is one card of components, not a window.
                 assert!(runtime.find("titlebar").is_none(), "{slug}: no title bar");
             } else {
-                assert_eq!(text_of(&runtime, "titlebar-title").as_deref(), Some("Standard"), "{slug}");
+                // The redesigned price check is one card: its header replaces the title bar,
+                // and the close button lives in that header. Both games draw it now.
+                assert!(runtime.find("titlebar").is_none(), "{slug}: no title bar");
+                assert!(runtime.find("price-check-header").is_some(), "{slug}: the card header");
                 assert!(runtime.find("titlebar-close").is_some(), "{slug}: close button");
             }
             assert!(!runtime.elements().is_empty());
@@ -1319,7 +1352,7 @@ mod tests {
         assert_eq!(scene_size(Some("settings-poe1-hotkeys")), (settings::WIDTH, settings::HEIGHT));
         assert_eq!(scene_size(Some("settings-poe2-about")), (settings::WIDTH, settings::HEIGHT));
         assert_eq!(scene_size(Some("settings-poe1-about-ready")), (settings::WIDTH, settings::HEIGHT));
-        assert_eq!(scene_size(Some("currency-divine-orb")), (WIDTH, HEIGHT));
+        assert_eq!(scene_size(Some("currency-divine-orb")), poe1::price_check::SCENE_SIZE);
         assert_eq!(scene_size(None), (WIDTH, HEIGHT));
 
         // The window fills the scene, which is what `--size 900x700` used to centre in a
@@ -1358,26 +1391,27 @@ mod tests {
     fn the_divine_orb_shows_its_exchange_table() {
         let runtime = runtime("currency-divine-orb");
         assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Divine Orb"));
+        // The header's subtitle is the item class, its level and its corruption state.
+        assert_eq!(text_of(&runtime, "price-check-class").as_deref(), Some("Currency"));
         // `PriceTrend.vue`: poe.ninja's 890.9 chaos, rounded for the row, with its graph.
+        assert_eq!(text_of(&runtime, "trend-caption").as_deref(), Some("poe.ninja estimate"));
         assert_eq!(text_of(&runtime, "trend-price").as_deref(), Some("891"));
-        assert_eq!(text_of(&runtime, "trend-times").as_deref(), Some(" \u{d7}"));
+        assert_eq!(text_of(&runtime, "trend-per-name").as_deref(), Some("Divine Orb"));
         assert_eq!(text_of(&runtime, "trend-change").as_deref(), Some("6\u{2009}%"));
         assert_eq!(text_of(&runtime, "trend-change-label").as_deref(), Some("Last 7 days"));
         assert!(runtime.find("trend-sparkline-chart").is_some(), "the 7-day sparkline");
         assert!(runtime.find("search-label").is_none(), "no Search button once `doSearch`");
-        // `Matched:` counts the offers per currency: chaos was asked for, divine was not.
-        assert_eq!(text_of(&runtime, "trade-matched-label").as_deref(), Some("Matched:"));
-        assert_eq!(text_of(&runtime, "bulk-currency-chaos-total").as_deref(), Some("9"));
-        assert_eq!(text_of(&runtime, "bulk-currency-divine-total").as_deref(), Some("?"));
+        // The toolbar counts the offers of the currency the search asked for, chaos first.
+        assert_eq!(text_of(&runtime, "trade-matched-label").as_deref(), Some("offers"));
+        assert_eq!(text_of(&runtime, "trade-matched-total").as_deref(), Some("9"));
         // The recorded exchange answer's first and last offers, cheapest first.
         assert_eq!(text_of(&runtime, "bulk-0-price").as_deref(), Some("800"));
-        assert_eq!(text_of(&runtime, "bulk-0-exchange-left").as_deref(), Some("800"));
+        assert_eq!(text_of(&runtime, "bulk-0-per").as_deref(), Some("per 1"));
         assert_eq!(text_of(&runtime, "bulk-0-date").as_deref(), Some("2 hr. ago"));
         // `useMarketRatioFinder`'s row sits at its price: 890.9 chaos per divine, between
         // the 880 and 900 chaos offers.
         assert_eq!(text_of(&runtime, "bulk-3-market-ratio").as_deref(), Some("Market Ratio"));
         assert_eq!(text_of(&runtime, "bulk-3-price").as_deref(), Some("890.9"));
-        assert_eq!(text_of(&runtime, "bulk-3-exchange-left").as_deref(), Some("890.9"));
         assert_eq!(text_of(&runtime, "bulk-4-price").as_deref(), Some("900"));
         assert_eq!(text_of(&runtime, "bulk-9-price").as_deref(), Some("1800"));
         assert!(runtime.find("bulk-10-price").is_none(), "the rest of the table is empty");
@@ -1397,6 +1431,106 @@ mod tests {
         let price = element(&elements, "stack-value-have-price").expect("the price");
         let gap = price.rect[0] - (amount.rect[0] + amount.rect[2]);
         assert!(gap >= 20.0, "the arrow needs its 8 pt on each side, not {gap} pt");
+        // The footer names the stack the item text carries.
+        assert_eq!(text_of(&runtime, "price-check-stack-size").as_deref(), Some("Stack size 3"));
+    }
+
+    /// The item listings: Down and Up move the selected row, a press selects one, and Enter
+    /// copies that listing's whisper. The footer reports the copy until the clock runs on.
+    #[test]
+    fn the_listings_select_with_the_arrows_and_enter_copies_the_whisper() {
+        let mut runtime = runtime("adv-rare-ring-mirrored-catalyst");
+        click(&mut runtime, "search");
+        assert_eq!(runtime.state.price_check.selected, 0, "the first row starts selected");
+        press_key(&mut runtime, rune::Key::Down);
+        assert_eq!(runtime.state.price_check.selected, 1);
+        press_key(&mut runtime, rune::Key::Up);
+        assert_eq!(runtime.state.price_check.selected, 0);
+        press_key(&mut runtime, rune::Key::Up);
+        assert_eq!(runtime.state.price_check.selected, 0, "the first row is the top");
+
+        click(&mut runtime, "listing-row-3");
+        assert_eq!(runtime.state.price_check.selected, 3, "a press selects the row");
+        press_key(&mut runtime, rune::Key::Enter);
+        let whisper = copied(&mut runtime);
+        assert!(whisper.starts_with('@'), "{whisper}");
+        assert!(whisper.contains("Hi, I would like to buy your"), "{whisper}");
+        assert!(whisper.contains("in Standard"), "{whisper}");
+        assert_eq!(text_of(&runtime, "price-check-status").as_deref(), Some("Copied"));
+        runtime.frame(2.0);
+        assert!(runtime.find("price-check-status").is_none(), "the status is brief");
+    }
+
+    /// The bulk table: the selected offer's whisper is the bulk exchange's (`for my N chaos`).
+    #[test]
+    fn the_bulk_rows_select_and_enter_copies_an_offer() {
+        let mut runtime = runtime("currency-divine-orb");
+        assert_eq!(runtime.state.price_check.selected, 0);
+        press_key(&mut runtime, rune::Key::Down);
+        assert_eq!(runtime.state.price_check.selected, 1);
+        click(&mut runtime, "listing-row-0");
+        press_key(&mut runtime, rune::Key::Enter);
+        let whisper = copied(&mut runtime);
+        assert!(whisper.contains("for my 800 Chaos Orb"), "{whisper}");
+        assert!(whisper.contains("in Standard"), "{whisper}");
+        // The market ratio is poe.ninja's price, not a seller's: Enter there copies nothing.
+        runtime.state.price_check.select_row(3);
+        press_key(&mut runtime, rune::Key::Enter);
+        assert!(runtime.copy_request.is_none(), "no seller to whisper");
+    }
+
+    /// The footer hints are bound to their keys: `Copy whisper` copies, `Actions` asks for the
+    /// action list, and Escape closes the card as the close button does.
+    #[test]
+    fn the_price_check_footer_and_escape_drive_the_card() {
+        let mut runtime = runtime("currency-divine-orb");
+        click(&mut runtime, "price-check-copy");
+        assert!(copied(&mut runtime).contains("Hi, I would like to buy your"));
+        click(&mut runtime, "price-check-actions");
+        assert!(runtime.state.price_check.actions_open);
+        press_key(&mut runtime, rune::Key::Command('k'));
+        assert!(runtime.state.price_check.actions_open);
+
+        press_key(&mut runtime, rune::Key::Escape);
+        assert!(!runtime.state.price_check.open, "Escape closes it");
+        assert!(runtime.find("price-check-header").is_none());
+    }
+
+    /// Ctrl C on the unknown-item card copies its item text; the footer reports it.
+    #[test]
+    fn the_unknown_item_card_copies_its_text() {
+        let mut runtime = runtime("error-not-an-item");
+        press_key(&mut runtime, rune::Key::Command('c'));
+        let text = copied(&mut runtime);
+        assert!(text.contains("This is not an item"), "{text}");
+        assert_eq!(text_of(&runtime, "price-check-status").as_deref(), Some("Copied"));
+        // The card's Enter hint asks poe.ninja for the league's prices again; a scene has no
+        // worker, so the request only has to be harmless and the card stays up.
+        press_key(&mut runtime, rune::Key::Enter);
+        assert!(runtime.state.price_check.open);
+        assert!(runtime.find("error-raw-text").is_some());
+        runtime.frame(2.0);
+        assert!(runtime.state.price_check.status().is_none(), "the status is brief");
+    }
+
+    /// The rate-limited search's footer counts the wait down from the error and lets Ctrl R
+    /// retry once it has run out.
+    #[test]
+    fn the_rate_limit_counts_down_and_ctrl_r_retries() {
+        let mut runtime = runtime("adv-rare-ring-mirrored-catalyst-rate-limited");
+        assert_eq!(text_of(&runtime, "error-retry-label").as_deref(), Some("Retry in 0:60"));
+        assert!(!runtime.state.price_check.retry_allowed());
+        press_key(&mut runtime, rune::Key::Command('r'));
+        assert!(!runtime.state.price_check.retry_allowed(), "still counting down");
+
+        runtime.frame(60.0);
+        assert_eq!(text_of(&runtime, "error-retry-label").as_deref(), Some("Retry in 0:00"));
+        assert!(runtime.state.price_check.retry_allowed());
+        press_key(&mut runtime, rune::Key::Command('r'));
+        runtime.frame(0.0);
+        // The replay's search limit is still full, so the retried search is refused again with
+        // the same wait: the countdown restarts rather than the card staying settled.
+        assert_eq!(text_of(&runtime, "error-retry-label").as_deref(), Some("Retry in 0:60"));
     }
 
     /// `PriceCheckWindow.vue`'s exchange-rate button, and the popover it opens.
@@ -1419,7 +1553,8 @@ mod tests {
     #[test]
     fn a_rare_ring_labels_its_category_and_offers_search() {
         let mut runtime = runtime("adv-rare-ring-mirrored-catalyst");
-        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Category: Ring"));
+        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Doom Band"));
+        assert_eq!(text_of(&runtime, "price-check-class").as_deref(), Some("Ring"));
         assert_eq!(text_of(&runtime, "corrupted-label").as_deref(), Some("Not Corrupted"));
         assert_eq!(text_of(&runtime, "search-label").as_deref(), Some("Search"));
         assert!(runtime.find("trade-table").is_none());
@@ -1452,7 +1587,8 @@ mod tests {
             };
             assert_eq!(error.as_deref(), Some("Retry after 60 seconds"), "{slug}");
             assert!(runtime.find("trade-error").is_some(), "{slug}: the error box");
-            click(&mut runtime, "trade-browser");
+            // The redesign moves Retry and Open in browser into the card's footer.
+            click(&mut runtime, "error-browser");
             let urls = runtime.take_url_requests();
             assert_eq!(urls.len(), 1, "{slug}: {urls:?}");
             assert!(urls[0].contains(path), "{slug}: {path} not in {}", urls[0]);
@@ -1638,7 +1774,9 @@ mod tests {
     #[test]
     fn a_map_searches_by_category() {
         let runtime = runtime("real-map-rare-t16-max-res");
-        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Map"));
+        // The header names the map; its class line is the category the search uses.
+        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Horror Progression"));
+        assert_eq!(text_of(&runtime, "price-check-class").as_deref(), Some("Map"));
         assert_eq!(text_of(&runtime, "search-label").as_deref(), Some("Search"));
     }
 
@@ -1672,7 +1810,7 @@ mod tests {
         let mut runtime = runtime("currency-divine-orb");
         click(&mut runtime, "titlebar-close");
         assert!(!runtime.state.price_check.open);
-        assert!(runtime.find("titlebar").is_none());
+        assert!(runtime.find("price-check-header").is_none());
     }
 
     /// `FiltersBlock.vue` for the rare ring: its three visible rows, with upstream's labels
@@ -1863,26 +2001,27 @@ mod tests {
         assert!(runtime.find("btn-stats-chevron").is_none());
     }
 
-    /// `{{ t('filters.collapse') }} <i>`: a space, then the chevron.
+    /// The redesigned Collapse button: its label and a 10 pt chevron on one secondary-text row.
     #[test]
-    fn collapse_keeps_a_space_before_its_chevron() {
+    fn the_collapse_button_is_a_text_button() {
         let runtime = runtime("real-map-rare-t16-max-res");
-        assert_eq!(text_of(&runtime, "filters-collapse-label").as_deref(), Some("Collapse "));
+        assert_eq!(text_of(&runtime, "filters-collapse-label").as_deref(), Some("Collapse"));
     }
 
-    /// `FilterBtnNumeric.vue`'s `.input` is transparent: the chip draws the background and
-    /// border, so a value like `Map Tier: 16` is plain text, not a box of its own.
+    /// `FilterBtnNumeric.vue`'s `.input` is transparent: the pill draws the background, so a
+    /// value like `Map Tier: 16` is plain text, not a box of its own.
     #[test]
     fn a_numeric_chip_draws_its_value_without_a_box() {
         let runtime = runtime("real-map-rare-t16-max-res");
         let elements = runtime.elements();
         let field = element(&elements, "btn-map_tier-min").expect("the map tier field");
         assert_eq!(field.text.as_deref(), Some("16"));
-        assert_eq!(field.fill, rune::Color::TRANSPARENT, "the chip's background shows through");
-        assert!((field.rect[3] - 20.0).abs() < 0.5, "inside the chip's 22 pt box: {:?}", field.rect);
-        // A stat row's roll keeps `FilterModifier.vue`'s gray-900 box.
+        assert_eq!(field.fill, rune::Color::TRANSPARENT, "the pill's background shows through");
+        assert!((field.rect[3] - 16.0).abs() < 0.5, "inside the pill's 18 pt box: {:?}", field.rect);
+        // A stat row's roll is the design's 28 pt control-filled input.
         let roll = element(&elements, "stat-0-max").expect("the first row's max field");
-        assert_eq!(roll.fill, theme::gray(900));
+        assert_eq!(roll.fill, crate::theme::ds::control_fill());
+        assert!((roll.rect[3] - 28.0).abs() < 0.5, "the design's input: {:?}", roll.rect);
     }
 
     /// `FilterBtnNumeric.vue`'s `inputMinBlur`: an emptied min field shows 0 and turns its
@@ -1909,7 +2048,10 @@ mod tests {
     /// `OnlineFilter.vue`'s label opens `OnlineFilterCore.vue` under it.
     #[test]
     fn the_online_filter_opens_its_panel() {
-        let mut runtime = runtime("adv-rare-ring-mirrored-catalyst");
+        // The live window's height, so the panel has the room below the toolbar it anchors to
+        // (a 640 pt scene is too short for it and the anchor flips above the label).
+        let mut runtime =
+            runtime_app(App::replay("adv-rare-ring-mirrored-catalyst"), (crate::poe1::price_check::WIDTH, HEIGHT));
         click(&mut runtime, "search");
         assert!(runtime.find("online-filter-panel").is_none());
         assert_eq!(text_of(&runtime, "online-filter-label").as_deref(), Some("Merchant Only"));
@@ -1943,39 +2085,36 @@ mod tests {
         assert!(amulet.find("show-hidden").is_some());
     }
 
-    /// The images `PriceTrend.vue` and `ItemQuickPrice.vue` draw: the item's art from the
-    /// CDN (replayed from the screenshot harness's recordings) and the chaos/divine icons
-    /// from the reference's `public/images`, at the sizes the templates give them.
+    /// The images the redesigned header and estimate band draw: the item's art from the CDN
+    /// (replayed from the screenshot harness's recordings) and the chaos/divine icons from the
+    /// reference's `public/images`, at the design's sizes.
     #[test]
     fn a_scene_shows_the_item_art_and_the_currency_icons() {
         let orb = runtime("currency-divine-orb");
         let elements = orb.elements();
-        let art = element(&elements, "trend-item-icon").expect("the divine orb's art");
+        let art = element(&elements, "price-check-icon").expect("the divine orb's art");
         assert_eq!(art.role, "img", "a decoded image, not the placeholder");
         assert!(
             art.label.as_deref().is_some_and(|label| label.starts_with("https://web.poecdn.com/")),
             "{:?}",
             art.label
         );
-        assert_eq!([art.rect[2], art.rect[3]], [32.0, 32.0], "`w-8 h-8`");
+        assert_eq!([art.rect[2], art.rect[3]], [30.0, 30.0], "the header's 30 pt art");
 
-        // `ItemQuickPrice.vue`'s `isValuable`: a chaos price gets `chaos.png`.
+        // The estimate's currency icon: a chaos price gets `chaos.png`, at 26 pt.
         let currency = element(&elements, "trend-currency-icon").expect("the price's currency");
         assert_eq!(currency.role, "img");
         assert_eq!(currency.label.as_deref(), Some("/images/chaos.png"));
-        assert_eq!([currency.rect[2], currency.rect[3]], [32.0, 32.0]);
+        assert_eq!([currency.rect[2], currency.rect[3]], [26.0, 26.0]);
 
-        // `TradeBulk.vue`'s two totals: `chaos.png` and `divine.png`.
-        assert_eq!(
-            element(&elements, "bulk-currency-chaos-icon").and_then(|icon| icon.label.as_deref()),
-            Some("/images/chaos.png")
-        );
-        assert_eq!(
-            element(&elements, "bulk-currency-divine-icon").and_then(|icon| icon.label.as_deref()),
-            Some("/images/divine.png")
-        );
+        // The bulk rows' paid currency: the first chaos offers get `chaos.png` at 18 pt.
+        let rate = element(&elements, "bulk-0-currency-icon").expect("the offer's currency");
+        assert_eq!(rate.role, "img");
+        assert_eq!(rate.label.as_deref(), Some("/images/chaos.png"));
+        assert_eq!([rate.rect[2], rate.rect[3]], [18.0, 18.0]);
+        assert!(element(&elements, "bulk-currency-chaos-icon").is_none(), "the old totals are gone");
 
-        // The title bar's exchange-rate popover shows a divine beside the chaos rate.
+        // The header's exchange-rate popover shows a divine beside the chaos rate.
         let mut popped = runtime("currency-divine-orb");
         click(&mut popped, "titlebar-exchange");
         let elements = popped.elements();
@@ -2341,6 +2480,8 @@ mod tests {
     fn the_poe2_trial_coin_shows_its_area_level_and_listings() {
         let runtime = runtime("poe2-currency-djinn-barya");
         assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Djinn Barya"));
+        assert_eq!(text_of(&runtime, "price-check-class").as_deref(), Some("Currency"));
+        assert_eq!(text_of(&runtime, "price-check-area-level").as_deref(), Some("Area level 65"));
         assert!(runtime.find("corrupted").is_none(), "a currency has no corruption state");
         // `awardedAscendancyPoints` and `areaLevel`, in `FiltersBlock.vue`'s chip order.
         assert_eq!(text_of(&runtime, "btn-ascendancy_points-label").as_deref(), Some("Points:"));
@@ -2349,7 +2490,7 @@ mod tests {
         assert_eq!(text_of(&runtime, "btn-area_level-min").as_deref(), Some("65"));
         assert!(runtime.find("btn-stats").is_none(), "it has no stat filters");
         // The header's poe.ninja rate, `Math.round(xchgRate)`.
-        assert_eq!(text_of(&runtime, "titlebar-rate-text").as_deref(), Some("132"));
+        assert_eq!(text_of(&runtime, "titlebar-exchange-rate").as_deref(), Some("132"));
         // `listingType: 'securable'` is the reference's `Instant`.
         assert_eq!(text_of(&runtime, "online-filter-label").as_deref(), Some("Instant"));
         assert!(runtime.find("search-label").is_none(), "it searches as soon as it opens");
@@ -2367,7 +2508,9 @@ mod tests {
     #[test]
     fn the_poe2_rare_bow_lists_its_stat_rows() {
         let mut runtime = runtime("poe2-ee2-rare-item");
-        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Category: Bow"));
+        // The header names the item and puts the trade category on its subtitle.
+        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Oblivion Strike"));
+        assert_eq!(text_of(&runtime, "price-check-class").as_deref(), Some("Bow"));
         assert_eq!(text_of(&runtime, "corrupted-label").as_deref(), Some("Not Corrupted"));
         assert_eq!(text_of(&runtime, "btn-item_level-label").as_deref(), Some("Item Level:"));
         assert_eq!(text_of(&runtime, "btn-item_level-min").as_deref(), Some("80"));
@@ -2467,13 +2610,13 @@ mod tests {
         assert_eq!(text_of(&runtime, "trade-matched-total").as_deref(), Some("866"));
     }
 
-    /// EE2's images: the item's art beside the `?` row (`ItemQuickPrice.vue`'s `itemImg`),
+    /// EE2's images: the item's art in the card header (`ItemQuickPrice.vue`'s `itemImg`),
     /// and the item-editor button's `augments/empty-socket.png` (`FiltersBlock.vue`).
     #[test]
     fn the_poe2_window_shows_its_item_art_and_socket() {
         let unique = runtime("poe2-ee2-unique-item");
         let elements = unique.elements();
-        let art = element(&elements, "trend-item-icon").expect("the unique's art");
+        let art = element(&elements, "price-check-icon").expect("the unique's art");
         assert_eq!(art.role, "img");
         assert!(
             art.label.as_deref().is_some_and(|label| label.starts_with("https://web.poecdn.com/")),
@@ -2487,8 +2630,9 @@ mod tests {
         let socket = element(&elements, "item-editor-icon").expect("the editor's socket");
         assert_eq!(socket.role, "img");
         assert_eq!(socket.label.as_deref(), Some("/images/augments/empty-socket.png"));
-        // No trend row for a craftable rare: the reference draws none, so no art is loaded.
-        assert!(element(&elements, "trend-item-icon").is_none());
+        // The header always has the item's art, even when poe.ninja has no price row.
+        assert!(element(&elements, "price-check-icon").is_some());
+        assert!(element(&elements, "trend-item-icon").is_none(), "the old trend row's art is gone");
     }
 
     /// EE2's waystone: the map tier chip, "Stats ignored", the Explicit toggle and the
@@ -2496,7 +2640,8 @@ mod tests {
     #[test]
     fn the_poe2_waystone_shows_its_unknown_modifier() {
         let mut runtime = runtime("poe2-ee2-rare-map");
-        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Category: Map"));
+        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Desolate Route"));
+        assert_eq!(text_of(&runtime, "price-check-class").as_deref(), Some("Map"));
         assert_eq!(text_of(&runtime, "btn-map_tier-label").as_deref(), Some("Map Tier:"));
         assert_eq!(text_of(&runtime, "btn-map_tier-min").as_deref(), Some("14"));
         assert_eq!(text_of(&runtime, "btn-stats-label").as_deref(), Some("Stats ignored"));
@@ -2509,7 +2654,7 @@ mod tests {
         // The trade site's data has no stat for the last line: it stays unknown.
         let text = text_of(&runtime, "unknown-0-text").unwrap_or_default();
         assert!(text.contains("Monster Critical Damage Bonus"), "{text}");
-        assert_eq!(text_of(&runtime, "unknown-0-type").as_deref(), Some("explicit — "));
+        assert_eq!(text_of(&runtime, "unknown-0-type").as_deref(), Some("explicit —"));
         assert_eq!(text_of(&runtime, "unknown-0-unrecognized").as_deref(), Some("Not recognized modifier"));
         assert!(runtime.find("unknown-0-reload-button").is_some());
         // A waystone waits for Search too.
@@ -2594,6 +2739,140 @@ mod tests {
             assert_eq!(icon.role, "img", "{key}");
             assert_eq!(icon.label.as_deref(), Some(label), "{key}");
         }
+    }
+
+    /// The item listings: Down and Up move the selected row, a press selects one, and Enter
+    /// copies that listing's whisper. The footer reports the copy until the clock runs on.
+    #[test]
+    fn the_poe2_listings_select_with_the_arrows_and_enter_copies_the_whisper() {
+        // The live window's height, so the table's third row is inside the card's clip.
+        let mut runtime = runtime_app(
+            App::with_mode_poe2(&crate::corpus_poe2("ee2-rare-item"), Mode::Replay),
+            (crate::poe2::price_check::WIDTH, HEIGHT),
+        );
+        click(&mut runtime, "search");
+        assert_eq!(runtime.state.poe2.as_ref().unwrap().selected, 0, "the first row starts selected");
+        press_key(&mut runtime, rune::Key::Down);
+        assert_eq!(runtime.state.poe2.as_ref().unwrap().selected, 1);
+        press_key(&mut runtime, rune::Key::Up);
+        assert_eq!(runtime.state.poe2.as_ref().unwrap().selected, 0);
+        press_key(&mut runtime, rune::Key::Up);
+        assert_eq!(runtime.state.poe2.as_ref().unwrap().selected, 0, "the first row is the top");
+
+        click(&mut runtime, "listing-row-3");
+        assert_eq!(runtime.state.poe2.as_ref().unwrap().selected, 3, "a press selects the row");
+        press_key(&mut runtime, rune::Key::Enter);
+        let whisper = copied(&mut runtime);
+        assert!(whisper.starts_with('@'), "{whisper}");
+        assert!(whisper.contains("Hi, I would like to buy your Rider Bow"), "{whisper}");
+        assert!(whisper.contains("listed for 1 exalted in Standard"), "{whisper}");
+        assert_eq!(text_of(&runtime, "price-check-status").as_deref(), Some("Copied"));
+        runtime.frame(2.0);
+        assert!(runtime.find("price-check-status").is_none(), "the status is brief");
+    }
+
+    /// The bulk table: the selected offer's whisper is the bulk exchange's (`for my N div`).
+    #[test]
+    fn the_poe2_bulk_rows_select_and_enter_copies_an_offer() {
+        use crate::poe2::price_check::trade::bulk::{BulkPricingResult, BulkSearch};
+        use crate::poe2::price_check::trade::{BulkCurrency, BulkResults};
+        use wraex_poe2::results::AccountStatus;
+
+        let mut app = App::with_mode_poe2(&corpus_poe2("ee2-uncut-skill-gem"), Mode::Replay);
+        let check = app.poe2.as_mut().expect("the PoE2 window");
+        let row = |id: &str, exchange: f64, item: f64| BulkPricingResult {
+            id: id.to_owned(),
+            relative_date: "1 day ago".to_owned(),
+            exchange_amount: exchange,
+            item_amount: item,
+            stock: 12.0,
+            account_status: AccountStatus::Online,
+            is_mine: false,
+            account_name: "someone".to_owned(),
+            ign: "Someone".to_owned(),
+        };
+        check.trade.error = None;
+        check.do_search = true;
+        check.trade.selected = BulkCurrency::Divine;
+        check.trade.bulk = Some(BulkResults {
+            divine: Some(BulkSearch {
+                query_id: "query".to_owned(),
+                have_tag: "divine".to_owned(),
+                total: 9.0,
+                listed: vec![row("a", 2.0, 1.0), row("b", 4.0, 2.0)],
+            }),
+            ..Default::default()
+        });
+        let mut runtime = runtime_app(app, scene_size(None));
+        press_key(&mut runtime, rune::Key::Down);
+        assert_eq!(runtime.state.poe2.as_ref().unwrap().selected, 1);
+        click(&mut runtime, "listing-row-0");
+        press_key(&mut runtime, rune::Key::Enter);
+        let whisper = copied(&mut runtime);
+        assert!(whisper.contains("for my 2 Divine Orb"), "{whisper}");
+        assert!(whisper.contains("in Standard"), "{whisper}");
+    }
+
+    /// The footer hints are bound to their keys: `Copy whisper` copies, `Actions` asks for the
+    /// action list, and Escape closes the card as the close button does.
+    #[test]
+    fn the_poe2_footer_and_escape_drive_the_card() {
+        let mut runtime = runtime("poe2-currency-djinn-barya");
+        click(&mut runtime, "price-check-copy");
+        assert!(copied(&mut runtime).contains("Hi, I would like to buy your"));
+        click(&mut runtime, "price-check-actions");
+        assert!(runtime.state.poe2.as_ref().unwrap().actions_open);
+        press_key(&mut runtime, rune::Key::Command('k'));
+        assert!(runtime.state.poe2.as_ref().unwrap().actions_open);
+
+        press_key(&mut runtime, rune::Key::Escape);
+        assert!(!runtime.state.poe2.as_ref().unwrap().open, "Escape closes it");
+        assert!(runtime.find("price-check-header").is_none());
+    }
+
+    /// Ctrl C on the unknown-item card copies its item text; the footer reports it.
+    #[test]
+    fn the_poe2_unknown_item_card_copies_its_text() {
+        let mut runtime = runtime("poe2-error-not-an-item");
+        press_key(&mut runtime, rune::Key::Command('c'));
+        let text = copied(&mut runtime);
+        assert!(text.contains("This is not an item"), "{text}");
+        assert_eq!(text_of(&runtime, "price-check-status").as_deref(), Some("Copied"));
+        // The card's Enter hint asks for the league's prices again; a scene has no worker.
+        press_key(&mut runtime, rune::Key::Enter);
+        assert!(runtime.state.poe2.as_ref().unwrap().open);
+        assert!(runtime.find("error-raw-text").is_some());
+        runtime.frame(2.0);
+        assert!(runtime.state.poe2.as_ref().unwrap().status().is_none(), "the status is brief");
+    }
+
+    /// The rate-limited search's footer counts the wait down from the error and lets Ctrl R
+    /// retry once it has run out.
+    #[test]
+    fn the_poe2_rate_limit_counts_down_and_ctrl_r_retries() {
+        let mut runtime = runtime("poe2-ee2-rare-item-rate-limited");
+        assert_eq!(text_of(&runtime, "error-retry-label").as_deref(), Some("Retry in 0:60"));
+        assert!(!runtime.state.poe2.as_ref().unwrap().retry_allowed());
+        press_key(&mut runtime, rune::Key::Command('r'));
+        assert!(!runtime.state.poe2.as_ref().unwrap().retry_allowed(), "still counting down");
+
+        runtime.frame(60.0);
+        assert_eq!(text_of(&runtime, "error-retry-label").as_deref(), Some("Retry in 0:00"));
+        assert!(runtime.state.poe2.as_ref().unwrap().retry_allowed());
+        press_key(&mut runtime, rune::Key::Command('r'));
+        runtime.frame(0.0);
+        assert_eq!(text_of(&runtime, "error-retry-label").as_deref(), Some("Retry in 0:60"));
+    }
+
+    /// The header's `⇄ 132` button opens the divine table in the core currency.
+    #[test]
+    fn the_poe2_exchange_rate_button_opens_its_popover() {
+        let mut runtime = runtime("poe2-currency-djinn-barya");
+        assert!(runtime.find("exchange-popover").is_none());
+        click(&mut runtime, "titlebar-exchange");
+        assert!(runtime.find("exchange-popover").is_some());
+        assert_eq!(text_of(&runtime, "exchange-3").as_deref(), Some("0.3 div \u{21d2} 40 ex"));
+        assert!(runtime.find("exchange-divine-icon").is_some());
     }
 
     /// Closing one game's window leaves the other's state alone.

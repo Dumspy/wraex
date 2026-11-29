@@ -11,7 +11,7 @@ use wraex_poe2::data::Namespace;
 use wraex_poe2::filters::StatFilter;
 
 use crate::poe2::price_check::PriceCheck;
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::ui::art;
 
 /// The anointment's oils and their total, when every oil is priced.
@@ -30,7 +30,7 @@ pub fn view(check: &PriceCheck, filter: &StatFilter, index: usize) -> Option<El>
         })?;
         total += price.info.primary_value;
         // `:src="oil.icon"`, or `/images/404.png` when the data has none: `w-8 h-8`.
-        let size = (theme::rem(2.0), theme::rem(2.0));
+        let size = (32.0, 32.0);
         let picture = if item.icon.is_empty() || item.icon == "%NOT_FOUND%" {
             art::local_sized(wraex_core::GameId::Poe2, "404.png", size)
         } else {
@@ -40,10 +40,10 @@ pub fn view(check: &PriceCheck, filter: &StatFilter, index: usize) -> Option<El>
     }
     let price = check.prices.auto_currency(total, false);
     Some(
-        row().key(format!("stat-{index}-anointment")).items_center().gap(theme::rem(0.25)).child(icons).child(
+        row().key(format!("stat-{index}-anointment")).items_center().gap(4.0).child(icons).child(
             text(format!("{} ×", wraex_poe2::prices::display_rounding(price.min, false, false)))
                 .key(format!("stat-{index}-anointment-price"))
-                .font(type_::SM),
+                .font(ds::type_::BODY),
         ),
     )
 }

@@ -135,6 +135,17 @@ pub fn warning(size: f32, color: Color) -> El {
     glyph('\u{f071}', size, SOLID, color)
 }
 
+/// `fas fa-exclamation-circle`: the design's alert glyph (a circle with a mark), for the
+/// unknown-item card and the trade error box.
+pub fn alert(size: f32, color: Color) -> El {
+    glyph('\u{f06a}', size, SOLID, color)
+}
+
+/// `fas fa-clock`: the rate-limited search's clock.
+pub fn clock(size: f32, color: Color) -> El {
+    glyph('\u{f017}', size, SOLID, color)
+}
+
 /// `fas fa-skull-crossbones` (`MapStatButton.vue`'s deadly decision).
 pub fn skull(size: f32, color: Color) -> El {
     glyph('\u{f714}', size, SOLID, color)

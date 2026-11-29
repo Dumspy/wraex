@@ -71,6 +71,9 @@ pub fn card_header(
 /// What a [`Hint`] runs when pressed.
 type HintFn<S> = Box<dyn Fn(&mut S)>;
 
+/// What a [`Hint`] runs when pressed, for an action that needs Rune's `Tx`.
+type HintTxFn<S> = Box<dyn Fn(&mut S, &mut rune::Tx)>;
+
 /// A footer hint: `<label> <keycap>`, e.g. `Copy whisper` `↵`.
 ///
 /// `primary` draws the label in [`ds::fg`] at 500; otherwise it is [`ds::fg_secondary`]. The
@@ -86,6 +89,8 @@ pub struct Hint<S = ()> {
     pub primary: bool,
     /// What pressing the hint does.
     pub on_press: HintFn<S>,
+    /// What pressing the hint does when it needs Rune's `Tx` (a clipboard write, a URL).
+    on_press_tx: Option<HintTxFn<S>>,
 }
 
 impl<S> fmt::Debug for Hint<S> {
@@ -108,24 +113,53 @@ impl<S: 'static> Hint<S> {
         primary: bool,
         on_press: impl Fn(&mut S) + 'static,
     ) -> Self {
-        Self { key: key.into(), label: label.into(), keys: keys.into(), primary, on_press: Box::new(on_press) }
+        Self {
+            key: key.into(),
+            label: label.into(),
+            keys: keys.into(),
+            primary,
+            on_press: Box::new(on_press),
+            on_press_tx: None,
+        }
+    }
+
+    /// A hint whose action needs the window's `Tx` (opening a URL or writing the clipboard).
+    pub fn tx(
+        key: impl Into<String>,
+        label: impl Into<String>,
+        keys: impl Into<String>,
+        primary: bool,
+        on_press: impl Fn(&mut S, &mut rune::Tx) + 'static,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            keys: keys.into(),
+            primary,
+            on_press: Box::new(|_| {}),
+            on_press_tx: Some(Box::new(on_press)),
+        }
     }
 
     /// The hint as one button: its label and its keycap.
     fn into_el(self) -> El {
-        let Self { key, label, keys, primary, on_press } = self;
+        let Self { key, label, keys, primary, on_press, on_press_tx } = self;
         let (font, color) =
             if primary { (ds::type_::BODY_MEDIUM, ds::fg()) } else { (ds::type_::BODY, ds::fg_secondary()) };
-        row()
+        let mut hint = row()
             .key(key.as_str())
             .gap(10.0)
             .items_center()
             .focusable(true)
             .role("button")
             .label(label.as_str())
-            .on_press(move |state: &mut S| on_press(state))
             .child(text(label.as_str()).key(format!("{key}-label")).font(font).color(color))
-            .child(keycap(&keys).key(format!("{key}-keycap")))
+            .child(keycap(&keys).key(format!("{key}-keycap")));
+        hint = match on_press_tx {
+            Some(on_press) => hint.on_press_tx(move |state: &mut S, tx: &mut rune::Tx| on_press(state, tx)),
+            None => hint.on_press(move |state: &mut S| on_press(state)),
+        };
+        hint
     }
 }
 

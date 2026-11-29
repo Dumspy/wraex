@@ -16,6 +16,7 @@ use std::sync::{Arc, OnceLock};
 use rune::{TextEdit, Waker};
 use serde::{Deserialize, Deserializer};
 use wraex_core::Rarity;
+use wraex_core::num::f64_to_u32;
 use wraex_game::ParseError;
 use wraex_poe1::data::{Data, source};
 use wraex_poe1::filters::create_item_filters::{CreateOptions, category_to_trade_id};
@@ -33,8 +34,15 @@ use wraex_poe1::ultimatum::{Ultimatum, UltimatumValue};
 
 use crate::trade::Mode;
 
-/// `#price-window`'s width (`PriceCheckWindow.vue`): `width: 28.75rem`.
-pub const WIDTH: f32 = 28.75 * crate::theme::REM;
+/// The price-check card's width: the design's 560 pt card
+/// (`docs/design/screens/00-price-check-bulk.html`).
+pub const WIDTH: f32 = 560.0;
+
+/// The size a `--scene` price check renders at.
+///
+/// The mock's 600×640 backdrop keeps a 20 pt margin around the 560 pt card, and a scene draws
+/// the card alone. The live window is the overlay's full height instead.
+pub const SCENE_SIZE: (f32, f32) = (WIDTH, 640.0);
 
 /// The league a fresh install prices in. Upstream fills in `leagues.selectedId` from the trade
 /// site's league list; the reference screenshots (`tools/golden/screens`) select Standard.
@@ -45,6 +53,9 @@ pub const TRADE_HOST: &str = "www.pathofexile.com";
 
 /// `PriceCheckWidget.apiLatencySeconds`: every rate-limit window is that much longer.
 pub const API_LATENCY_SECONDS: f64 = 2.0;
+
+/// How long the footer says `Copied` after a copy, in seconds.
+const COPIED_SECONDS: f64 = 1.5;
 
 /// What the title bar shows before a league is selected (`PriceCheckWindow.vue`'s `title`).
 pub const APP_NAME: &str = "Awakened PoE Trade";
@@ -195,6 +206,19 @@ pub struct PriceCheck {
     pub online_open: bool,
     /// `PriceCheckWindow.vue`'s exchange-rate popover (`UiPopover` on the `⇄ 891` button).
     pub exchange_open: bool,
+    /// The selected row of the results table (`TradeListing.vue`'s `selectedIndex`): Up and
+    /// Down move it, a press on a row sets it, and Enter copies that listing's whisper.
+    pub selected: usize,
+    /// `open_actions` was called (Ctrl K): the item-check action list will use it.
+    pub actions_open: bool,
+    /// The transient footer status (`Copied`), cleared after a moment by [`PriceCheck::tick`].
+    copied_until: Option<f64>,
+    /// The clock the last [`PriceCheck::tick`] saw, in seconds.
+    clock: f64,
+    /// When the trade error's `Retry after N seconds` countdown ends.
+    retry_deadline: Option<f64>,
+    /// The second the footer showed last, so the countdown redraws once a second.
+    retry_shown: Option<u32>,
     /// `FilterModifier.vue`'s `.mods`: the row whose sources are shown while the pointer is
     /// on it (only with the Mods toggle on).
     pub source_hover: Option<StatPath>,
@@ -303,6 +327,12 @@ impl PriceCheck {
             trade: trade::Trade::new(mode, client),
             online_open: false,
             exchange_open: false,
+            selected: 0,
+            actions_open: false,
+            copied_until: None,
+            clock: 0.0,
+            retry_deadline: None,
+            retry_shown: None,
             source_hover: None,
             focused_field: None,
         };
@@ -335,6 +365,202 @@ impl PriceCheck {
         let priced = self.prices.poll();
         let blurred = self.sync_input_focus();
         landed || priced || blurred
+    }
+
+    /// `AppSpec::poll`'s clock: advances the trade error's `Retry in 0:NN` countdown and
+    /// expires the `Copied` footer status. True when either changed, so the card redraws.
+    pub fn tick(&mut self, clock: f64) -> bool {
+        self.clock = clock;
+        let mut changed = false;
+        if self.retry_deadline.is_none()
+            && self.do_search
+            && let Some(seconds) = self.trade.error.as_deref().and_then(rate_limit_seconds)
+        {
+            self.retry_deadline = Some(clock + seconds);
+        }
+        if let Some(deadline) = self.retry_deadline {
+            let shown = f64_to_u32((deadline - clock).max(0.0).ceil());
+            if self.retry_shown != Some(shown) {
+                self.retry_shown = Some(shown);
+                changed = true;
+            }
+        }
+        if self.copied_until.is_some_and(|until| clock >= until) {
+            self.copied_until = None;
+            changed = true;
+        }
+        changed
+    }
+
+    /// The trade error's `Retry in 0:NN` label while its rate limit stands
+    /// (`docs/design/screens/01-price-check-errors.html`).
+    pub fn retry_label(&self) -> Option<String> {
+        let deadline = self.retry_deadline?;
+        let seconds = f64_to_u32((deadline - self.clock).max(0.0).ceil());
+        Some(format!("Retry in 0:{seconds:02}"))
+    }
+
+    /// `Retry` and Ctrl R are allowed once the rate limit's countdown has run out. An error
+    /// that carries no countdown is retryable at once.
+    pub fn retry_allowed(&self) -> bool {
+        self.do_search
+            && self.trade.error.is_some()
+            && self.retry_deadline.is_none_or(|deadline| self.clock >= deadline)
+    }
+
+    /// Ctrl R: search again when [`PriceCheck::retry_allowed`].
+    pub fn retry(&mut self) -> bool {
+        if !self.retry_allowed() {
+            return false;
+        }
+        self.start_search();
+        true
+    }
+
+    /// The footer's transient status: `Copied` for a moment after a copy.
+    pub fn status(&self) -> Option<&str> {
+        self.copied_until.is_some().then_some("Copied")
+    }
+
+    /// Note that the clipboard was written, so the footer says so until [`PriceCheck::tick`]
+    /// clears it.
+    const fn mark_copied(&mut self) {
+        self.copied_until = Some(self.clock + COPIED_SECONDS);
+    }
+
+    /// Ctrl K's action list. It only records the request: the item-check action list will use
+    /// the flag.
+    pub const fn open_actions(&mut self) {
+        self.actions_open = true;
+    }
+
+    /// A press on a result row (`TradeListing.vue`'s row click).
+    pub const fn select_row(&mut self, index: usize) {
+        self.selected = index;
+    }
+
+    /// Up and Down: move the selected result row, clamped to the table.
+    pub fn move_selection(&mut self, delta: isize) -> bool {
+        let count = self.row_count();
+        if count == 0 {
+            return false;
+        }
+        let last = count.saturating_sub(1);
+        let next = self.selected.saturating_add_signed(delta).min(last);
+        if next == self.selected {
+            return false;
+        }
+        self.selected = next;
+        true
+    }
+
+    /// How many rows the results table draws: the selected currency's offers (with the market
+    /// ratio among them) for bulk, the grouped listings otherwise.
+    pub fn row_count(&self) -> usize {
+        match self.trade.api(self) {
+            Api::Trade => trade::listing::grouped(&self.trade.rows, self.trade.collapse_merchant).len(),
+            Api::Bulk => trade::bulk::table_rows(self).len(),
+        }
+    }
+
+    /// The whisper for the selected row: what Enter and the footer's `Copy whisper` copy. The
+    /// market-ratio row is poe.ninja's own price, not a seller's, so it has none.
+    pub fn whisper(&self) -> Option<String> {
+        let item = self.item()?;
+        let name = item.base_type_or_name();
+        let league = &self.item_filters()?.trade.league;
+        match self.trade.api(self) {
+            Api::Trade => {
+                let rows = trade::listing::grouped(&self.trade.rows, self.trade.collapse_merchant);
+                let listing = &rows.get(self.selected)?.result;
+                let price =
+                    format!("{} {}", wraex_core::js::number_to_string(listing.price_amount), listing.price_currency);
+                let seller = if listing.ign.is_empty() { &listing.account_name } else { &listing.ign };
+                Some(format!("@{seller} Hi, I would like to buy your {name} listed for {price} in {league}"))
+            }
+            Api::Bulk => {
+                let row = *trade::bulk::table_rows(self).get(self.selected)?;
+                let trade::market_ratio::Row::Offer(index) = row else { return None };
+                let listing = trade::bulk::selected_listed(self).get(index)?;
+                let seller = if listing.ign.is_empty() { &listing.account_name } else { &listing.ign };
+                let pay = match self.trade.selected {
+                    trade::BulkCurrency::Chaos => "Chaos Orb",
+                    trade::BulkCurrency::Stable => "Divine Orb",
+                };
+                Some(format!(
+                    "@{seller} Hi, I would like to buy your {} {name} for my {} {pay} in {league}",
+                    wraex_core::js::number_to_string(listing.item_amount),
+                    wraex_core::js::number_to_string(listing.exchange_amount),
+                ))
+            }
+        }
+    }
+
+    /// Enter and the `Copy whisper` hint: put the selected listing's whisper on the clipboard.
+    pub fn copy_whisper(&mut self, tx: &mut rune::Tx) -> bool {
+        let Some(whisper) = self.whisper() else { return false };
+        tx.copy(whisper);
+        self.mark_copied();
+        true
+    }
+
+    /// Ctrl C on the unknown-item card: its item text, back on the clipboard.
+    pub fn copy_item_text(&mut self, tx: &mut rune::Tx) {
+        tx.copy(self.text.trim_end().to_owned());
+        self.mark_copied();
+    }
+
+    /// `Reload trade data` on the unknown-item card: ask poe.ninja for the league again.
+    pub fn reload_prices(&mut self) {
+        let league = self.league.clone();
+        self.prices.queue(&league, true);
+    }
+
+    /// `Open in browser` (and Enter over a failed search): the search's trade-site page, back
+    /// to the Search row as the reference's Browser button does.
+    pub fn open_in_browser(&mut self, tx: &mut rune::Tx) {
+        if let Some(url) = self.trade_link()
+            && let Err(error) = tx.open_url(&url)
+        {
+            wraex_platform::log!("could not open {url}: {error}");
+        }
+        self.reset_search();
+    }
+
+    /// Keys the price-check card takes before the overlay's own: Escape closes, Enter copies
+    /// the whisper (or opens the failed search), Up/Down move the selection, Ctrl C copies the
+    /// unknown item's text, Ctrl R retries and Ctrl K asks for the actions.
+    pub fn on_key(&mut self, event: &rune::KeyEvent, tx: &mut rune::Tx) -> bool {
+        use rune::Key;
+        match &event.key {
+            Key::Escape => {
+                self.close();
+                true
+            }
+            Key::Enter => {
+                if self.do_search && self.trade.error.is_some() {
+                    self.open_in_browser(tx);
+                    true
+                } else if self.item.is_err() {
+                    self.reload_prices();
+                    true
+                } else {
+                    self.copy_whisper(tx)
+                }
+            }
+            Key::Up => self.move_selection(-1) || self.row_count() > 0,
+            Key::Down => self.move_selection(1) || self.row_count() > 0,
+            Key::Command('c') if self.item.is_err() => {
+                self.copy_item_text(tx);
+                true
+            }
+            Key::Command('r') => self.retry(),
+            Key::Command('k') => {
+                self.open_actions();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// `FilterBtnNumeric.vue`'s `@blur="inputMinBlur"`: Rune keeps `TextEdit::focused` for
@@ -481,6 +707,9 @@ impl PriceCheck {
 
     /// `CheckedItem.vue`'s `execSearch`: build the request and hand it to the trade state.
     fn search(&mut self) {
+        self.selected = 0;
+        self.retry_deadline = None;
+        self.retry_shown = None;
         let Some(item) = self.item() else { return };
         let Some(filters) = self.item_filters().cloned() else { return };
         let stats = self.item_stats().to_vec();
@@ -1072,6 +1301,14 @@ fn parse_number(text: &str) -> Option<f64> {
         return None;
     }
     text.parse::<f64>().ok().filter(|value| value.is_finite())
+}
+
+/// The seconds a trade error asks the caller to wait (`Retry after 60 seconds`), for the
+/// error footer's `Retry in 0:60` countdown.
+fn rate_limit_seconds(error: &str) -> Option<f64> {
+    let rest = error.split("Retry after ").nth(1)?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
 }
 
 /// `CheckedItem.vue`'s first `doSearch`, with the widget's defaults (`smartInitialSearch: true`,
