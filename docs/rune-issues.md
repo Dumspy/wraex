@@ -69,3 +69,13 @@ re-check each entry: drop the workaround if the bug is gone.
   `q` the same way — and falls back to the bare search/exchange page when the encoded link would
   exceed the limit (`MAX_LINK_LEN`). A refusal is logged with `wraex_platform::log!` instead of
   dropped (`rust/crates/core/src/trade/site_link.rs`, `rust/crates/app/src/poe{1,2}/price_check/trade/`).
+
+## No baseline alignment in a row
+
+- **Seen:** porting the quick-math result block (`docs/design/screens/09-quick-math.html`), whose
+  `30px/700` value and `13px` "result" caption sit on one baseline (`align-items: baseline`).
+- **Cause:** `El` rows lay children out with `items_start`, `items_center`, `items_end` or
+  `items_stretch` (`crates/rune/src/el/layout.rs`); there is no baseline-aligned cross axis.
+- **Workaround:** the value and caption share a row with `items_center`, which is a few points
+  off the mock's shared baseline. (`El::border_dash` does exist, so the add rows' dashed `+`
+  tiles need no workaround.) (`rust/crates/app/src/quick_math.rs`).

@@ -841,9 +841,14 @@ pub const SCENES: &[Scene] = &[
     // level 72 / area 80 state ([`widgets::xp_tracker::scene_state`]).
     ("poe2-widget-xp-tracker", |app| app.show_widget(GameId::Poe2, widgets::Kind::XpTracker)),
     // The quick-math bar (issue #6): a spot for trade maths, with the issue's own example,
-    // an empty bar and a division by zero. The live shell opens it at the cursor with
-    // `quickMathKey` and copies the entered value; these scenes draw it alone.
+    // an empty bar and a division by zero. The mock's history row is seeded by submitting its
+    // own expression first. The live shell opens it at the cursor with `quickMathKey` and
+    // copies the entered value; these scenes draw it alone.
     ("quick-math", |app| {
+        app.quick_math.open();
+        app.quick_math.set_input("2737 / 20");
+        app.quick_math.submit();
+        app.quick_math.take_copied();
         app.quick_math.open();
         app.quick_math.set_input("1.5k / 3 + (20 - 2.5) * 4");
     }),
@@ -2690,7 +2695,11 @@ mod tests {
     fn the_quick_math_scene_shows_its_grouped_result() {
         assert_eq!(scene_size(Some("quick-math")), (quick_math::WIDTH, quick_math::HEIGHT));
         let runtime = runtime("quick-math");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("= 570"));
+        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("570"));
+        assert_eq!(text_of(&runtime, "quick-math-result-caption").as_deref(), Some("result"));
+        assert_eq!(text_of(&runtime, "quick-math-history-0-expression").as_deref(), Some("2737 / 20"));
+        assert_eq!(text_of(&runtime, "quick-math-history-0-value").as_deref(), Some("136.85"));
+        assert_eq!(text_of(&runtime, "quick-math-hint-copy-label").as_deref(), Some("Copy 570"));
         let elements = runtime.elements();
         let card = element(&elements, quick_math::WM_TYPE).expect("the bar");
         assert_eq!(card.rect, [0.0, 0.0, quick_math::WIDTH, quick_math::HEIGHT], "the scene's window is the card");
@@ -2711,14 +2720,15 @@ mod tests {
         let mut runtime = runtime("quick-math");
         replace_input(&mut runtime, "quick-math-input", "2k*3");
         assert_eq!(runtime.state.quick_math.text(), "2k*3");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("= 6,000"));
+        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("6,000"));
     }
 
-    /// An empty bar shows what Enter and Escape do rather than an error.
+    /// An empty bar shows a muted dash and says what Enter and Escape do rather than an error.
     #[test]
     fn the_empty_quick_math_bar_shows_its_hint() {
         let runtime = runtime("quick-math-empty");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("Enter copies \u{b7} Esc closes"));
+        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("\u{2014}"));
+        assert_eq!(text_of(&runtime, "quick-math-result-caption").as_deref(), Some("Enter copies \u{b7} Esc closes"));
         assert_eq!(text_of(&runtime, "quick-math-input").as_deref(), Some(""));
     }
 
@@ -2739,7 +2749,7 @@ mod tests {
             runtime.frame(1.0 / 60.0);
         }
         assert_eq!(runtime.state.quick_math.text(), "2*3", "the field took the keys without a click");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("= 6"));
+        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("6"));
     }
 
     /// Enter submits the typed expression: the bar closes and the shell is handed the plain
@@ -2762,7 +2772,7 @@ mod tests {
         runtime.key(rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() });
         runtime.frame(1.0 / 60.0);
         assert_eq!(runtime.state.quick_math.text(), "2k*3");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("= 6,000"));
+        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("6,000"));
         runtime.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
         runtime.frame(1.0 / 60.0);
         assert_eq!(runtime.state.quick_math.text(), "");
@@ -2777,5 +2787,20 @@ mod tests {
         runtime.frame(1.0 / 60.0);
         assert!(!runtime.state.quick_math.open);
         assert!(runtime.find("quick-math-result").is_none());
+    }
+
+    /// The footer's hints are buttons bound to the keys they show: `Copy 570 ↵` submits and
+    /// `Close Esc` closes.
+    #[test]
+    fn the_quick_math_footer_hints_copy_and_close() {
+        let mut copying = runtime("quick-math");
+        assert_eq!(text_of(&copying, "quick-math-hint-copy-label").as_deref(), Some("Copy 570"));
+        click(&mut copying, "quick-math-hint-copy");
+        assert!(!copying.state.quick_math.open, "copying submits and closes");
+        assert_eq!(copying.state.quick_math.take_copied().as_deref(), Some("570"));
+
+        let mut closing = runtime("quick-math");
+        click(&mut closing, "quick-math-hint-close");
+        assert!(!closing.state.quick_math.open, "Close closes");
     }
 }
