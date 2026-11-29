@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Settings · General</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input{font:inherit;color:inherit}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 920px; height: 620px; background: #0f1013; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums">
+  <div style="width: 880px; height: 580px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); overflow: hidden">
+    <div style="display: flex; flex: 1; min-height: 0">
+      <nav style="width: 200px; flex-shrink: 0; padding: 12px 8px; background: #19191c; border-right: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; gap: 2px">
+        <div style="padding: 4px 10px 10px; font-weight: 600">Settings</div>
+        <sc-for list="{{ nav }}" as="n" hint-placeholder-count="12">
+          <sc-if value="{{ n.sep }}" hint-placeholder-val="{{ false }}"><div style="height: 1px; margin: 6px 10px; background: rgba(255,255,255,0.06)"></div></sc-if>
+          <sc-if value="{{ n.head }}" hint-placeholder-val="{{ false }}"><div style="padding: 4px 10px 2px; font-size: 11px; font-weight: 500; color: #76777f">{{ n.name }}</div></sc-if>
+          <sc-if value="{{ n.item }}" hint-placeholder-val="{{ true }}">
+            <button sc-camel-on-click="{{ n.pick }}" style="display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 7px; text-align: left; background: {{ n.bg }}; color: {{ n.color }}">{{ n.name }}</button>
+          </sc-if>
+        </sc-for>
+        <span style="flex: 1"></span>
+        <button style="height: 30px; padding: 0 10px; border-radius: 7px; text-align: left; color: #9a9ba3">Quit Wraex</button>
+      </nav>
+      <div style="flex: 1; min-width: 0; padding: 16px 24px; display: flex; flex-direction: column; overflow: hidden">
+        <div style="font-size: 16px; font-weight: 600; margin-bottom: 12px">{{ active }}</div>
+        <div style="font-size: 12px; font-weight: 500; color: #76777f; padding: 6px 0">Appearance</div>
+        <div style="display: flex; align-items: center; gap: 12px; height: 40px; border-bottom: 1px solid rgba(255,255,255,0.06)"><span style="flex: 1">Language</span><button style="display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; background: rgba(255,255,255,0.06)">English <svg width="10" height="10" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button></div>
+        <div style="display: flex; align-items: center; gap: 12px; height: 40px; border-bottom: 1px solid rgba(255,255,255,0.06)"><span style="flex: 1">Font size</span><span style="display: flex; align-items: center; border-radius: 6px; background: rgba(255,255,255,0.06)"><button aria-label="Smaller" style="width: 28px; height: 26px; color: #9a9ba3">−</button><span style="width: 28px; text-align: center">16</span><button aria-label="Larger" style="width: 28px; height: 26px; color: #9a9ba3">+</button></span></div>
+        <div style="display: flex; align-items: center; gap: 12px; height: 40px; border-bottom: 1px solid rgba(255,255,255,0.06)"><span style="flex: 1">Background when the overlay is clickable</span><span style="width: 18px; height: 18px; border-radius: 5px; background: rgba(129,139,149,0.35); border: 1px solid rgba(255,255,255,0.15)"></span><span style="color: #9a9ba3">rgba(129, 139, 149, 0.15)</span></div>
+        <div style="font-size: 12px; font-weight: 500; color: #76777f; padding: 14px 0 6px">Overlay behaviour</div>
+        <sc-for list="{{ toggles }}" as="t" hint-placeholder-count="5">
+          <div style="display: flex; align-items: center; gap: 12px; height: 40px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+            <span style="flex: 1">{{ t.label }}</span>
+            <button sc-camel-on-click="{{ t.flip }}" aria-label="Toggle" style="width: 32px; height: 18px; border-radius: 9px; position: relative; background: {{ t.track }}"><span style="position: absolute; top: 2px; left: {{ t.knob }}; width: 14px; height: 14px; border-radius: 50%; background: #fff"></span></button>
+          </div>
+        </sc-for>
+        <div style="font-size: 12px; font-weight: 500; color: #76777f; padding: 14px 0 6px">Game</div>
+        <div style="display: flex; align-items: center; gap: 12px; height: 40px; border-bottom: 1px solid rgba(255,255,255,0.06)"><span style="flex: 1">PoE window title</span><input aria-label="PoE window title" value="Path of Exile" style="width: 220px; padding: 4px 10px; border: 0; border-radius: 6px; background: rgba(255,255,255,0.06); outline: none"></div>
+        <div style="display: flex; align-items: center; gap: 12px; height: 40px"><span style="flex: 1">PoE log file</span><span style="color: #76777f">Not set</span><button style="padding: 4px 10px; border-radius: 6px; background: rgba(255,255,255,0.06)">Choose…</button></div>
+      </div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 14px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3">
+      <span>Unsaved changes</span>
+      <span style="flex: 1"></span>
+      <span>Cancel</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Esc</span>
+      <span style="width: 1px; height: 14px; background: rgba(255,255,255,0.1); margin: 0 2px"></span>
+      <span style="color: #ececee; font-weight: 500">Save</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Ctrl S</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:920,&quot;height&quot;:620}}">
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { active: 'General', on: { 0: true, 4: true } }; }
+renderVals() {
+const s = this.state;
+const groups = [['Hotkeys', 'Chat'], ['General'], ['Price check', 'Map check', 'Item info'], ['League mechanics', 'Ultimatum', 'Delve'], ['Leveling'], ['Debug', 'About']];
+const nav = [];
+groups.forEach((g, gi) => { if (gi) nav.push({ sep: true, item: false, head: false }); g.forEach((name) => name === 'League mechanics' ? nav.push({ head: true, item: false, sep: false, name }) : nav.push({ item: true, sep: false, head: false, name, bg: s.active === name ? 'rgba(255,255,255,0.08)' : 'transparent', color: s.active === name ? '#ececee' : '#9a9ba3', pick: () => this.setState({ active: name }) })); });
+const labels = ['Clicking the background focuses the game', 'Always fully close the overlay instead of hiding it', 'Fully hide the overlay when it loses focus', 'Restore clipboard after a check', 'Notify when the overlay finds a PoE window'];
+const toggles = labels.map((label, i) => { const on = !!s.on[i]; return { label, track: on ? '#e3b55b' : 'rgba(255,255,255,0.15)', knob: on ? '16px' : '2px', flip: () => this.setState({ on: { ...s.on, [i]: !on } }) }; });
+return { nav, toggles, active: s.active };
+}
+}
+</script>
+
+
+</body></html>

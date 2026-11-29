@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Settings · About</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 920px; height: 620px; background: #0f1013; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums">
+  <div style="width: 880px; height: 580px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); overflow: hidden">
+    <div style="display: flex; flex: 1; min-height: 0">
+      <nav style="width: 200px; flex-shrink: 0; padding: 12px 8px; background: #19191c; border-right: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; gap: 2px">
+        <div style="padding: 4px 10px 10px; font-weight: 600">Settings</div>
+        <sc-for list="{{ nav }}" as="n" hint-placeholder-count="12">
+          <sc-if value="{{ n.sep }}" hint-placeholder-val="{{ false }}"><div style="height: 1px; margin: 6px 10px; background: rgba(255,255,255,0.06)"></div></sc-if>
+          <sc-if value="{{ n.head }}" hint-placeholder-val="{{ false }}"><div style="padding: 4px 10px 2px; font-size: 11px; font-weight: 500; color: #76777f">{{ n.name }}</div></sc-if>
+          <sc-if value="{{ n.item }}" hint-placeholder-val="{{ true }}">
+            <span style="display: flex; align-items: center; height: 30px; padding: 0 10px; border-radius: 7px; background: {{ n.bg }}; color: {{ n.color }}">{{ n.name }}</span>
+          </sc-if>
+        </sc-for>
+        <span style="flex: 1"></span>
+        <span style="height: 30px; display: flex; align-items: center; padding: 0 10px; color: #9a9ba3">Quit Wraex</span>
+      </nav>
+      <div style="flex: 1; min-width: 0; padding: 40px 48px; display: flex; flex-direction: column; align-items: center; gap: 20px">
+        <span style="width: 64px; height: 64px; border-radius: 14px; background: #4f46e5; display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: 600; color: #fff">W</span>
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 4px">
+          <span style="font-size: 18px; font-weight: 600">Wraex</span>
+          <span style="color: #9a9ba3">Version 0.1.0</span>
+        </div>
+        <div style="width: 420px; border-radius: 10px; background: rgba(227,181,91,0.08); border: 1px solid rgba(227,181,91,0.3); padding: 14px 16px; display: flex; align-items: center; gap: 14px">
+          <div style="flex: 1; display: flex; flex-direction: column; gap: 2px">
+            <span style="font-weight: 500">Update ready: 0.2.0</span>
+            <span style="color: #9a9ba3">It installs automatically when you quit.</span>
+          </div>
+          <button style="padding: 6px 12px; border-radius: 7px; background: #e3b55b; color: #1c1c1f; font-weight: 600">Install now</button>
+        </div>
+        <div style="width: 420px; display: flex; flex-direction: column">
+          <div style="display: flex; align-items: center; height: 38px; border-bottom: 1px solid rgba(255,255,255,0.06)"><span style="flex: 1">Release notes</span><span style="color: #76777f">github.com</span></div>
+          <div style="display: flex; align-items: center; height: 38px; border-bottom: 1px solid rgba(255,255,255,0.06)"><span style="flex: 1">Report a bug on GitHub</span><span style="color: #76777f">github.com</span></div>
+          <div style="display: flex; align-items: center; height: 38px"><span style="flex: 1">Check for updates</span><span style="color: #76777f">checked just now</span></div>
+        </div>
+        <span style="flex: 1"></span>
+        <span style="color: #76777f; font-size: 12px">A Rust port of Awakened PoE Trade and Exiled Exchange 2</span>
+      </div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 14px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3">
+      <span>0.1.0 → 0.2.0 downloaded and verified</span>
+      <span style="flex: 1"></span>
+      <span style="color: #ececee; font-weight: 500">Install now</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">↵</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:920,&quot;height&quot;:620}}">
+class Component extends DCLogic {
+renderVals() {
+const groupsNav = [['Hotkeys', 'Chat'], ['General'], ['Price check', 'Map check', 'Item info'], ['League mechanics', 'Ultimatum', 'Delve'], ['Leveling'], ['Debug', 'About']];
+const nav = [];
+groupsNav.forEach((g, gi) => { if (gi) nav.push({ sep: true, item: false, head: false }); g.forEach((name) => name === 'League mechanics' ? nav.push({ head: true, item: false, sep: false, name }) : nav.push({ item: true, sep: false, head: false, name, bg: name === 'About' ? 'rgba(255,255,255,0.08)' : 'transparent', color: name === 'About' ? '#ececee' : '#9a9ba3' })); });
+return { nav };
+}
+}
+</script>
+
+
+</body></html>

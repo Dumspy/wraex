@@ -3,7 +3,7 @@
 //! Upstream splits the text on `/(?<![#])[+-]?[#]/gm`: each `#` becomes the roll (or stays `#`
 //! when the filter has no roll), and the number is drawn `text-white font-exo2 font-semibold`
 //! while the rest is `text-gray-200`. Rune's styled text has no per-span family, so the number's
-//! span uses the `mono` slot, which [`crate::theme::FAMILIES`] fills with Exo 2.
+//! span uses the `mono` slot, which [`crate::theme::FAMILIES`] fills with Inter.
 
 use rune::tok::TextStyle;
 use rune::{Color, El, Span, rich};

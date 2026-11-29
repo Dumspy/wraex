@@ -81,6 +81,9 @@ pub struct App {
     /// The quick-math bar (issue #6): the expression field, its history and the value Enter
     /// copies. Closed until its hotkey opens it (or a scene does).
     pub quick_math: quick_math::QuickMath,
+    /// The `design-kit` scene: one card showing the design system's components. Only ever set
+    /// by that scene (it is false in the live shell and every other scene).
+    pub design_kit: bool,
     /// Where trade requests go: HTTPS in a window, recorded answers headless.
     mode: Mode,
     /// The waker `AppSpec::poll` gave the app, handed to whichever window is built later.
@@ -103,6 +106,7 @@ impl std::fmt::Debug for App {
             .field("client_log", &self.client_log)
             .field("widgets", &self.widgets)
             .field("quick_math", &self.quick_math)
+            .field("design_kit", &self.design_kit)
             .field("mode", &self.mode)
             .field("waker", &self.waker.is_some())
             .field("live", &self.live)
@@ -172,6 +176,7 @@ impl App {
             client_log: None,
             widgets: None,
             quick_math: quick_math::QuickMath::default(),
+            design_kit: false,
             mode,
             waker: None,
             live: None,
@@ -192,6 +197,7 @@ impl App {
             client_log: None,
             widgets: None,
             quick_math: quick_math::QuickMath::default(),
+            design_kit: false,
             mode,
             waker: None,
             live: None,
@@ -578,6 +584,10 @@ const fn project_item_check_poe2(app: &mut App) -> &mut poe2::item_check::ItemCh
 /// Over the game that is every widget [`shell::App::cards_for`] shows, each at its own anchor
 /// (`OverlayWindow.vue`'s `visibilityState`); in a scene, the scene's one widget.
 pub fn view(app: &App, cx: &mut Cx<App>) -> El {
+    // The `design-kit` scene is not a window: it draws the shared components on one card.
+    if app.design_kit {
+        return ui::ds::kit::view();
+    }
     // A live window with nothing to draw is hidden by the shell (`shell::Live::sync_window`);
     // this only keeps the frame it was hidden in from drawing a widget. `is_peeked` is
     // `OverlayVisibility`'s Alt peek: the widget is not drawn while Alt is held, and comes back
@@ -749,6 +759,8 @@ pub const READY_VERSION: &str = "0.2.0";
 /// an anointed amulet (pseudo stats and the oil row).
 pub const SCENES: &[Scene] = &[
     (FIRST_SCENE, |app| app.load(FIRST_SCENE)),
+    // The design system's shared pieces on one card (`docs/design/`), for visual review.
+    (ui::ds::kit::SCENE, |app| app.design_kit = true),
     // `tools/golden/screens/cases.mjs` marks these two `search: true`.
     ("adv-rare-ring-mirrored-catalyst", |app| app.load_and_search("adv-rare-ring-mirrored-catalyst")),
     // A search the rate limiter refuses: the real error path's `Retry after 60 seconds` with
@@ -919,6 +931,9 @@ pub fn settings_scene(slug: &str) -> Option<(GameId, Page)> {
 /// A quick-math scene is the bar's own card. A price check keeps the price-check window's size,
 /// and an explicit `--size` still wins.
 pub fn scene_size(scene: Option<&str>) -> (f32, f32) {
+    if scene == Some(ui::ds::kit::SCENE) {
+        return ui::ds::kit::SIZE;
+    }
     if scene.is_some_and(is_quick_math_scene) {
         return (quick_math::WIDTH, quick_math::HEIGHT);
     }
@@ -1128,6 +1143,11 @@ mod tests {
         // PoE2's window on its own corpus (`poe2-ee2-rare-item` →
         // `corpus/poe2/ee2-rare-item.txt`); everything else is PoE1's, as before.
         let size = scene_size(Some(slug));
+        if slug == ui::ds::kit::SCENE {
+            let mut app = App::replay(SCENES[0].0);
+            app.design_kit = true;
+            return runtime_app(app, size);
+        }
         if is_quick_math_scene(slug) {
             let mut app = App::replay(SCENES[0].0);
             let (_, setup) = SCENES.iter().find(|(name, _)| *name == slug).expect("a quick-math scene");
@@ -1278,6 +1298,9 @@ mod tests {
                 assert!(runtime.find("titlebar").is_none(), "{slug}: no title bar");
             } else if widgets::scene(slug).is_some() {
                 // An overlay widget is a card on the game's panel, with no title bar of its own.
+                assert!(runtime.find("titlebar").is_none(), "{slug}: no title bar");
+            } else if *slug == ui::ds::kit::SCENE {
+                // The design kit is one card of components, not a window.
                 assert!(runtime.find("titlebar").is_none(), "{slug}: no title bar");
             } else {
                 assert_eq!(text_of(&runtime, "titlebar-title").as_deref(), Some("Standard"), "{slug}");

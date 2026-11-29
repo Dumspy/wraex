@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Price check · bulk</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+input{font:inherit;color:inherit}
+input::placeholder{color:#76777f}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 600px; height: 640px; background: #0f1013; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums">
+  <div style="width: 560px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); overflow: hidden">
+    <div style="display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+      <img src="(image)" alt="" style="width: 30px; height: 30px; object-fit: contain">
+      <div style="display: flex; flex-direction: column">
+        <span style="font-size: 14px; font-weight: 500; color: #d8cfb4">Divine Orb</span>
+        <span style="font-size: 12px; color: #9a9ba3">Currency</span>
+      </div>
+      <span style="flex: 1"></span>
+      <button style="display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 6px; color: #9a9ba3">Standard <svg width="10" height="10" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+    </div>
+    <div style="display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <span style="font-size: 12px; color: #76777f">poe.ninja estimate</span>
+        <div style="display: flex; align-items: center; gap: 6px">
+          <span style="font-size: 26px; line-height: 30px; font-weight: 700">891</span>
+          <img src="(image)" alt="" style="width: 26px; height: 26px; object-fit: contain">
+          <span style="color: #9a9ba3; margin-left: 4px">per Divine Orb</span>
+        </div>
+      </div>
+      <span style="flex: 1"></span>
+      <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 2px">
+        <span style="color: #f07a6a; font-weight: 500">−2.95%</span>
+        <span style="font-size: 12px; color: #76777f">7 days</span>
+      </div>
+      <svg width="64" height="32" sc-camel-view-box="0 0 64 32" aria-hidden="true"><path d="M0 9.6 L10.7 16.6 L21.3 15.9 L32 14.3 L42.7 17.4 L53.3 13.8 L64 5" fill="none" stroke="#f07a6a" stroke-width="1.5" stroke-linejoin="round"></path></svg>
+    </div>
+    <div style="padding: 6px 8px 8px">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px; font-size: 12px; color: #76777f">
+        <span style="font-weight: 500">9 offers</span>
+        <span>pay with</span>
+        <div style="display: flex; padding: 2px; border-radius: 6px; background: rgba(255,255,255,0.05)">
+          <sc-for list="{{ pays }}" as="p" hint-placeholder-count="2">
+            <button sc-camel-on-click="{{ p.pick }}" style="display: flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 4px; background: {{ p.bg }}; color: {{ p.color }}"><img src="{{ p.icon }}" alt="" style="width: 14px; height: 14px">{{ p.name }}</button>
+          </sc-for>
+        </div>
+        <button style="display: flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,0.06); color: #9a9ba3">Online <svg width="9" height="9" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+        <span style="flex: 1"></span>
+        <a href="#" style="display: flex; align-items: center; gap: 4px; color: #9a9ba3; text-decoration: none">Trade site <svg width="11" height="11" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"></path></svg></a>
+      </div>
+      <div style="display: grid; grid-template-columns: 1fr 90px 100px; padding: 0 8px 4px; font-size: 11px; color: #76777f"><span>Rate</span><span style="text-align: right">Stock</span><span style="text-align: right">Listed</span></div>
+      <sc-for list="{{ rows }}" as="r" hint-placeholder-count="9">
+        <div style="display: grid; grid-template-columns: 1fr 90px 100px; align-items: center; height: 32px; padding: 0 8px; border-radius: 7px; background: {{ r.bg }}">
+          <span style="display: flex; align-items: center; gap: 6px"><img src="(image)" alt="" style="width: 18px; height: 18px"><span style="font-weight: 500">{{ r.rate }}</span><span style="color: #76777f">per 1</span></span>
+          <span style="text-align: right; color: #9a9ba3">{{ r.stock }}</span>
+          <span style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; color: #76777f">{{ r.ago }}<span style="width: 6px; height: 6px; border-radius: 50%; background: #5fc88f"></span></span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 14px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3">
+      <span>Stack size 1</span>
+      <span style="flex: 1"></span>
+      <span style="color: #ececee; font-weight: 500">Copy whisper</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">↵</span>
+      <span style="width: 1px; height: 14px; background: rgba(255,255,255,0.1); margin: 0 2px"></span>
+      <span>Actions</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Ctrl K</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:600,&quot;height&quot;:640}}">
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { pay: 'chaos', sel: 0 }; }
+renderVals() {
+const s = this.state;
+const pays = [['chaos', 'Chaos', '/_blob/a6f0b485c28c0b498e6532553d62b502'], ['exalted', 'Exalted', '/_blob/f4f29b3f0b3a98c8efb6d3ac494d3662']].map(([id, name, icon]) => ({ name, icon, bg: s.pay === id ? 'rgba(255,255,255,0.1)' : 'transparent', color: s.pay === id ? '#ececee' : '#9a9ba3', pick: () => this.setState({ pay: id }) }));
+const rows = [['800','2,737','today'],['800','8,922','today'],['880','2,301','today'],['900','1,602','yesterday'],['900','4,563','today'],['900','11,303','today'],['1,000','69','today'],['1,800','397','today'],['1,800','608','today']]
+.map(([rate, stock, ago], i) => ({ rate, stock, ago, bg: i === s.sel ? 'rgba(255,255,255,0.06)' : 'transparent' }));
+return { pays, rows };
+}
+}
+</script>
+
+
+</body></html>

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Image strip</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 520px; height: 320px; background: #0f1013; display: flex; align-items: center; justify-content: center">
+  <div style="width: 440px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.6); overflow: hidden">
+    <div style="display: flex; align-items: center; height: 40px; padding: 0 12px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+      <span style="font-weight: 500; flex: 1">Untitled</span>
+      <span style="color: #76777f; font-size: 12px">1 image</span>
+    </div>
+    <div style="display: flex; gap: 8px; padding: 10px">
+      <img src="(image)" alt="Saved screenshot" style="width: 200px; height: 140px; object-fit: cover; border-radius: 8px">
+      <div style="width: 120px; height: 140px; border-radius: 8px; border: 1px dashed rgba(255,255,255,0.18); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #76777f; font-size: 12px; text-align: center"><span style="font-size: 18px">+</span>Paste or drop<br>an image</div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 10px 0 12px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3; font-size: 12px">
+      <span style="flex: 1">Click an image to view it full screen</span>
+      <span>Paste</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Ctrl V</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:520,&quot;height&quot;:320}}">
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+
+
+</body></html>

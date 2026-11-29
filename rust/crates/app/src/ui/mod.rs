@@ -6,6 +6,7 @@
 pub mod art;
 pub mod button;
 pub mod checkbox;
+pub mod ds;
 pub mod error_box;
 pub mod field;
 pub mod icon;

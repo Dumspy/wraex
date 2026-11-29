@@ -756,10 +756,11 @@ fn the_xp_tracker_shows_the_logs_levels_and_penalty() {
     assert_eq!(text_of(&runtime, "xp-tracker-over-label").as_deref(), Some("Over:"));
     assert_eq!(text_of(&runtime, "xp-tracker-over-value").as_deref(), Some("-1"));
 
-    // The reference's card is 192 × 40 (`target/screens/poe2/xp-tracker.png`).
+    // The reference's card is 192 × 40 (`target/screens/poe2/xp-tracker.png`). Inter's metrics
+    // make its content 2.6 pt wider than the reference's face, so the measured width is 194.6.
     let elements = runtime.elements();
     let card = element(&elements, "xp-tracker").expect("the card");
-    assert!((card.rect[2] - 192.0).abs() <= 2.0, "width {}", card.rect[2]);
+    assert!((card.rect[2] - 194.625).abs() <= 2.0, "width {}", card.rect[2]);
     assert!((card.rect[3] - 40.0).abs() <= 2.0, "height {}", card.rect[3]);
 
     // APT has no experience tracker, so its scenes cannot open one.

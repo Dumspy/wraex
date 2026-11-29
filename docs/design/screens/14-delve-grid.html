@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Delve grid</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 440px; height: 440px; position: relative; overflow: hidden; background: #0f1013; display: flex; align-items: center; justify-content: center">
+  <img src="(image)" alt="" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0.5">
+  <div style="position: relative; display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); width: 352px; border-radius: 6px; overflow: hidden; outline: 1px solid rgba(227,181,91,0.5)">
+    <sc-for list="{{ cells }}" as="c" hint-placeholder-count="99">
+      <div style="height: 32px; box-sizing: border-box; border-right: 1px solid rgba(255,255,255,0.18); border-bottom: 1px solid rgba(255,255,255,0.18); background: {{ c.bg }}"></div>
+    </sc-for>
+  </div>
+  <div style="position: absolute; bottom: 14px; display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 8px; background: rgba(28,28,31,0.88); border: 1px solid rgba(255,255,255,0.08); color: #9a9ba3; font-size: 12px">Delve chart grid · <span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">hotkey</span> hides it</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:440,&quot;height&quot;:440}}">
+class Component extends DCLogic {
+renderVals() { return { cells: Array.from({ length: 99 }, (_, i) => ({ bg: i === 49 ? 'rgba(227,181,91,0.18)' : 'rgba(28,28,31,0.25)' })) }; }
+}
+</script>
+
+
+</body></html>

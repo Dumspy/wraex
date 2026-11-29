@@ -12,8 +12,8 @@ use crate::theme::{self, text as type_};
 pub enum Kind {
     /// `rounded bg-gray-900 px-1 block w-full font-poe`
     Text,
-    /// `rounded bg-gray-900 px-1 block w-full font-sans` (drawn in Exo 2, the system-sans
-    /// stand-in)
+    /// `rounded bg-gray-900 px-1 block w-full font-sans` (drawn through the `mono` slot, which
+    /// holds Inter)
     Sans,
     /// `rounded bg-gray-900 px-1 block w-16 font-poe text-center`, an `<input type="number">`
     Number,

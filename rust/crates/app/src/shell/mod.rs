@@ -2038,6 +2038,7 @@ impl App {
             client_log: None,
             widgets: None,
             quick_math: crate::quick_math::QuickMath::default(),
+            design_kit: false,
             mode: live.mode,
             waker: None,
             live: Some(live),

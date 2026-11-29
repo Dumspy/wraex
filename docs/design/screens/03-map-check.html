@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Map check</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 600px; height: 600px; background: #0f1013; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums">
+  <div style="width: 520px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); overflow: hidden">
+    <div style="display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+      <span style="width: 30px; height: 30px; border-radius: 7px; background: rgba(255,255,255,0.05); display: flex; align-items: center; justify-content: center; color: #9a9ba3"><svg width="18" height="18" sc-camel-view-box="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3l7 4v10l-7 4-7-4V7z"></path></svg></span>
+      <div style="display: flex; flex-direction: column; flex: 1">
+        <span style="font-size: 14px; font-weight: 500; color: #f2e27a">Blasted Control</span>
+        <span style="font-size: 12px; color: #9a9ba3">Waystone (Tier 16) · Corrupted</span>
+      </div>
+      <div style="display: flex; padding: 2px; border-radius: 6px; background: rgba(255,255,255,0.05); font-size: 12px">
+        <sc-for list="{{ profiles }}" as="p" hint-placeholder-count="3">
+          <button sc-camel-on-click="{{ p.pick }}" style="width: 28px; padding: 2px 0; border-radius: 4px; background: {{ p.bg }}; color: {{ p.color }}">{{ p.name }}</button>
+        </sc-for>
+      </div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 12px; color: #9a9ba3">
+      <span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 2px; background: #f07a6a"></span>{{ counts.danger }} dangerous</span>
+      <span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 2px; background: #e8a04f"></span>{{ counts.warn }} warning</span>
+      <span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 2px; background: #5fc88f"></span>{{ counts.good }} good</span>
+      <span style="flex: 1"></span>
+      <span>Click a mod to change its mark</span>
+    </div>
+    <div style="padding: 6px 8px 8px">
+      <sc-for list="{{ stats }}" as="s" hint-placeholder-count="9">
+        <button sc-camel-on-click="{{ s.cycle }}" style="width: 100%; display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 8px; border-radius: 8px; text-align: left; background: {{ s.bg }}">
+          <span style="width: 18px; height: 18px; border-radius: 5px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: {{ s.badgeBg }}; color: {{ s.badgeColor }}">{{ s.icon }}</span>
+          <span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: {{ s.color }}">{{ s.text }}</span>
+        </button>
+      </sc-for>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 14px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3">
+      <span>New-mod icons</span>
+      <span style="flex: 1"></span>
+      <span style="color: #ececee; font-weight: 500">Price check</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Ctrl P</span>
+      <span style="width: 1px; height: 14px; background: rgba(255,255,255,0.1); margin: 0 2px"></span>
+      <span>Edit marks</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">Ctrl ,</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:600,&quot;height&quot;:600}}">
+class Component extends DCLogic {
+constructor(p) {
+super(p);
+this.state = { profile: 0, marks: { 0: 'danger', 1: 'danger', 2: 'warn', 3: 'warn', 7: 'good', 8: 'good' } };
+}
+renderVals() {
+const s = this.state;
+const texts = ['Players are periodically Cursed with Temporal Chains','Players gain 33% reduced Flask Charges','30% increased Monster Damage','Monsters Break Armour equal to 36% of Physical Damage dealt','Monsters are Armoured','Monsters have 71% increased Ailment Threshold','Monsters have 72% increased Stun Threshold','Rare Monsters: +71%','Waystone Drop Chance: +90%'];
+const look = { danger: ['rgba(240,122,106,0.10)', 'rgba(240,122,106,0.2)', '#f07a6a', '!', '#ececee'], warn: ['rgba(232,160,79,0.08)', 'rgba(232,160,79,0.2)', '#e8a04f', '!', '#ececee'], good: ['transparent', 'rgba(95,200,143,0.18)', '#5fc88f', '✓', '#ececee'], none: ['transparent', 'rgba(255,255,255,0.05)', '#76777f', '', '#9a9ba3'] };
+const order = ['none', 'danger', 'warn', 'good'];
+const counts = { danger: 0, warn: 0, good: 0 };
+const stats = texts.map((text, i) => { const m = s.marks[i] || 'none'; if (counts[m] !== undefined) counts[m]++; const [bg, badgeBg, badgeColor, icon, color] = look[m]; return { text, bg, badgeBg, badgeColor, icon, color, cycle: () => this.setState({ marks: { ...s.marks, [i]: order[(order.indexOf(m) + 1) % 4] } }) }; });
+const profiles = ['I', 'II', 'III'].map((name, i) => ({ name, bg: s.profile === i ? 'rgba(255,255,255,0.1)' : 'transparent', color: s.profile === i ? '#ececee' : '#9a9ba3', pick: () => this.setState({ profile: i }) }));
+return { stats, counts, profiles };
+}
+}
+</script>
+
+
+</body></html>

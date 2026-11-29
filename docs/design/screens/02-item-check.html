@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<title>Item check</title>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif;font-size:13px;line-height:18px;color:#ececee;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:#9a9ba3}a:hover{color:#ececee}
+</style>
+</helmet>
+<div style="width: 600px; height: 460px; background: #0f1013; display: flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums">
+  <div style="width: 480px; display: flex; flex-direction: column; background: #1c1c1f; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; box-shadow: 0 24px 60px rgba(0,0,0,0.55); overflow: hidden">
+    <div style="display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 12px 0 14px; border-bottom: 1px solid rgba(255,255,255,0.06)">
+      <img src="(image)" alt="" style="width: 30px; height: 30px; object-fit: contain">
+      <div style="display: flex; flex-direction: column; flex: 1">
+        <span style="font-size: 14px; font-weight: 500; color: #d4925a">Headhunter</span>
+        <span style="font-size: 12px; color: #9a9ba3">Leather Belt · iLvl 84 · Corrupted</span>
+      </div>
+      <span style="display: flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,0.05)">15 <img src="(image)" alt="divine" style="width: 16px; height: 16px"></span>
+    </div>
+    <div style="padding: 6px 8px 8px">
+      <div style="padding: 6px 8px 4px; font-size: 12px; font-weight: 500; color: #76777f">Look up</div>
+      <sc-for list="{{ look }}" as="a" hint-placeholder-count="3">
+        <div style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; border-radius: 8px; background: {{ a.bg }}">
+          <span style="width: 20px; height: 20px; border-radius: 5px; background: rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; color: #9a9ba3; font-size: 10px; font-weight: 600">{{ a.mono }}</span>
+          <span style="flex: 1">{{ a.label }}</span>
+          <span style="color: #76777f">{{ a.meta }}</span>
+          <span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px; color: #9a9ba3">{{ a.key }}</span>
+        </div>
+      </sc-for>
+      <div style="padding: 10px 8px 4px; font-size: 12px; font-weight: 500; color: #76777f">Act</div>
+      <sc-for list="{{ act }}" as="a" hint-placeholder-count="2">
+        <div style="display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 8px; border-radius: 8px">
+          <span style="width: 20px; height: 20px; border-radius: 5px; background: rgba(255,255,255,0.06); display: flex; align-items: center; justify-content: center; color: #9a9ba3; font-size: 10px; font-weight: 600">{{ a.mono }}</span>
+          <span style="flex: 1">{{ a.label }}</span>
+          <span style="color: #76777f">{{ a.meta }}</span>
+          <span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px; color: #9a9ba3">{{ a.key }}</span>
+        </div>
+      </sc-for>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px 0 14px; border-top: 1px solid rgba(255,255,255,0.06); background: #19191c; color: #9a9ba3">
+      <span>Item info</span>
+      <span style="flex: 1"></span>
+      <span style="color: #ececee; font-weight: 500">Open wiki</span><span style="padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,0.09); font-size: 11px">↵</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script="" data-props="{&quot;$preview&quot;:{&quot;width&quot;:600,&quot;height&quot;:460}}">
+class Component extends DCLogic {
+renderVals() {
+const look = [['W','Open wiki','poewiki.net','↵'],['DB','Open poedb','poedb.tw','Ctrl D'],['CE','Craft of Exile','not for uniques','—']].map(([mono,label,meta,key],i)=>({mono,label,meta,key,bg:i===0?'rgba(255,255,255,0.06)':'transparent'}));
+const act = [['$','Price check','15 div on poe.ninja','Ctrl P'],['S','Find in stash','highlights "Headhunter"','Ctrl F'],['≈','Search same-priced items','','Ctrl S']].map(([mono,label,meta,key])=>({mono,label,meta,key}));
+return { look, act };
+}
+}
+</script>
+
+
+</body></html>

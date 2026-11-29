@@ -16,7 +16,7 @@ The output is `dist/wraex-<version>-<target>/`, laid out the way
     assets/poe1/images/...           ref/apt/renderer/public/images
     assets/poe1/icon.png             ref/apt/renderer/public/icon.png
     assets/poe2/...                  the same from ref/ee2
-    licences/                        Wraex's, both references' and Font Awesome's notices
+    licences/                        Wraex's, both references', Inter's and Font Awesome's notices
 
 The app finds `assets/` next to its executable (or in a macOS bundle's
 `Contents/Resources/assets`), so the directory can be renamed or moved as a unit;
@@ -195,19 +195,16 @@ Both references are MIT-licensed; their licence texts are next to this file as
 
 ## Fonts
 
-The binary embeds the text faces `ref/apt/renderer/src/assets/font` ships and the
-two Font Awesome Free faces vendored in `rust/crates/app/assets/fontawesome`:
+The binary embeds Wraex's own text face, Inter, and the two Font Awesome Free faces
+vendored in `rust/crates/app/assets`:
 
-- Fontin, Fontin SmallCaps: copyright (c) Jos Buivenga, 2004. All rights reserved.
-- Friz Quadrata ITC: copyright (c) 1990-2005 ParaType Inc.; Friz Quadrata is a
-  registered trademark of International Typeface Corporation.
-- Exo 2: SIL Open Font License 1.1.
+- Inter 4.1: copyright (c) 2016 The Inter Project Authors; SIL Open Font License 1.1;
+  see `INTER-LICENSE`.
 - Font Awesome Free 6.7.1: fonts SIL OFL 1.1, icons CC BY 4.0; see
   `FONT-AWESOME-LICENSE`.
 
-Neither reference ships a separate licence file for the three text faces. Wraex
-ships them as both references do (decided 2026-11-25); the redesign (#5) is
-expected to replace Fontin and Friz Quadrata with faces of its own.
+The redesign (#5) replaced upstream's Fontin, Friz Quadrata ITC and Exo 2 faces with
+Inter, so no reference text face is embedded any more.
 
 ## Generated data
 
@@ -225,6 +222,7 @@ def write_licences(stage: Path, version: str) -> None:
         (ROOT / "ref" / "apt" / "LICENSE", "AWAKENED-POE-TRADE-LICENSE"),
         (ROOT / "ref" / "ee2" / "LICENSE", "EXILED-EXCHANGE-2-LICENSE"),
         (ROOT / "rust" / "crates" / "app" / "assets" / "fontawesome" / "LICENSE.txt", "FONT-AWESOME-LICENSE"),
+        (ROOT / "rust" / "crates" / "app" / "assets" / "inter" / "LICENSE.txt", "INTER-LICENSE"),
     ]:
         if not source.is_file():
             raise SystemExit(f"missing licence {source.relative_to(ROOT)}")
