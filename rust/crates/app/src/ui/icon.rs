@@ -166,6 +166,16 @@ pub fn dollar(size: f32, color: Color) -> El {
     glyph('$', size, SOLID, color)
 }
 
+/// `fas fa-map`: the map check's header tile.
+pub fn map(size: f32, color: Color) -> El {
+    glyph('\u{f279}', size, SOLID, color)
+}
+
+/// `fas fa-scroll`: the Inscribed Ultimatum check's header tile.
+pub fn scroll(size: f32, color: Color) -> El {
+    glyph('\u{f70e}', size, SOLID, color)
+}
+
 /// A dark square for an image that is still loading or never arrived: an item's CDN art, a
 /// currency icon. [`art`](crate::ui::art) draws the picture over it once it has one.
 pub fn image_placeholder(size: f32) -> El {

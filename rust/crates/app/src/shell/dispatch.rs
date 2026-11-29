@@ -71,6 +71,7 @@ pub fn poe1_item_request(action: &crate::poe1::item_check::Action) -> Request {
     match action {
         Action::Open(url) => Request::OpenUrl(url.clone()),
         Action::Send(user) => Request::StashSearch(user.payload.text.clone()),
+        Action::PriceCheck(text) => Request::PriceCheck(text.clone()),
     }
 }
 
@@ -85,6 +86,7 @@ pub fn poe2_item_request(action: &crate::poe2::item_check::Action) -> Request {
             .text
             .clone()
             .map_or_else(|| Request::Unsupported("stash search without an item name".to_owned()), Request::StashSearch),
+        Action::PriceCheck(text) => Request::PriceCheck(text.clone()),
     }
 }
 
@@ -216,6 +218,10 @@ mod tests {
             payload: StashSearch { action: "stash-search", text: "\"~price 5 chaos\"".to_owned() },
         });
         assert_eq!(poe1_item_request(&search), Request::StashSearch("\"~price 5 chaos\"".to_owned()));
+        assert_eq!(
+            poe1_item_request(&crate::poe1::item_check::Action::PriceCheck("item text".to_owned())),
+            Request::PriceCheck("item text".to_owned())
+        );
 
         let page = crate::poe2::item_check::Action::Open("https://poe2db.tw/us/Bows".to_owned());
         assert_eq!(poe2_item_request(&page), Request::OpenUrl("https://poe2db.tw/us/Bows".to_owned()));
@@ -224,6 +230,10 @@ mod tests {
             payload: wraex_poe2::item_check::StashSearch { action: "stash-search", text: None },
         });
         assert!(matches!(poe2_item_request(&search), Request::Unsupported(_)));
+        assert_eq!(
+            poe2_item_request(&crate::poe2::item_check::Action::PriceCheck("item text".to_owned())),
+            Request::PriceCheck("item text".to_owned())
+        );
     }
 
     #[test]
