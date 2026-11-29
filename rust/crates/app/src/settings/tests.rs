@@ -613,6 +613,29 @@ fn choosing_a_log_file_writes_its_path() {
     assert_eq!(text_of(&runtime, "general-client-log-value").as_deref(), Some("/games/Client.txt"));
 }
 
+/// A live settings window floats over the game: its root paints no backdrop and the card sits
+/// at the top centre. A scene keeps the centred card on the backdrop for its screenshots.
+#[test]
+fn a_live_settings_window_does_not_paint_the_backdrop() {
+    fn root_fill_and_card_top(app: App) -> (rune::Color, f32) {
+        let runtime = runtime(app);
+        let elements = runtime.elements();
+        let root = elements.iter().find(|element| element.key.as_deref() == Some("settings")).expect("the root");
+        let card = elements.iter().find(|element| element.key.as_deref() == Some("settings-window")).expect("the card");
+        (root.fill, card.rect[1])
+    }
+
+    let mut live = App::settings_scene(GameId::Poe1, Page::General);
+    live.settings.as_mut().expect("the settings window").mode = Mode::Live;
+    let (fill, card_top) = root_fill_and_card_top(live);
+    assert_eq!(fill, rune::Color::TRANSPARENT, "a live window must not cover the game");
+    assert_eq!(card_top, 0.0, "the live card sits at the top centre");
+
+    let (fill, card_top) = root_fill_and_card_top(App::settings_scene(GameId::Poe1, Page::General));
+    assert_eq!(fill, theme::ds::backdrop(), "a scene keeps the backdrop");
+    assert!(card_top > 0.0, "a scene centres the card: {card_top}");
+}
+
 #[test]
 fn a_config_without_the_quick_math_key_gets_its_default() {
     for game in [GameId::Poe1, GameId::Poe2] {
