@@ -3,13 +3,13 @@
 //! `01-price-check-errors.html`).
 //!
 //! Ported: the window itself, the header with the `⇄ rate` popover and the league control, the
-//! item's estimate band (`PriceTrend.vue`), the filters block, the Search row and the listings
+//! item's estimate band (`PriceTrend.vue`), the unidentified unique picker
+//! (`UnidentifiedResolver.vue`), the filters block, the Search row and the listings
 //! (`TradeListing.vue`, `TradeBulk.vue`, `OnlineFilter.vue`, `TradeLinks.vue`).
 //!
 //! Not ported: the price sparkline and the volume block of `PriceTrend.vue` (poe.ninja's
-//! volume needs a graph widget), `StackValue.vue`, the tips and support links, the
-//! unidentified resolver and the related-items panel (all outside the price-check window's
-//! own layout).
+//! volume needs a graph widget), `StackValue.vue`, the tips and support links and the
+//! related-items panel (all outside the price-check window's own layout).
 
 use rune::{Align, Color, Cx, El, Side, col, el, row, spacer, text};
 use wraex_core::GameId;
@@ -27,7 +27,7 @@ use crate::poe2::price_check::{PriceCheck, WIDTH};
 use crate::theme::ds;
 use crate::ui::art;
 use crate::ui::ds::{Hint, card, card_header_slots, footer, keycap, select_button};
-use crate::ui::icon;
+use crate::ui::{self, icon};
 
 /// How a view reaches its own state. Rune runs a handler with the app's state (`&mut S`), so a
 /// window that isn't the whole app is rendered with the projection that finds it.
@@ -147,12 +147,25 @@ fn name_plate(text: &str) -> Option<String> {
 /// The item's own name, its base type or the database entry's: the item search's virtual
 /// items carry only the last one, and a search filter's label is the fallback.
 fn item_title(item: &Item, filters: &ItemFilters) -> String {
+    if let Some(name) = identified_name(item) {
+        return name.to_owned();
+    }
     let base = item.base_type.as_deref().unwrap_or_default();
     let info = item.info().name.as_deref().unwrap_or_default();
     [item.name.as_str(), base, info]
         .into_iter()
         .find(|name| !name.is_empty())
         .map_or_else(|| name_label(filters), str::to_owned)
+}
+
+/// The name an unidentified unique goes by once the resolver picked it: `select` replaces only
+/// `info`, so the name plate still says the base type and the unique's own name is the one the
+/// header and the estimate show (`FilterName.vue`'s `activeSearch.name`).
+fn identified_name(item: &Item) -> Option<&str> {
+    if item.is_unidentified && item.info().unique.is_some() {
+        return item.info().name.as_deref();
+    }
+    None
 }
 
 /// `FilterName.vue`'s `label`: the active search's item name, else its base type, else
@@ -349,6 +362,12 @@ fn body<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
         return error_body(check);
     }
     let mut body = col().key("price-check-body").w_full().grow(1.0).min_h(0.0);
+    // `CheckedItem.vue`'s root has `v-if="noUniqueSelection"`, so while the unidentified
+    // resolver is up the estimate band, the filters, the search row and the values are all
+    // gone.
+    if check.needs_identification() {
+        return body.child(identification(check, project));
+    }
     if let Some(estimate) = estimate(check) {
         body = body.child(estimate);
     }
@@ -362,6 +381,23 @@ fn body<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
         .child(crate::poe2::price_check::filters::view(check, project));
     checked = checked.child(if check.do_search { trade::view(check, project) } else { search_row(check, project) });
     body.child(checked)
+}
+
+/// `UnidentifiedResolver.vue`: the `item.identification` note over the uniques the base type
+/// can be. A press is `PriceCheckWindow.vue`'s `handleIdentification`: the item becomes that
+/// unique and the normal check runs on it.
+fn identification<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
+    let Some(item) = check.item() else { return el().key("unique-picker") };
+    let base = item.info().name.as_deref().unwrap_or_default();
+    let note = i18n::fmt("item.identification", &[base]);
+    let candidates: Vec<ui::UniqueCandidate> = check
+        .identify_candidates()
+        .into_iter()
+        .map(|unique| ui::UniqueCandidate::new(unique.name.unwrap_or_default(), unique.icon))
+        .collect();
+    ui::unique_picker(base, &note, &candidates, GameId::Poe2, move |s: &mut S, index| {
+        project(s).identify_index(index);
+    })
 }
 
 /// The unknown-item card's body: the help line and the raw text in the design's mono block.
@@ -422,7 +458,11 @@ fn estimate(check: &PriceCheck) -> Option<El> {
         None => return None,
     }
     // `ItemQuickPrice.vue`'s `item` slot: what the price is for.
-    let name = info.name.clone().or_else(|| item.base_type.clone()).unwrap_or_default();
+    let name = identified_name(item)
+        .map(str::to_owned)
+        .or_else(|| info.name.clone())
+        .or_else(|| item.base_type.clone())
+        .unwrap_or_default();
     if !name.is_empty() {
         price_row = price_row
             .child(text("per").key("trend-per-label").font(ds::type_::BODY).color(ds::fg_secondary()))
