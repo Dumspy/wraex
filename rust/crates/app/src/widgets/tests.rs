@@ -109,87 +109,58 @@ fn every_widget_scene_draws_its_card() {
     }
 }
 
-/// `WidgetMenu.vue`: a button per hidden widget (`menu::skip` ones left out), the cog among
-/// them, and pressing one shows the widget through an [`Action`].
+/// The command palette lists every widget instance the config has (`menu::skip` only keeps the
+/// menu and the app-drawn exclusive windows out), each with its tile and status.
 #[test]
-fn the_menu_lists_the_hidden_widgets() {
+fn the_menu_lists_every_widget() {
     let runtime = runtime(Kind::Menu);
-    // The default config's hidden widgets: settings (cog), item search (search icon), the two
-    // stash searches and the image strip. The price check, the item check and the delve grid are
-    // `menu::skip`; the menu itself is shown.
-    let expected =
-        [(2, None), (3, None), (4, Some("Map rolling")), (5, Some("Dump sorting")), (8, Some("Cheat sheets"))];
-    for (id, title) in expected {
+    // The default config's overlay widgets: item search, the two stash searches, the cheat
+    // sheets and the delve grid. The settings window (the cog upstream), the price check and
+    // the item check are app-drawn, and the menu itself is this card.
+    let expected = [
+        (3, "Item search", "I", "Hidden"),
+        (4, "Stash search \u{b7} Map rolling", "S", "Hidden"),
+        (5, "Stash search \u{b7} Dump sorting", "S", "Hidden"),
+        (8, "Cheat sheets", "I", "Hidden"),
+        (9, "Delve grid", "D", "Hidden"),
+    ];
+    for (id, title, tile, status) in expected {
         let key = format!("widget-menu-entry-{id}");
         assert!(runtime.find(&key).is_some(), "no entry for widget {id}");
-        if let Some(title) = title {
-            assert_eq!(text_of(&runtime, &format!("{key}-title")).as_deref(), Some(title));
-            assert!(runtime.find(&format!("{key}-icon")).is_none(), "widget {id} has no icon");
-        } else {
-            assert!(runtime.find(&format!("{key}-icon")).is_some(), "widget {id} has an icon only");
-            assert!(runtime.find(&format!("{key}-title")).is_none());
-        }
+        assert_eq!(text_of(&runtime, &format!("{key}-title")).as_deref(), Some(title));
+        assert!(runtime.find(&format!("{key}-tile")).is_some(), "the {tile} tile is drawn");
+        assert_eq!(text_of(&runtime, &format!("{key}-status")).as_deref(), Some(status));
+        assert!(runtime.find(&format!("{key}-dot")).is_some());
     }
-    for id in [1, 6, 7, 9] {
-        assert!(runtime.find(&format!("widget-menu-entry-{id}")).is_none(), "widget {id} is menu::skip or shown");
+    for id in [1, 2, 6, 7] {
+        assert!(runtime.find(&format!("widget-menu-entry-{id}")).is_none(), "widget {id} is not a list row");
     }
-    // The paste box is the menu's second row (`t(':price_check')` as its placeholder).
+    // The search/paste box is the header's input, empty.
     assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some(""));
+    assert_eq!(text_of(&runtime, "widget-menu-footer-note").as_deref(), Some("Shift + Space toggles the overlay"));
 }
 
-/// The cog shows the settings window (`wm.show`), and a hidden widget's button shows it, which
-/// takes it out of the list until it is hidden again.
+/// Pressing a widget row toggles it (`wm.show`/`wm.hide`) and the row stays, its status
+/// following. The settings footer hint opens the existing settings action.
 #[test]
-fn the_menu_shows_settings_and_toggles_a_widget() {
+fn the_menu_toggles_a_widget_and_opens_settings() {
     let mut runtime = runtime(Kind::Menu);
-    // The settings widget is hidden in the default config, and its cog shows it.
-    assert_eq!(overlay(&runtime).widget(2).map(|widget| widget.wm_wants), Some(Wants::Hide));
-    click(&mut runtime, "widget-menu-entry-2");
-    assert_eq!(actions(&mut runtime), vec![Action::Show(2)]);
-    assert_eq!(overlay(&runtime).widget(2).map(|widget| widget.wm_wants), Some(Wants::Show));
-
     click(&mut runtime, "widget-menu-entry-8");
-    let actions = actions(&mut runtime);
-    assert_eq!(actions, vec![Action::Show(8)]);
+    assert_eq!(actions(&mut runtime), vec![Action::Show(8)]);
     assert_eq!(overlay(&runtime).widget(8).map(|widget| widget.wm_wants), Some(Wants::Show));
-    // A shown widget is no longer a button (`watch(wmWants)`/`alwaysShow` are off by default).
-    assert!(runtime.find("widget-menu-entry-8").is_none());
+    assert_eq!(text_of(&runtime, "widget-menu-entry-8-status").as_deref(), Some("Shown"));
 
-    overlay_mut(&mut runtime).hide(8);
-    runtime.invalidate();
-    runtime.frame(1.0 / 60.0);
-    assert!(runtime.find("widget-menu-entry-8").is_some(), "hidden again, listed again");
-}
-
-/// The edit mode's `Show button for active widgets` (`v-model="config.alwaysShow"`) adds the
-/// shown widgets back to the list.
-#[test]
-fn the_menu_always_show_toggle_lists_the_shown_widgets() {
-    let mut runtime = runtime_panel(Kind::Menu);
-    // The image strip is hidden, so it is a button; showing it takes it out of the list.
+    // A shown widget stays listed: the palette shows every instance, not only the hidden ones.
     click(&mut runtime, "widget-menu-entry-8");
-    assert!(runtime.find("widget-menu-entry-8").is_none());
+    assert_eq!(actions(&mut runtime), vec![Action::Hide(8)]);
+    assert_eq!(overlay(&runtime).widget(8).map(|widget| widget.wm_wants), Some(Wants::Hide));
+    assert_eq!(text_of(&runtime, "widget-menu-entry-8-status").as_deref(), Some("Hidden"));
 
-    hover(&mut runtime, "widget-menu");
-    click(&mut runtime, "widget-1-edit");
-    assert_eq!(overlay(&runtime).editing, Some(1));
-    assert!(runtime.find("widget-menu-always-show-toggle").is_some());
-    assert!(runtime.find("widget-menu-paste").is_none(), "the box makes room for the toggle");
-
-    click(&mut runtime, "widget-menu-always-show-toggle");
-    runtime.frame(1.0 / 60.0);
-    assert_eq!(
-        overlay(&runtime).widget(1).map(|widget| widget.config["alwaysShow"].clone()),
-        Some(serde_json::Value::Bool(true))
-    );
-    // The shown image strip is listed now (its border shows it as shown); widgets with
-    // `menu::skip` still are not, and the menu itself carries that flag.
-    assert!(runtime.find("widget-menu-entry-8").is_some());
-    assert!(runtime.find("widget-menu-entry-1").is_none());
-    assert!(runtime.find("widget-menu-entry-6").is_none());
+    click(&mut runtime, "widget-menu-hint-settings");
+    assert_eq!(actions(&mut runtime), vec![Action::EditInSettings(2)], "Ctrl+, opens settings");
 }
 
-/// The paste box hands its text to the price check (`MAIN->CLIENT::item-text`) and clears.
+/// The paste box hands item text to the price check (`MAIN->CLIENT::item-text`) and clears.
 #[test]
 fn the_menu_paste_box_dispatches_a_price_check() {
     let mut runtime = runtime(Kind::Menu);
@@ -201,22 +172,52 @@ fn the_menu_paste_box_dispatches_a_price_check() {
     assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some(""));
 }
 
-/// The `fa-ellipsis-h` popover: `t(':add')` and one entry per `multi` widget type; pressing one
-/// creates and shows the widget (`wm.create`).
+/// Typing filters both sections by name; a name no row carries empties the card's lists.
 #[test]
-fn the_add_popover_creates_a_stopwatch() {
-    let mut runtime = runtime(Kind::Menu);
-    assert!(runtime.find("widget-menu-add-panel").is_none(), "closed until pressed");
-    click(&mut runtime, "widget-menu-add");
-    assert!(overlay(&runtime).add_open);
-    assert_eq!(text_of(&runtime, "widget-menu-add-header").as_deref(), Some("add widget…"));
-    assert_eq!(text_of(&runtime, "widget-menu-add-timer-label").as_deref(), Some("Stopwatch"));
-    assert_eq!(text_of(&runtime, "widget-menu-add-stash-search-label").as_deref(), Some("Stash search"));
-    assert_eq!(text_of(&runtime, "widget-menu-add-image-strip-label").as_deref(), Some("Image strip"));
-    assert!(runtime.find("widget-menu-add-notepad").is_none(), "PoE1 has no notepad");
+fn the_menu_search_filters_widgets_and_add_rows() {
+    let mut menu = runtime(Kind::Menu);
+    click(&mut menu, "widget-menu-paste-input");
+    menu.paste("delve");
+    menu.frame(1.0 / 60.0);
+    assert!(menu.find("widget-menu-entry-9").is_some(), "Delve grid matches");
+    assert!(menu.find("widget-menu-entry-3").is_none(), "Item search does not");
+    assert!(menu.find("widget-menu-add-timer").is_none(), "no add row matches");
 
-    click(&mut runtime, "widget-menu-add-timer");
-    assert!(!overlay(&runtime).add_open, "choosing an entry closes the popover");
+    // "stash": both stash searches, and the add row for a new one.
+    let mut stash = runtime(Kind::Menu);
+    click(&mut stash, "widget-menu-paste-input");
+    stash.paste("stash");
+    stash.frame(1.0 / 60.0);
+    assert!(stash.find("widget-menu-entry-4").is_some());
+    assert!(stash.find("widget-menu-entry-5").is_some());
+    assert!(stash.find("widget-menu-add-stash-search").is_some());
+    assert!(stash.find("widget-menu-entry-9").is_none());
+}
+
+/// ArrowDown/ArrowUp move the selected row and Enter acts on it: a widget row toggles.
+#[test]
+fn the_menu_arrow_keys_move_the_selection() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    // The rows are item search (3), map rolling (4), dump sorting (5), ...; the second is 4.
+    runtime.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    runtime.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
+    runtime.key(rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() });
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(actions(&mut runtime), vec![Action::Show(4)], "the second row was selected");
+}
+
+/// Enter on an "Add widget" row creates that widget (`wm.create`), as the old popover did.
+#[test]
+fn the_menu_enter_adds_the_selected_widget_type() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.paste("stopwatch");
+    runtime.frame(1.0 / 60.0);
+    assert!(runtime.find("widget-menu-add-timer").is_some(), "the add row is the only match");
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
     let timer =
         overlay(&runtime).widgets.iter().find(|widget| widget.wm_type == "timer").cloned().expect("the created timer");
     assert_eq!(timer.wm_id, 10, "the config's largest id + 1");
@@ -224,12 +225,38 @@ fn the_add_popover_creates_a_stopwatch() {
     assert_eq!(actions(&mut runtime), vec![Action::Create("timer".to_owned()), Action::Show(10)]);
 }
 
-/// EE2's popover has its notepad as a fourth entry.
+/// Every non-app widget type can be added from the always-visible "Add widget" section.
 #[test]
-fn the_poe2_add_popover_lists_the_notepad() {
-    let mut runtime = runtime_game(GameId::Poe2, Kind::Menu);
-    click(&mut runtime, "widget-menu-add");
+fn the_add_rows_list_the_instantiable_types() {
+    let menu = runtime(Kind::Menu);
+    assert_eq!(text_of(&menu, "widget-menu-add-timer-label").as_deref(), Some("Stopwatch"));
+    assert_eq!(text_of(&menu, "widget-menu-add-stash-search-label").as_deref(), Some("Stash search"));
+    assert_eq!(text_of(&menu, "widget-menu-add-image-strip-label").as_deref(), Some("Image strip"));
+    assert!(menu.find("widget-menu-add-notepad").is_none(), "PoE1 has no notepad");
+
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-add-timer");
+    assert_eq!(actions(&mut runtime), vec![Action::Create("timer".to_owned()), Action::Show(10)]);
+}
+
+/// EE2's add section has its notepad as a fourth entry.
+#[test]
+fn the_poe2_add_rows_list_the_notepad() {
+    let runtime = runtime_game(GameId::Poe2, Kind::Menu);
     assert_eq!(text_of(&runtime, "widget-menu-add-notepad-label").as_deref(), Some("Notepad"));
+}
+
+/// The footer's primary hint runs the selected row's action; Ctrl+, opens settings.
+#[test]
+fn the_menu_footer_hints_act() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-hint-toggle");
+    assert_eq!(actions(&mut runtime), vec![Action::Show(3)], "the first row's widget shows");
+
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.key(rune::KeyEvent { key: rune::Key::Command(','), mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(actions(&mut runtime), vec![Action::EditInSettings(2)]);
 }
 
 /// `WidgetTimer.vue`: start, tick, pause, reset, on the runtime's clock, and the `paused` badge

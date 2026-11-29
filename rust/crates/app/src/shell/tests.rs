@@ -421,7 +421,6 @@ fn rect_of(runtime: &rune::Runtime<App>, key: &str) -> [f32; 4] {
 fn the_menu_and_a_stash_search_draw_together() {
     let mut app = overlay_app();
     let menu = widget_id(&app, widgets::menu::WM_TYPE);
-    let settings = widget_id(&app, widgets::SETTINGS);
     let stash = widget_id(&app, widgets::Kind::StashSearch.wm_type());
     app.widgets.as_mut().expect("the overlay").toggle(stash);
 
@@ -436,14 +435,18 @@ fn the_menu_and_a_stash_search_draw_together() {
     assert_eq!([menu_card[0], menu_card[1]], [80.0, 60.0]);
     let stash_card = rect_of(&runtime, &format!("card-{stash}"));
     assert_eq!([stash_card[0], stash_card[1]], [560.0, 552.0]);
-    // Both cards are drawn, and the menu still offers its cog: the widget menu did not go.
+    // Both cards are drawn, and the menu still offers its settings action: the widget menu did
+    // not go.
     assert!(rect_of(&runtime, "widget-menu")[2] > 0.0, "the menu card is drawn");
     assert!(rect_of(&runtime, &format!("widget-{stash}"))[2] > 0.0, "the stash search card is drawn");
-    assert!(runtime.find(&format!("widget-menu-entry-{settings}")).is_some(), "the cog is still there");
-    // The window is one overlay: the two cards do not overlap, and neither is cut off.
+    assert!(runtime.find("widget-menu-hint-settings").is_some(), "the settings action is still there");
+    // The window is one overlay: neither card is cut off. The redesign's 560 pt palette now
+    // overlaps the stash search's anchor (35 % of the test screen), which the menu's z-order
+    // covers, so the two are no longer side by side.
     let menu_rect = rect_of(&runtime, "widget-menu");
     let stash_rect = rect_of(&runtime, &format!("widget-{stash}"));
-    assert!(menu_rect[0] + menu_rect[2] < stash_rect[0], "the menu and the stash search are side by side");
+    assert!(menu_rect[0] + menu_rect[2] <= size.0, "the menu fits the screen");
+    assert!(stash_rect[0] + stash_rect[2] <= size.0, "the stash search fits the screen");
     assert!(stash_rect[1] + stash_rect[3] <= size.1);
 }
 
@@ -627,14 +630,15 @@ fn a_window_is_sized_for_what_it_draws() {
         window_size(GameId::Poe1, &Shown::Widget(widgets::Kind::Menu.name().to_owned())),
         Some(widgets::scene_size(GameId::Poe1, widgets::Kind::Menu))
     );
-    // A widget's card is its own size in each game: EE2's menu is wider than APT's.
+    // A widget's card is its own size in each game: EE2's menu has one more widget row and one
+    // more add row, so it is taller, while the command palette's width is shared.
     assert_eq!(
         window_size(GameId::Poe2, &Shown::Widget(widgets::Kind::Menu.name().to_owned())),
         Some(widgets::scene_size(GameId::Poe2, widgets::Kind::Menu))
     );
     assert_ne!(
-        widgets::scene_size(GameId::Poe2, widgets::Kind::Menu).0,
-        widgets::scene_size(GameId::Poe1, widgets::Kind::Menu).0
+        widgets::scene_size(GameId::Poe2, widgets::Kind::Menu).1,
+        widgets::scene_size(GameId::Poe1, widgets::Kind::Menu).1
     );
     // A widget the port does not draw has no size rather than a wrong one.
     assert_eq!(window_size(GameId::Poe1, &Shown::Widget("unknown".to_owned())), None);
@@ -715,12 +719,13 @@ fn the_windows_window_is_the_overlay() {
     }
 }
 
-/// The price check's width is the same in both games (`#price-window`'s 28.75 rem), so one
-/// window serves both.
+/// The price check's width is the redesign's 560 pt card in both games
+/// (`docs/design/screens/00-price-check-bulk.html`), so one window serves both.
 #[test]
-#[expect(clippy::float_cmp_const, reason = "both widths are the same `28.75 * REM` constant")]
+#[expect(clippy::float_cmp_const, reason = "both widths are the design's 560 pt card")]
 fn both_games_price_checks_are_the_same_width() {
     assert_eq!(crate::poe1::price_check::WIDTH, crate::poe2::price_check::WIDTH);
+    assert_eq!(crate::poe1::price_check::WIDTH, 560.0, "the design's card");
 }
 
 #[test]

@@ -6,8 +6,8 @@
 //! panel, the edit/move modes, the move handles). Seven of them are ported here; the item and
 //! stash searches live in their own modules:
 //!
-//! - [`menu`]: `WidgetMenu.vue`, the launcher bar — a button per hidden widget, the cog that
-//!   opens the settings window, the "add widget…" popover and the price-check paste box.
+//! - [`menu`]: the redesign's command palette — the config's widgets with their `Shown`/`Hidden`
+//!   state, the add rows, the search/paste box and the settings and overlay-switch hints.
 //! - [`stopwatch`]: `stopwatch/WidgetTimer.vue` — a timer with play/pause/reset and a `paused`
 //!   badge.
 //! - [`image_strip`]: `WidgetImageStrip.vue` — a titled strip of pictures ("cheat sheets").
@@ -406,6 +406,23 @@ fn overlay_widgets(config: &Value) -> Vec<Widget> {
         .collect()
 }
 
+/// The config fields the widget menu's footer reads.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OverlayHotkeyField {
+    /// `overlayKey`; a missing or non-string one falls back to the menu's default.
+    #[serde(default, deserialize_with = "lenient")]
+    overlay_key: Option<String>,
+}
+
+/// The overlay's own hotkey (`AppConfig().overlayKey`), which the widget menu's footer names.
+///
+/// `OverlayWindow.vue` binds it to the overlay toggle; `None` when the config has no non-empty
+/// string, and the menu then falls back to the default.
+fn overlay_hotkey(config: &Value) -> Option<String> {
+    OverlayHotkeyField::deserialize(config).ok().and_then(|field| field.overlay_key).filter(|key| !key.is_empty())
+}
+
 /// `{ pos, x, y }` as `Widget.vue` writes an anchor: the percentages keep the JSON numbers the
 /// app has always stored for them (`json!` of an `f32` writes `50.0`), not `wraex_core::js`'s
 /// integral form.
@@ -525,6 +542,15 @@ pub struct Overlay {
     pub editing: Option<u32>,
     /// `Widget.vue`'s `isMoving`: the move handles are drawn.
     pub moving: Option<u32>,
+    /// The widget menu's search box: the command palette's filter, and the paste target that
+    /// hands item text to the price check (`MAIN->CLIENT::item-text`).
+    pub menu_search: TextEdit,
+    /// The row the widget menu's Enter acts on: an index into the filtered widget rows followed
+    /// by the filtered "Add widget" rows.
+    pub menu_selection: usize,
+    /// The config's `overlayKey`, shown in the menu's footer ("Shift + Space toggles the
+    /// overlay"). `None` until [`Overlay::live`]/[`Overlay::scene`] read a config.
+    pub overlay_key: Option<String>,
     /// The overlay window's size in points: the whole the `anchor` percentages are of. The
     /// shell sets it from the game's client area every frame ([`crate::shell::Live`]); a scene's
     /// window is the card itself.
@@ -537,11 +563,7 @@ pub struct Overlay {
     /// (`saveConfig()` on the overlay's blur). [`Overlay::take_config_dirty`] hands it to the
     /// shell, which writes the file.
     config_dirty: bool,
-    /// `WidgetMenu.vue`'s "add widget…" popover.
-    pub add_open: bool,
-    /// `WidgetMenu.vue`'s `<textarea>` (`v-model` is the element's value, cleared on paste).
-    pub paste: TextEdit,
-    /// `WidgetImageStrip.vue`'s title input, while editing.
+    /// The widget's `wm_title` while its title field is edited (`WidgetImageStrip.vue`).
     pub title: TextEdit,
     /// `WidgetTimer.vue`'s state, per timer widget (`instances: 'multi'`).
     pub timers: BTreeMap<u32, stopwatch::Timer>,
@@ -573,7 +595,7 @@ impl Overlay {
             }
         }
         let shown = widgets.iter().find(|widget| widget.wm_type == kind.wm_type()).map(|widget| widget.wm_id);
-        let mut overlay = Self::new(game, widgets);
+        let mut overlay = Self::new(game, widgets, overlay_hotkey(&config));
         if kind == Kind::XpTracker {
             // The scene's fixed client-log state: a level 72 character in a level 80 area.
             overlay.set_xp(xp_tracker::scene_state());
@@ -593,10 +615,10 @@ impl Overlay {
     /// active (then the menu, `OverlayWindow.vue`'s `visibilityState`) or a hotkey or a
     /// widget's own button asks for one (`wm.show`).
     pub fn live(game: GameId, config: &Value) -> Self {
-        Self::new(game, overlay_widgets(config))
+        Self::new(game, overlay_widgets(config), overlay_hotkey(config))
     }
 
-    fn new(game: GameId, widgets: Vec<Widget>) -> Self {
+    fn new(game: GameId, widgets: Vec<Widget>, overlay_key: Option<String>) -> Self {
         Self {
             game,
             widgets,
@@ -605,11 +627,12 @@ impl Overlay {
             panel_hover: None,
             editing: None,
             moving: None,
+            menu_search: TextEdit::default(),
+            menu_selection: 0,
+            overlay_key,
             size: (0.0, 0.0),
             move_start: None,
             config_dirty: false,
-            add_open: false,
-            paste: TextEdit::default(),
             title: TextEdit::default(),
             timers: BTreeMap::new(),
             item_search: None,
@@ -1350,17 +1373,11 @@ pub fn scene(slug: &str) -> Option<(GameId, Kind)> {
 /// The size a widget scene renders at: the card's own, which is what
 /// `tools/golden/screens/widgets.mjs` screenshots (`#widget-<wmId> > div`).
 ///
-/// The menu's width is its buttons' and textarea's content width, which Rune measures for
-/// itself; these are the reference's own sizes, measured from `target/screens/<game>/menu.png`
-/// (`470×78` for PoE1's four buttons and `509×78` for EE2's five, a wider `XP` bar). A ported
-/// card a few points narrower leaves the window's right edge empty rather than hiding the
-/// difference.
+/// The menu takes its own width and height from [`menu::scene_size`] (the redesign's command
+/// palette is 560 wide and grows with the rows each game's config has).
 pub fn scene_size(game: GameId, kind: Kind) -> (f32, f32) {
     match kind {
-        Kind::Menu => match game {
-            GameId::Poe2 => (509.0, 78.0),
-            GameId::Poe1 => (470.0, 78.0),
-        },
+        Kind::Menu => menu::scene_size(game),
         Kind::Stopwatch => (170.0, 40.0),
         Kind::ImageStrip => (200.0, 136.0),
         Kind::DelveGrid => {

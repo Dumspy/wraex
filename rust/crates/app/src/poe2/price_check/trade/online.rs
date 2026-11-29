@@ -6,15 +6,18 @@
 //! is a popover with radios. The reference opens it on hover (a tippy popover); this opens
 //! it on press. The trade-league radios are not drawn: the app has no league list
 //! (`useLeagues`), only the selected id.
+//!
+//! The redesign draws the label as the mock's `Online ⌄` select and the panel on the card's
+//! surface (`docs/design/screens/00-price-check-bulk.html`).
 
-use rune::{Align, Color, El, Side, col, el, row, text};
+use rune::{El, col, el, row, text};
 use wraex_poe2::filters::ItemFilters;
 use wraex_poe2::trade::Api;
 
 use crate::poe2::i18n;
 use crate::poe2::price_check::PriceCheck;
 use crate::poe2::price_check::view::Project;
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::ui::icon;
 
 /// The listing types, in the panel's order (`OnlineFilter.vue`).
@@ -50,8 +53,8 @@ fn label(key: &str) -> String {
     key.strip_prefix(':').map_or_else(|| i18n::t(key), |key| i18n::t(&format!("online_filter.{key}")))
 }
 
-/// `OnlineFilter.vue`'s label: a history icon, the listing type and the warning colour.
-pub fn view<S: 'static>(check: &PriceCheck, _api: Api, project: Project<S>) -> El {
+/// `OnlineFilter.vue`'s label, as the redesign's `Online ⌄` select.
+pub fn select<S: 'static>(check: &PriceCheck, _api: Api, project: Project<S>) -> El {
     let filters = check.filters();
     let listing_type = filters.trade.listing_type.as_str();
     let name = match listing_type {
@@ -64,22 +67,21 @@ pub fn view<S: 'static>(check: &PriceCheck, _api: Api, project: Project<S>) -> E
         label_text.push_str(", ");
         label_text.push_str(&filters.trade.league);
     }
-    let warning = show_warning(filters);
-    let color = if warning { theme::orange(500) } else { theme::gray(500) };
+    let color = if show_warning(filters) { ds::orange() } else { ds::fg_secondary() };
     row()
         .key("online-filter")
-        .mr(theme::rem(0.25))
-        .px(theme::rem(0.5))
+        .h(22.0)
+        .px(6.0)
+        .gap(4.0)
         .items_center()
-        .gap(theme::rem(0.25))
-        .radius(theme::ROUNDED)
+        .radius(ds::RADIUS_CONTROL)
+        .fill(ds::row_hover())
         .focusable(true)
         .role("button")
         .label(label_text.clone())
         .on_press(move |s: &mut S| project(s).toggle_online_filter())
-        .child(icon::history(theme::rem(0.75), color))
-        .child(text(label_text).key("online-filter-label").font(type_::SM).color(color).truncate())
-        .child(el().key("online-filter-spacer"))
+        .child(text(label_text).key("online-filter-label").font(ds::type_::CAPTION).color(color).truncate())
+        .child(icon::chevron(9.0, false, color))
 }
 
 /// `showWarning`: a restricted listed time or a currency turns the label orange.
@@ -96,7 +98,7 @@ pub fn panel<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> E
     }
     let trade = check.filters().trade.clone();
     let by_time = api == Api::Trade;
-    let mut left = col().key("online-filter-left").gap(theme::rem(0.25));
+    let mut left = col().key("online-filter-left").gap(4.0);
     for (value, text) in if by_time { TRADE_TYPES.as_slice() } else { BULK_TYPES.as_slice() } {
         let value = *value;
         left = left.child(radio(
@@ -107,7 +109,7 @@ pub fn panel<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> E
         ));
     }
     if by_time {
-        left = left.child(el().h(theme::rem(0.75))).child(radio(
+        left = left.child(el().h(10.0)).child(radio(
             "online-filter-listed-".to_owned(),
             &label(LISTED[0].1),
             trade.listed.as_deref().is_none_or(str::is_empty),
@@ -123,9 +125,9 @@ pub fn panel<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> E
             ));
         }
     }
-    let mut right = col().key("online-filter-right").gap(theme::rem(0.25));
+    let mut right = col().key("online-filter-right").gap(4.0);
     if by_time {
-        right = right.child(el().key("online-filter-right-spacer").h(theme::rem(0.75)));
+        right = right.child(el().key("online-filter-right-spacer").h(10.0));
         for (value, text) in &CURRENCY {
             let value = *value;
             right = right.child(radio(
@@ -136,23 +138,17 @@ pub fn panel<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> E
             ));
         }
     }
-    let panel = row().gap(theme::rem(2.0)).child(left).child(right);
-    // tippy's light theme: a white frame around the content, four points of padding.
+    let panel = row().gap(24.0).child(left).child(right);
     row()
         .key("online-filter-panel")
-        .padding(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .fill(Color::WHITE)
-        .child(
-            row()
-                .key("online-filter-content")
-                .px(theme::rem(0.5))
-                .py(theme::rem(0.5))
-                .fill(theme::gray(800))
-                .color(theme::gray(400))
-                .child(panel),
-        )
-        .anchored("online-filter", Side::Bottom, Align::Start, 0.0)
+        .padding(6.0)
+        .radius(ds::RADIUS_CONTROL)
+        .fill(ds::surface())
+        .border(1.0, ds::border())
+        .border_layout()
+        .shadow(8.0, 24.0, ds::card_shadow())
+        .child(row().key("online-filter-content").px(8.0).py(6.0).child(panel))
+        .anchored("online-filter", rune::Side::Bottom, rune::Align::Start, 0.0)
 }
 
 /// `UiRadio.vue`: a circle or a check circle and its label.
@@ -160,12 +156,16 @@ fn radio<S: 'static>(key: String, label: &str, checked: bool, on_press: impl Fn(
     let label_key = format!("{key}-label");
     row()
         .key(key)
-        .gap(theme::rem(0.25))
+        .gap(6.0)
         .items_center()
         .focusable(true)
         .role("radio")
         .label(label.to_owned())
         .on_press(on_press)
-        .child(icon::radio(theme::rem(0.875), checked, theme::gray(400)))
-        .child(text(label.to_owned()).key(label_key).font(type_::SM).color(theme::gray(400)))
+        .child(icon::radio(12.0, checked, if checked { ds::fg() } else { ds::fg_muted() }))
+        .child(text(label.to_owned()).key(label_key).font(ds::type_::BODY).color(if checked {
+            ds::fg()
+        } else {
+            ds::fg_secondary()
+        }))
 }

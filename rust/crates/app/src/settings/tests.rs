@@ -497,7 +497,8 @@ fn cancel_returns_to_the_price_check() {
     let mut runtime = scene(GameId::Poe1, Page::General);
     click(&mut runtime, "settings-cancel");
     assert!(!runtime.state.settings.as_ref().unwrap().open);
-    assert_eq!(text_of(&runtime, "titlebar-title").as_deref(), Some("Standard"));
+    assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Divine Orb"));
+    assert!(runtime.find("league-select").is_some(), "the price check's league select is back");
     assert!(runtime.find("price-check").is_some(), "the price check is back");
     assert!(runtime.find("settings-window").is_none());
 }
