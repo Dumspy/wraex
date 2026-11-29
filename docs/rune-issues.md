@@ -69,3 +69,12 @@ re-check each entry: drop the workaround if the bug is gone.
   `q` the same way — and falls back to the bare search/exchange page when the encoded link would
   exceed the limit (`MAX_LINK_LEN`). A refusal is logged with `wraex_platform::log!` instead of
   dropped (`rust/crates/core/src/trade/site_link.rs`, `rust/crates/app/src/poe{1,2}/price_check/trade/`).
+
+## A text input draws its line at the top of a taller box
+
+- **Seen:** the redesigned price-check filters (2026-11-29): a stat row's 28 pt min/max box
+  showed its number against the top edge.
+- **Cause:** `text_input` lays its single line out from the top of the element; a box taller
+  than the line has no vertical centring.
+- **Workaround:** pad the input by half the difference between the box and the font's line
+  (`number_field` in `rust/crates/app/src/poe1/price_check/filters/mod.rs`).

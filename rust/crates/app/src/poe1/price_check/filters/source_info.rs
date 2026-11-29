@@ -1,6 +1,6 @@
 //! `SourceInfo.vue`: the modifier a stat comes from, shown while the block's Mods toggle is on.
 
-use rune::{Color, El, col, el, row, text};
+use rune::{El, col, el, row, text};
 use wraex_core::filters::round_roll;
 use wraex_core::js;
 use wraex_poe1::filters::StatFilter;
@@ -8,7 +8,7 @@ use wraex_poe1::parser::advanced_mod_desc::apply_incr;
 use wraex_poe1::parser::modifiers::StatSource;
 
 use crate::poe1::i18n;
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::ui;
 
 /// `SourceInfo.vue`.
@@ -37,13 +37,15 @@ pub fn view(filter: &StatFilter, source: &StatSource) -> El {
         round_roll(value, dp)
     });
     let contributing_ref = &source.stat.stat.stat_ref;
-    let mut out =
-        col().w_full().child(text(mod_text).key("source-info-mod").font(type_::SM.italic()).color(theme::gray(500)));
+    let mut out = col()
+        .w_full()
+        .gap(2.0)
+        .child(text(mod_text).key("source-info-mod").font(ds::type_::CAPTION.italic()).color(ds::fg_secondary()));
     for (index, parsed) in source.modifier.stats.iter().enumerate() {
         let key = format!("source-info-stat-{index}");
         if &parsed.stat.stat_ref != contributing_ref {
-            out = out.child(row().w_full().items_center().gap(theme::rem(0.5)).child(
-                text(parsed.translation.string.clone()).key(key).font(type_::SM).color(theme::gray(500)).strike(
+            out = out.child(row().w_full().items_center().gap(6.0).child(
+                text(parsed.translation.string.clone()).key(key).font(ds::type_::BODY).color(ds::fg_muted()).strike(
                     0,
                     parsed.translation.string.len(),
                     None,
@@ -57,27 +59,20 @@ pub fn view(filter: &StatFilter, source: &StatSource) -> El {
             let value = if parsed.translation.negate == Some(true) { -roll_value.value } else { roll_value.value };
             round_roll(value, roll_value.dp)
         });
-        let mut line = row().w_full().items_center().gap(theme::rem(0.5)).child(ui::item_modifier_text(
+        let mut line = row().w_full().items_center().gap(6.0).child(ui::item_modifier_text(
             &key,
             &parsed.translation.string,
             roll,
-            type_::SM,
+            ds::type_::BODY,
         ));
         if let Some(contribution) = contribution {
             line = line.child(el().grow(1.0)).child(
-                row()
-                    .w(theme::rem(3.0))
-                    .center_y()
-                    .justify_center()
-                    .radius(theme::ROUNDED)
-                    .border(1.0, theme::gray(700))
-                    .border_layout()
-                    .child(
-                        text(js::number_to_string(contribution))
-                            .key(format!("{key}-contribution"))
-                            .font(type_::SM)
-                            .color(Color::WHITE),
-                    ),
+                row().px(6.0).h(18.0).center_y().justify_center().radius(ds::RADIUS_KEYCAP).fill(ds::keycap()).child(
+                    text(js::number_to_string(contribution))
+                        .key(format!("{key}-contribution"))
+                        .font(ds::type_::SMALL)
+                        .color(ds::fg()),
+                ),
             );
         }
         out = out.child(line);

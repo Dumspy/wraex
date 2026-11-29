@@ -2439,7 +2439,12 @@ impl App {
     /// `AppSpec::on_key`: keys the window's widget did not take. While the overlay holds the
     /// keyboard they are upstream's `handleExtraCommands` (Escape and Ctrl+W give the game its
     /// focus, the overlay key toggles); otherwise the widget keeps them.
-    pub fn on_key(&mut self, event: &rune::KeyEvent, _tx: &mut Tx) -> bool {
+    pub fn on_key(&mut self, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        // The price-check card's own keys come first: Escape closes it rather than handing the
+        // game its focus, and Enter, Ctrl C/R/K and Up/Down act on the card.
+        if self.game == GameId::Poe1 && self.price_check.open && self.price_check.on_key(event, tx) {
+            return true;
+        }
         self.with_live(|_, live| live.overlay_key(event)).unwrap_or(false)
     }
 
@@ -2857,7 +2862,8 @@ pub(crate) fn window_size(game: GameId, shown: &Shown) -> Option<(f32, f32)> {
     match shown {
         Shown::None => None,
         Shown::Settings => Some((crate::settings::WIDTH, crate::settings::HEIGHT)),
-        Shown::ItemCheck | Shown::PriceCheck | Shown::Poe2 => Some((crate::poe1::price_check::WIDTH, HEIGHT)),
+        Shown::ItemCheck | Shown::PriceCheck => Some((crate::poe1::price_check::WIDTH, HEIGHT)),
+        Shown::Poe2 => Some((crate::poe2::price_check::WIDTH, HEIGHT)),
         Shown::QuickMath => Some((crate::quick_math::WIDTH, crate::quick_math::HEIGHT)),
         Shown::Widget(name) => widgets::Kind::from_wm_type(name).map(|kind| widgets::scene_size(game, kind)),
     }

@@ -31,20 +31,18 @@ use wraex_core::num::usize_to_f32;
 use wraex_poe1::filters::{FilterOrGroup, FilterTag, ItemFilters, SearchFilter, StatFilter};
 use wraex_poe1::parser::item::Item;
 use wraex_poe1::parser::meta::ItemCategory;
-use wraex_poe1::parser::modifiers::ModifierMechanic;
 
 use crate::poe1::i18n;
 use crate::poe1::price_check::view::Project;
 use crate::poe1::price_check::{InputField, LogicalToggle, NumericFilter, PriceCheck, StatPath, UltimatumFilterKind};
-use crate::theme::{self, text as type_};
+use crate::theme::ds;
 use crate::ui::art;
 use crate::ui::{self, icon};
 
-/// `FilterModifier.vue`'s `.rollInput`: `w-12` (48 pt), 22 pt tall with its 1 pt border.
-const ROLL_WIDTH: f32 = 48.0;
-
-/// The block's tall-first-line height, `line-height: 1.25rem` plus a 1 pt border.
-pub(super) const LINE: f32 = 22.0;
+/// A stat row's min/max box: 56 pt wide, 28 pt tall, on the design's control fill
+/// (`ds::input_frame`).
+const ROLL_WIDTH: f32 = 56.0;
+const ROLL_HEIGHT: f32 = 28.0;
 
 /// `FiltersBlock.vue`.
 #[expect(
@@ -53,13 +51,15 @@ pub(super) const LINE: f32 = 22.0;
 )]
 pub fn view<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     let mut root = col().key("filters").w_full();
-    let mut chips =
-        row().key("filters-chips").w_full().flex_wrap().items_center().pb(theme::rem(0.75)).gap(theme::rem(0.5));
+    let mut chips = row().key("filters-chips").w_full().flex_wrap().items_center().gap(6.0).pb(8.0);
     // `createPresets` throwing leaves the reference with no `CheckedItem` at all; the port
     // says why instead of drawing an empty block.
     if let Some(Err(error)) = &check.presets {
         chips = chips.child(
-            text(format!("Filters unavailable: {error}")).key("filters-error").font(type_::SM).color(theme::gray(500)),
+            text(format!("Filters unavailable: {error}"))
+                .key("filters-error")
+                .font(ds::type_::BODY)
+                .color(ds::fg_muted()),
         );
         return root.child(chips);
     }
@@ -194,7 +194,10 @@ pub fn view<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     if let Some(ultimatum) = &check.ultimatum {
         if ultimatum.sacrifice.count.is_some() {
             root = root.child(
-                text(i18n::t("ultimatum.sacrifice_note")).key("ultimatum-note").font(type_::SM).color(theme::gray(500)),
+                text(i18n::t("ultimatum.sacrifice_note"))
+                    .key("ultimatum-note")
+                    .font(ds::type_::CAPTION)
+                    .color(ds::fg_muted()),
             );
         }
         if let Some(value) = check.ultimatum_value() {
@@ -207,11 +210,7 @@ pub fn view<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     if check.stats_collapsed || !has_stats {
         return root;
     }
-    let mut block = col().key("filters-stats").w_full().mb(theme::rem(1.0)).mt(if preset_count > 1 {
-        theme::rem(0.25)
-    } else {
-        theme::rem(1.0)
-    });
+    let mut block = col().key("filters-stats").w_full().mb(8.0).mt(if preset_count > 1 { 2.0 } else { 8.0 });
     if preset_count > 1 {
         block = block.child(preset_tabs(check, project));
     }
@@ -240,10 +239,16 @@ pub fn view<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
         list = list.child(
             el().key("filters-empty")
                 .w_full()
-                .py(theme::rem(0.5))
-                .border_sides([0.0, 0.0, 1.0, 0.0], theme::gray(700))
+                .py(10.0)
+                .px(8.0)
+                .border_sides([0.0, 0.0, 1.0, 0.0], ds::divider())
                 .border_layout()
-                .child(text(i18n::t("filters.empty")).key("filters-empty-text").font(type_::SM)),
+                .child(
+                    text(i18n::t("filters.empty"))
+                        .key("filters-empty-text")
+                        .font(ds::type_::BODY)
+                        .color(ds::fg_muted()),
+                ),
         );
     }
     if unknown > 0 {
@@ -264,25 +269,24 @@ pub fn view<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     root
 }
 
-/// `FilterModifier.vue`'s sources overlay: the row's contributing modifiers on a gradient
-/// bar, below the row, 4 pt of `gray-500` along its bottom edge.
+/// `FilterModifier.vue`'s sources overlay: the row's contributing modifiers on the design's
+/// floating surface, anchored under the hovered row.
 fn sources_overlay(filter: &StatFilter, path: StatPath) -> El {
     let mut panel = col()
         .key(format!("stat-{}-sources", path.key()))
-        .w(super::WIDTH - theme::rem(1.0))
-        .px(theme::rem(1.0))
-        .gradient(theme::gray(800), theme::gray(900))
-        .border_sides([0.0, 0.0, 4.0, 0.0], theme::gray(500))
+        .w(super::WIDTH - 32.0)
+        .px(10.0)
+        .py(6.0)
+        .gap(2.0)
+        .fill(ds::surface())
+        .radius(ds::RADIUS_ROW)
+        .border(1.0, ds::border())
         .border_layout()
+        .shadow(8.0, 24.0, ds::card_shadow())
         .anchored(format!("stat-{}", path.key()), rune::Side::Bottom, rune::Align::Start, 0.0);
     for (index, source) in filter.stat_sources().enumerate() {
         panel = panel.child(
-            row()
-                .key(format!("stat-{}-source-{index}", path.key()))
-                .w_full()
-                .pl(theme::rem(1.25))
-                .py(theme::rem(0.25))
-                .child(source_info::view(filter, source)),
+            row().key(format!("stat-{}-source-{index}", path.key())).w_full().child(source_info::view(filter, source)),
         );
     }
     panel
@@ -347,127 +351,111 @@ fn active_search(filters: &ItemFilters) -> &SearchFilter {
     }
 }
 
-/// `FiltersBlock.vue`'s preset row: one tab per preset, the active one on a gradient, joined
-/// to the line that runs across the block.
+/// `FiltersBlock.vue`'s preset row: one tab per preset on the design's segmented track, the
+/// active one on [`ds::segment_active`].
 fn preset_tabs<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
     let Some(Ok(presets)) = check.presets.as_ref() else { return el() };
-    let mut tabs = row()
-        .key("preset-tabs-list")
-        .h_full()
-        .items_stretch()
-        .border_sides([1.0, 1.0, 0.0, 1.0], theme::gray(700))
-        .border_layout()
-        .corners([theme::ROUNDED, theme::ROUNDED, 0.0, 0.0]);
+    let mut tabs = row().key("preset-tabs-list").padding(2.0).radius(ds::RADIUS_CONTROL).fill(ds::control_fill());
     for (index, preset) in presets.presets.iter().enumerate() {
         let id = preset.id.clone();
         let active = preset.id == presets.active;
-        let mut tab = row()
-            .key(format!("preset-{index}"))
-            .min_w(theme::rem(3.0))
-            .px(theme::rem(0.5))
-            .items_center()
-            .justify_center()
-            .focusable(true)
-            .role("button")
-            .label(i18n::t(&id))
-            .on_press(move |s: &mut S| project(s).select_preset(&id));
-        tab = if active { tab.gradient(theme::gray(900), theme::gray(800)) } else { tab.fill(theme::gray(800)) };
-        if index > 0 {
-            tab = tab.border_sides([0.0, 0.0, 0.0, 1.0], theme::gray(700)).border_layout();
-        }
-        tabs = tabs.child(tab.child(text(i18n::t(&preset.id)).key(format!("preset-{index}-label")).font(type_::SM)));
+        tabs = tabs.child(
+            row()
+                .key(format!("preset-{index}"))
+                .min_w(48.0)
+                .px(8.0)
+                .py(1.0)
+                .items_center()
+                .justify_center()
+                .radius(ds::RADIUS_KEYCAP)
+                .fill(if active { ds::segment_active() } else { Color::TRANSPARENT })
+                .focusable(true)
+                .role("button")
+                .label(i18n::t(&id))
+                .on_press(move |s: &mut S| project(s).select_preset(&id))
+                .child(
+                    text(i18n::t(&preset.id))
+                        .key(format!("preset-{index}-label"))
+                        .font(ds::type_::CAPTION)
+                        .color(if active { ds::fg() } else { ds::fg_secondary() }),
+                ),
+        );
     }
-    row()
-        .key("preset-tabs")
-        .w_full()
-        // A tab is one point shorter than a chip: its border-top plus a `leading-none` button.
-        .h(LINE - 1.0)
-        .items_stretch()
-        .child(el().w(theme::rem(1.25)).h_full().border_sides([0.0, 0.0, 1.0, 0.0], theme::gray(700)).border_layout())
-        .child(tabs)
-        .child(el().grow(1.0).h_full().border_sides([0.0, 0.0, 1.0, 0.0], theme::gray(700)).border_layout())
+    row().key("preset-tabs").w_full().pb(8.0).child(tabs)
 }
 
-/// `FiltersBlock.vue`'s row under the form: Collapse, then Hidden and Mods.
+/// `FiltersBlock.vue`'s row under the form: Collapse, then the Hidden and Mods switches.
 fn controls<S: 'static>(check: &PriceCheck, filtered: usize, total: usize, project: Project<S>) -> El {
-    let mut row = row().key("filters-controls").w_full().items_center().gaps(0.0, theme::rem(1.0)).child(
+    let mut bar = row().key("filters-controls").w_full().pt(6.0).items_center().gap(14.0).child(
         row()
             .key("filters-collapse")
-            .w(theme::rem(10.0))
-            .px(theme::rem(0.5))
-            .py(theme::rem(0.25))
+            .gap(4.0)
             .items_center()
-            .justify_center()
-            .corners([0.0, 0.0, theme::ROUNDED, theme::ROUNDED])
-            .fill(theme::gray(700))
             .focusable(true)
             .role("button")
             .label(i18n::t("filters.collapse"))
             .on_press(move |s: &mut S| project(s).toggle_stats_collapsed())
-            // `{{ t('filters.collapse') }} <i class="… pl-1">`: a space, then 4 pt.
             .child(
-                text(format!("{} ", i18n::t("filters.collapse")))
+                text(i18n::t("filters.collapse"))
                     .key("filters-collapse-label")
-                    .font(theme::leading_none(type_::SM))
-                    .color(theme::gray(400)),
+                    .font(ds::type_::BODY)
+                    .color(ds::fg_secondary()),
             )
-            .child(icon::chevron(theme::rem(0.75), true, theme::gray(600)).pl(theme::rem(0.25))),
+            .child(icon::chevron(10.0, true, ds::fg_muted())),
     );
     if filtered != total {
-        row = row.child(ui::toggle::toggle(
+        bar = bar.child(switch_control(
             "show-hidden",
             &i18n::t("filters.hidden_toggle"),
             check.show_hidden,
             move |s: &mut S| project(s).toggle_show_hidden(),
         ));
     }
-    row = row.child(el().key("filters-controls-spacer").grow(1.0));
-    row.child(
-        ui::toggle::toggle("show-sources", &i18n::t("filters.mods_toggle"), check.show_sources, move |s: &mut S| {
-            project(s).toggle_show_sources();
-        })
-        .pt(theme::rem(0.5)),
-    )
+    bar = bar.child(el().key("filters-controls-spacer").grow(1.0));
+    bar.child(switch_control("show-sources", &i18n::t("filters.mods_toggle"), check.show_sources, move |s: &mut S| {
+        project(s).toggle_show_sources();
+    }))
 }
 
-/// A `#`-text with its roll, via the shared `ItemModifierText`.
-pub(super) fn modifier_text(key: &str, text: &str, roll: Option<f64>, style: TextStyle) -> El {
-    ui::item_modifier_text(key, text, roll, style)
+/// A labelled small switch: a gold-on/translucent-off 26×14 pt pill, the row itself pressable
+/// so the label reads as the control's name.
+fn switch_control<S: 'static>(key: &str, label: &str, on: bool, on_press: impl Fn(&mut S) + 'static) -> El {
+    let track = row()
+        .size(26.0, 14.0)
+        .radius(7.0)
+        .fill(if on { ds::gold() } else { Color::WHITE.alpha(0.1) })
+        .items_center()
+        .pl(if on { 14.0 } else { 2.0 })
+        .child(el().size(10.0, 10.0).radius(5.0).fill(Color::WHITE));
+    row()
+        .key(key)
+        .gap(6.0)
+        .items_center()
+        .focusable(true)
+        .role("button")
+        .label(label)
+        .on_press(on_press)
+        .child(track)
+        .child(text(label).key(format!("{key}-label")).font(ds::type_::BODY).color(ds::fg_secondary()))
 }
 
-/// One of the reference's small tags (`PSEUDO X 2`, `TIER 1`, `STAT GROUP`), coloured by its
-/// [`FilterTag`] as `FilterModifier.vue`'s style module does.
-pub(super) fn tag_badge(label: &str, tag: FilterTag) -> El {
-    use ModifierMechanic as M;
-    use wraex_poe1::parser::modifiers::ModifierType as T;
+/// A `#`-text with its roll, in a caller's colour (a checked filter row is [`ds::fg`], an
+/// unchecked one [`ds::fg_secondary`]).
+pub(super) fn modifier_text_colored(key: &str, text: &str, roll: Option<f64>, style: TextStyle, color: Color) -> El {
+    ui::item_modifier_text_colored(key, text, roll, style, color)
+}
 
-    let (fill, color, text_only) = match tag {
-        FilterTag::Type(T::Pseudo) | FilterTag::Brick | FilterTag::Property => (theme::gray(700), Color::BLACK, false),
-        FilterTag::Variant => (theme::yellow(700), theme::yellow(100), false),
-        FilterTag::Mechanic(M::Corruption) => (theme::red(700), theme::red(100), false),
-        FilterTag::Type(T::Fractured) => (theme::orange(300), Color::BLACK, false),
-        FilterTag::Type(T::Crafted) | FilterTag::Mechanic(M::Synthesised) => {
-            (theme::blue(600), theme::blue(100), false)
-        }
-        FilterTag::Type(T::Enchant) => (theme::indigo(200), Color::BLACK, false),
-        FilterTag::Mechanic(M::Foulborn) => (theme::red(700), Color::WHITE, false),
-        FilterTag::Mechanic(_)
-        | FilterTag::Type(_)
-        | FilterTag::MercenaryPrimary
-        | FilterTag::MercenarySecondary
-        | FilterTag::MercenaryUtility
-        | FilterTag::MercenarySupport
-        | FilterTag::FilterGroup => (theme::gray(800), theme::gray(600), true),
-    };
-    let mut badge = row()
+/// One of the reference's small tags (`pseudo`, `crafted`, …, the tier badges' pill style):
+/// [`ds::keycap`] fill and [`ds::fg_secondary`] text, as the redesign draws a tag list.
+pub(super) fn tag_badge(label: &str, _tag: FilterTag) -> El {
+    row()
         .key(format!("tag-{}", slug(label)))
-        .radius(theme::ROUNDED)
+        .radius(ds::RADIUS_KEYCAP)
+        .px(5.0)
+        .py(1.0)
         .center_y()
-        .child(icon::badge_text(label, color));
-    if !text_only {
-        badge = badge.px(theme::rem(0.25)).fill(fill);
-    }
-    badge
+        .fill(ds::keycap())
+        .child(text(label).font(ds::type_::SMALL).color(ds::fg_secondary()))
 }
 
 /// `MILLISECONDS`-free slug for element keys: lower case, non-alphanumerics collapsed to `-`.
@@ -490,69 +478,62 @@ pub(super) fn slug(label: &str) -> String {
 /// `FilterModifier.vue`'s `.rollInput` are styled differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FieldStyle {
-    /// `FilterBtnNumeric.vue`'s `.input`: transparent, so the chip's own background and
-    /// border show through; `text-gray-300`, placeholder `text-gray-400`; gray-700 while
-    /// the caret is in it.
+    /// A numeric chip's value: no box of its own, 12 pt [`ds::fg`] text inside the pill.
     Chip,
-    /// `FilterModifier.vue`'s `.rollInput`: a `bg-gray-900` box, placeholder `text-gray-700`
-    /// at 13 pt, gray-500 border while focused.
+    /// A stat row's `.rollInput`: the design's [`crate::ui::ds::input_frame`] box, 56×28.
     Roll,
 }
 
 impl FieldStyle {
-    fn height(self) -> f32 {
+    const fn height(self) -> f32 {
         match self {
-            // The chip is 22 pt with its 1 pt border, so its content box is 20.
-            Self::Chip => LINE - 2.0,
-            Self::Roll => LINE,
+            // The pill is 18 pt tall with a 1 pt padding; the value takes the 16 pt line.
+            Self::Chip => 16.0,
+            Self::Roll => ROLL_HEIGHT,
         }
     }
 
     fn fill(self, focused: bool) -> Color {
         match self {
-            Self::Chip if focused => theme::gray(700),
             Self::Chip => Color::TRANSPARENT,
-            Self::Roll => theme::gray(900),
+            Self::Roll if focused => ds::keycap(),
+            Self::Roll => ds::control_fill(),
         }
     }
 
-    fn placeholder_color(self) -> Color {
-        match self {
-            Self::Chip => theme::gray(400),
-            Self::Roll => theme::gray(700),
-        }
+    fn placeholder_color() -> Color {
+        ds::fg_muted()
     }
 
-    const fn placeholder_font(self) -> TextStyle {
+    const fn font(self) -> TextStyle {
         match self {
-            // `.input::placeholder` keeps the field's own 20 pt line, so it centres like the
-            // value does.
-            Self::Chip => TextStyle::new(14.0, 400.0).lh(20.0),
-            // `.rollInput::placeholder` is 13 pt on the field's 20 pt line.
-            Self::Roll => TextStyle::new(13.0, 400.0).lh(20.0),
+            Self::Chip => ds::type_::CAPTION,
+            Self::Roll => ds::type_::BODY,
         }
     }
 }
 
 /// The per-call half of a [`number_field`]: which filter field it edits and how
-/// `FilterBtnNumeric.vue`'s `.input` or `FilterModifier.vue`'s `.rollInput` styles it.
+/// `FilterBtnNumeric.vue`'s chip or `FilterModifier.vue`'s `.rollInput` styles it.
 #[derive(Clone, Copy)]
 pub(super) struct NumberField<'a> {
     /// The [`InputField`] whose [`TextEdit`](rune::TextEdit) the field binds.
     pub field: InputField,
-    /// `w-12` (48 pt) for a roll, `${…}ch` for a chip.
+    /// `w-12`-sized box for a roll, the measured label for a chip.
     pub width: f32,
     /// The placeholder text (`min`, `max`, `…` or empty).
     pub placeholder: &'a str,
-    /// `rounded-l`/`rounded-r` when a min/max pair sits next to each other.
-    pub corners: [f32; 4],
+    /// The name a screen reader says for the field (`Item Level:`, `min`, `max`).
+    pub label: &'a str,
+    /// The value's colour: a chip follows its own on/off state, a roll is always [`ds::fg`].
+    pub color: Color,
     pub style: FieldStyle,
 }
 
-/// A chip or row's min/max field: a Rune text field bound to the state, `w-12`/`w-auto`,
-/// `text-center`, styled by its [`FieldStyle`].
+/// A chip or row's min/max field: a Rune text field bound to the state, `text-center`, styled
+/// by its [`FieldStyle`].
 pub(super) fn number_field<S: 'static>(check: &PriceCheck, field: NumberField<'_>, project: Project<S>) -> El {
-    let NumberField { field, width, placeholder, corners, style } = field;
+    let NumberField { field, width, placeholder, label, color, style } = field;
     let key = field.key();
     let Some(edit) = check.input(&key) else {
         return el().key(key).size(width, style.height());
@@ -560,22 +541,25 @@ pub(super) fn number_field<S: 'static>(check: &PriceCheck, field: NumberField<'_
     let edit_key = key.clone();
     let change_key = key.clone();
     let focused = edit.focused;
-    text_input(edit, type_::SM)
-        .key(key)
-        .size(width, style.height())
-        .align(Align::Center)
-        .single_line()
-        .label(placeholder)
+    // A stat row's box centres its roll; a chip's value reads on from its label.
+    let align = match style {
+        FieldStyle::Chip => Align::Start,
+        FieldStyle::Roll => Align::Center,
+    };
+    let mut input = text_input(edit, style.font()).key(key).size(width, style.height()).align(align).single_line();
+    if style == FieldStyle::Roll {
+        // Rune draws an input's line at the top of its box, so the padding centres it.
+        let pad = ((ROLL_HEIGHT - style.font().line_px()) / 2.0).max(0.0);
+        input = crate::ui::ds::input_frame(input).size(width, ROLL_HEIGHT).px(6.0).py(pad);
+    }
+    input
+        .label(label)
         .fill(style.fill(focused))
-        .corners(corners)
-        // `.rollInput:focus` / `.input:hover, .input:focus`: gray-500 only while the field
-        // holds the caret.
-        .border(1.0, if focused { theme::gray(500) } else { Color::TRANSPARENT })
-        .border_layout()
-        .caret(theme::gray(300), theme::gray(400).alpha(0.35))
-        .color(theme::gray(300))
-        .placeholder(placeholder, style.placeholder_color())
-        .placeholder_font(style.placeholder_font())
+        .border(0.0, Color::TRANSPARENT)
+        .caret(ds::fg_secondary(), ds::segment_active())
+        .color(color)
+        .placeholder(placeholder, FieldStyle::placeholder_color())
+        .placeholder_font(style.font())
         .on_edit(move |s: &mut S| project(s).input_mut(&edit_key))
         .on_input_change(move |s: &mut S, _| {
             let text = project(s).input(&change_key).map(|edit| edit.text.clone()).unwrap_or_default();
