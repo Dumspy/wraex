@@ -117,14 +117,8 @@ fn verdict_badge(verdict: Verdict) -> El {
 /// The three-column deal: the sacrifice, the reward, and the profit if the trial is won.
 fn summary(ultimatum: &Ultimatum, prices: &Prices) -> El {
     let value = value(ultimatum, crate::poe1::price_check::data(), prices);
-    let sacrifice_value = value
-        .sacrifice
-        .filter(|_| !prices.is_empty())
-        .map(|chaos| price_cell("ultimatum-check-sacrifice-value", chaos, prices, 14.0));
-    let reward_value = value
-        .reward
-        .filter(|_| !prices.is_empty())
-        .map(|chaos| price_cell("ultimatum-check-reward-value", chaos, prices, 14.0));
+    let sacrifice_value = value_cell("ultimatum-check-sacrifice-value", value.sacrifice, prices);
+    let reward_value = value_cell("ultimatum-check-reward-value", value.reward, prices);
     row()
         .key("ultimatum-check-summary")
         .w_full()
@@ -134,11 +128,11 @@ fn summary(ultimatum: &Ultimatum, prices: &Prices) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], tokens::divider())
         .child(summary_column("sacrifice", "Sacrifice", &sacrifice_text(ultimatum), sacrifice_value))
         .child(summary_column("reward", "Reward", ultimatum.reward.description(), reward_value))
-        .child(summary_column("if-you-win", "If you win", "", value.profit().map(|profit| profit_cell(profit, prices))))
+        .child(summary_column("if-you-win", "If you win", "", profit_cell(value.profit(), prices)))
 }
 
-/// One column of the deal summary: its muted label, its text and an optional value line.
-fn summary_column(key: &str, label: &str, content: &str, value: Option<El>) -> El {
+/// One column of the deal summary: its muted label, its text and its value line.
+fn summary_column(key: &str, label: &str, content: &str, value: El) -> El {
     let mut column = col().key(format!("ultimatum-check-{key}")).grow(1.0).min_w(0.0).gap(4.0).child(
         text(label).key(format!("ultimatum-check-{key}-label")).font(tokens::type_::CAPTION).color(tokens::fg_muted()),
     );
@@ -151,37 +145,37 @@ fn summary_column(key: &str, label: &str, content: &str, value: Option<El>) -> E
                 .min_w(0.0),
         );
     }
-    if let Some(value) = value {
-        column = column.child(value);
+    column.child(value)
+}
+
+/// A muted `87 [chaos]` value line, or the card's dash while poe.ninja has no price for it.
+fn value_cell(key: &str, chaos: Option<f64>, prices: &Prices) -> El {
+    let cell = row().key(key).gap(4.0).items_center();
+    match chaos.filter(|_| !prices.is_empty()) {
+        Some(chaos) => {
+            let (amount, icon) = price_parts(prices, chaos);
+            cell.child(text(amount).key(format!("{key}-text")).font(tokens::type_::BODY).color(tokens::fg_secondary()))
+                .child(art::local(wraex_core::GameId::Poe1, icon, 14.0).a11y_hidden())
+        }
+        None => {
+            cell.child(text("\u{2014}").key(format!("{key}-text")).font(tokens::type_::BODY).color(tokens::fg_muted()))
+        }
     }
-    column
 }
 
-/// A muted `87 [chaos]` value line.
-fn price_cell(key: &str, chaos: f64, prices: &Prices, icon_size: f32) -> El {
-    let (amount, icon) = price_parts(prices, chaos);
-    row()
-        .key(key)
-        .gap(4.0)
-        .items_center()
-        .child(text(amount).key(format!("{key}-text")).font(tokens::type_::BODY).color(tokens::fg_secondary()))
-        .child(art::local(wraex_core::GameId::Poe1, icon, icon_size).a11y_hidden())
-}
-
-/// The green (or red) profit, as the mock's 20 pt headline.
-fn profit_cell(profit: f64, prices: &Prices) -> El {
+/// The green (or red) profit, as the mock's 20 pt headline; a muted dash while it is unknown.
+fn profit_cell(profit: Option<f64>, prices: &Prices) -> El {
+    let headline = || rune::tok::TextStyle::new(20.0, 700.0).lh(24.0);
+    let Some(profit) = profit.filter(|_| !prices.is_empty()) else {
+        return text("\u{2014}").key("ultimatum-check-profit").font(headline()).color(tokens::fg_muted());
+    };
     let (amount, icon) = price_parts(prices, profit.abs());
     let (signed, color) =
         if profit < 0.0 { (format!("-{amount}"), tokens::red()) } else { (format!("+{amount}"), tokens::green()) };
     row()
         .gap(4.0)
         .items_center()
-        .child(
-            text(signed)
-                .key("ultimatum-check-profit")
-                .font(rune::tok::TextStyle::new(20.0, 700.0).lh(24.0))
-                .color(color),
-        )
+        .child(text(signed).key("ultimatum-check-profit").font(headline()).color(color))
         .child(art::local(wraex_core::GameId::Poe1, icon, 20.0).a11y_hidden())
 }
 

@@ -444,6 +444,12 @@ impl App {
     /// changed.
     pub fn poll(&mut self, clock: f64) -> bool {
         let poe1 = self.price_check.poll();
+        // Prices landing for the price check window reach an open Inscribed Ultimatum card
+        // too: after the first price check, the window owns the list the card's summary reads.
+        if poe1 && self.ultimatum_check_open() {
+            let prices = self.price_check.prices.prices().clone();
+            self.set_ultimatum_prices(&prices);
+        }
         let ticked = self.price_check.tick(clock);
         let poe2 = self.poe2.as_mut().is_some_and(poe2::price_check::PriceCheck::poll);
         let ticked_poe2 = self.poe2.as_mut().is_some_and(|check| check.tick(clock));
@@ -2361,6 +2367,31 @@ mod tests {
             text_of(&runtime, "ultimatum-check-monsters-text").as_deref(),
             Some("Monsters: 10% increased damage, 30% more life")
         );
+    }
+
+    /// Without poe.ninja prices the deal summary still reads: the design's muted dash, not a
+    /// blank column (the live card used to open with no values when the price check had already
+    /// taken the prices).
+    #[test]
+    fn the_ultimatum_check_shows_a_dash_without_prices() {
+        let mut runtime = runtime("ultimatum-check-survive-currency");
+        runtime.state.item_check.as_mut().expect("the item check").prices = wraex_poe1::prices::Prices::default();
+        runtime.invalidate();
+        settle(&mut runtime);
+
+        assert_eq!(text_of(&runtime, "ultimatum-check-sacrifice-value-text").as_deref(), Some("\u{2014}"));
+        assert_eq!(text_of(&runtime, "ultimatum-check-reward-value-text").as_deref(), Some("\u{2014}"));
+        assert_eq!(text_of(&runtime, "ultimatum-check-profit").as_deref(), Some("\u{2014}"));
+        let elements = runtime.elements();
+        for key in
+            ["ultimatum-check-sacrifice-value-text", "ultimatum-check-reward-value-text", "ultimatum-check-profit"]
+        {
+            assert_eq!(
+                element(&elements, key).unwrap().text_color,
+                Some(theme::ds::fg_muted()),
+                "`{key}` is the card's muted placeholder"
+            );
+        }
     }
 
     /// Clicking a modifier marks its tier and every higher one for the profile, and the badge
