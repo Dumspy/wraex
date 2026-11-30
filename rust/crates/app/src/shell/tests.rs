@@ -1797,6 +1797,37 @@ fn an_ultimatum_mark_made_in_the_item_check_is_saved() {
     assert_eq!(decision(&check.ultimatum, check.maps.profile, "Stormcaller Runes", 2), Some('d'));
 }
 
+/// The live bug: a price check opened first takes the shell's warm prices into its own window,
+/// and the Inscribed Ultimatum item check opened after it still prices its deal. The card's
+/// `prices` used to stay empty for the rest of the session.
+#[test]
+fn the_ultimatum_card_prices_after_a_price_check_took_the_prices() {
+    let text = include_str!("../../../poe1/testdata/ultimatum/survive-currency.txt");
+    let orb = crate::corpus("currency-divine-orb");
+    let mut app = live_app("ultimatum-card-prices", TestClipboard::holding(&orb));
+    if app.live.as_ref().is_some_and(|live| live.keys.can_synthesize()) {
+        // A build that can press the game's copy key reads the clipboard after the press.
+        app.live.as_mut().expect("the live shell").clipboard = Box::new(TestClipboard::copy_of(&orb));
+    }
+    assert!(
+        app.live.as_ref().and_then(|live| live.prices.as_ref()).is_some_and(|prices| !prices.prices().is_empty()),
+        "the replay's startup fetch has landed"
+    );
+
+    // A price check first: the press hands it the shell's warm list.
+    press(&mut app, price_check_hotkey);
+    poll(&mut app);
+    assert!(app.price_check.open, "the price check opened");
+    assert!(app.live.as_ref().expect("the live shell").prices.is_none(), "the window owns the prices");
+    assert!(!app.price_check.prices.prices().is_empty(), "with the startup blob");
+
+    // Then the Inscribed Ultimatum item check, through the shell's own call.
+    app.with_live(|app, live| app.open_item_check(live, text, None)).expect("the live shell");
+    let check = app.item_check.as_ref().expect("the item check");
+    assert!(check.open, "the Ultimatum parsed");
+    assert!(!check.prices.is_empty(), "the card's deal summary got the window's prices");
+}
+
 /// The map check's stat decision and profile switch are the other half of the same widget; both
 /// must survive into the saved config and the next press.
 #[test]
