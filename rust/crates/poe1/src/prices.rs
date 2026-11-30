@@ -231,6 +231,11 @@ impl Prices {
         self.last_update = Some(now);
     }
 
+    /// When the prices last arrived (the clock's Unix ms), if they have.
+    pub const fn last_update(&self) -> Option<u64> {
+        self.last_update
+    }
+
     /// `initialLoading`: nothing to show yet.
     pub const fn is_empty(&self) -> bool {
         self.database.is_empty()

@@ -6,8 +6,9 @@
 //! panel, the edit/move modes, the move handles). Seven of them are ported here; the item and
 //! stash searches live in their own modules:
 //!
-//! - [`menu`]: the redesign's command palette — the config's widgets with their `Shown`/`Hidden`
-//!   state, the add rows, the search/paste box and the settings and overlay-switch hints.
+//! - [`menu`]: the quick bar — the redesign's command palette. Whatever is typed is tried as
+//!   maths first (`1d to c`), then searched: the `Settings` command, the config's widgets with
+//!   their `Shown`/`Hidden` state, the add rows and the recent expressions.
 //! - [`stopwatch`]: `stopwatch/WidgetTimer.vue` — a timer with play/pause/reset and a `paused`
 //!   badge.
 //! - [`image_strip`]: `WidgetImageStrip.vue` — a titled strip of pictures ("cheat sheets").
@@ -504,6 +505,9 @@ pub enum Action {
     /// item } })`: the item search's picked entry, already parsed, which reopens the price check
     /// on it ([`crate::App::poll`] applies it).
     PriceCheckItem(item_search::Picked),
+    /// The quick bar's result: the shell writes it to the clipboard and hands the game its focus
+    /// back, as Enter on the palette's maths row does.
+    CopyText(String),
 }
 
 impl Action {
@@ -519,6 +523,7 @@ impl Action {
             Self::ImportImage(_) => "import-image",
             Self::StashSearch(_) => "stash-search",
             Self::PriceCheckItem(_) => "price-check-item",
+            Self::CopyText(_) => "copy-text",
         }
     }
 }
@@ -543,15 +548,24 @@ pub struct Overlay {
     pub editing: Option<u32>,
     /// `Widget.vue`'s `isMoving`: the move handles are drawn.
     pub moving: Option<u32>,
-    /// The widget menu's search box: the command palette's filter, and the paste target that
-    /// hands item text to the price check (`MAIN->CLIENT::item-text`).
+    /// The quick bar's search box: the maths/currency expression, the command palette's filter,
+    /// and the paste target that hands item text to the price check (`MAIN->CLIENT::item-text`).
     pub menu_search: TextEdit,
-    /// The row the widget menu's Enter acts on: an index into the filtered widget rows followed
-    /// by the filtered "Add widget" rows.
+    /// The row the quick bar's Enter acts on: an index into the rows [`menu`] builds (the
+    /// result, the commands, the filtered widget rows, the filtered "Add widget" rows and the
+    /// recent expressions).
     pub menu_selection: usize,
     /// The config's `overlayKey`, shown in the menu's footer ("Shift + Space toggles the
     /// overlay"). `None` until [`Overlay::live`]/[`Overlay::scene`] read a config.
     pub overlay_key: Option<String>,
+    /// The currency rates the quick bar converts with, loaded by the shell each poll. `None`
+    /// until a fetch lands: plain maths answers, currency words are unknown units.
+    pub rates: Option<crate::quick_math::Rates>,
+    /// The wall clock in Unix milliseconds, for the result's rate caption's age. The shell sets
+    /// it each poll; a scene or a test sets it directly.
+    pub now_ms: u64,
+    /// The expressions Enter submitted from the quick bar, newest last (the Recent section).
+    pub math_history: crate::quick_math::History,
     /// The overlay window's size in points: the whole the `anchor` percentages are of. The
     /// shell sets it from the game's client area every frame ([`crate::shell::Live`]); a scene's
     /// window is the card itself.
@@ -631,6 +645,9 @@ impl Overlay {
             menu_search: TextEdit::default(),
             menu_selection: 0,
             overlay_key,
+            rates: None,
+            now_ms: 0,
+            math_history: crate::quick_math::History::default(),
             size: (0.0, 0.0),
             move_start: None,
             config_dirty: false,
@@ -1388,6 +1405,10 @@ pub fn scene(slug: &str) -> Option<(GameId, Kind)> {
     // (`ref/apt/renderer/src/web/client-log/client-log.ts`).
     if name == Kind::XpTracker.name() && game == GameId::Poe1 {
         return None;
+    }
+    // The quick-bar scenes (`widget-menu-math`, …) are the menu with something typed.
+    if name.starts_with("menu-") {
+        return Some((game, Kind::Menu));
     }
     Some((game, Kind::from_name(name)?))
 }

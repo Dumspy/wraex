@@ -78,9 +78,6 @@ pub struct App {
     /// config shows at once, each at its own anchor (`OverlayWindow.vue`'s `visibilityState`);
     /// without a game window to sit over, the window is the one widget that was opened.
     pub widgets: Option<widgets::Overlay>,
-    /// The quick-math bar (issue #6): the expression field, its history and the value Enter
-    /// copies. Closed until its hotkey opens it (or a scene does).
-    pub quick_math: quick_math::QuickMath,
     /// The `design-kit` scene: one card showing the design system's components. Only ever set
     /// by that scene (it is false in the live shell and every other scene).
     pub design_kit: bool,
@@ -107,7 +104,6 @@ impl std::fmt::Debug for App {
             .field("item_check_poe2", &self.item_check_poe2)
             .field("client_log", &self.client_log)
             .field("widgets", &self.widgets)
-            .field("quick_math", &self.quick_math)
             .field("design_kit", &self.design_kit)
             .field("mode", &self.mode)
             .field("waker", &self.waker.is_some())
@@ -178,7 +174,6 @@ impl App {
             item_check_poe2: None,
             client_log: None,
             widgets: None,
-            quick_math: quick_math::QuickMath::default(),
             design_kit: false,
             mode,
             waker: None,
@@ -200,7 +195,6 @@ impl App {
             item_check_poe2: None,
             client_log: None,
             widgets: None,
-            quick_math: quick_math::QuickMath::default(),
             design_kit: false,
             mode,
             waker: None,
@@ -362,6 +356,23 @@ impl App {
         if let Some(waker) = waker {
             self.set_waker(waker);
         }
+    }
+
+    /// The widget menu as the quick bar, with `text` typed, fixed rates fetched four minutes
+    /// ago and a few recent expressions: the quick-bar scenes.
+    pub fn show_quick_bar(&mut self, game: GameId, text: &str) {
+        self.show_widget(game, widgets::Kind::Menu);
+        let Some(overlay) = &mut self.widgets else { return };
+        let currencies = match game {
+            GameId::Poe1 => quick_math::poe1_currencies(Some(891.0)),
+            GameId::Poe2 => quick_math::poe2_currencies(&[("divine", 132.4), ("chaos", 71.2)]),
+        };
+        overlay.rates = Some(quick_math::Rates { currencies, source: "poe.ninja", loaded_at_ms: Some(0) });
+        overlay.now_ms = 4 * 60_000;
+        for expression in ["1.5k / 3", "450c / 12", "2.5div - 300c"] {
+            overlay.math_history.push(expression);
+        }
+        overlay.menu_search.replace_text(text);
     }
 
     /// The waker the window's trade and price answers use to run `poll`.
@@ -628,11 +639,6 @@ const fn project_widgets(app: &mut App) -> &mut widgets::Overlay {
     app.widgets.as_mut().expect("a widget scene built the window")
 }
 
-/// `App` → the quick-math bar, for its handlers.
-const fn project_quick_math(app: &mut App) -> &mut quick_math::QuickMath {
-    &mut app.quick_math
-}
-
 /// `App` → the PoE1 item check, for its handlers.
 #[expect(clippy::expect_used, reason = "the scene that draws this window built its item-check state")]
 const fn project_item_check(app: &mut App) -> &mut poe1::item_check::ItemCheck {
@@ -695,8 +701,6 @@ fn card_at(app: &App, cx: &mut Cx<App>, card: &shell::Card) -> El {
         shell::Shown::Poe2 => {
             app.poe2.as_ref().map_or_else(rune::el, |check| poe2::price_check::view::view(check, cx, project_poe2))
         }
-        // Wraex's own bar: drawn last, over whatever else the overlay shows.
-        shell::Shown::QuickMath => quick_math::view(&app.quick_math, project_quick_math),
         // The card `wm_id` names: several widgets share a type (two stash searches).
         shell::Shown::Widget(_) => match (&app.widgets, card.wm_id) {
             (Some(overlay), Some(wm_id)) => widgets::view_card(overlay, wm_id, cx, project_widgets),
@@ -708,11 +712,6 @@ fn card_at(app: &App, cx: &mut Cx<App>, card: &shell::Card) -> El {
 
 /// The widget the window shows, at its own size.
 fn card(app: &App, cx: &mut Cx<App>) -> El {
-    // The quick-math bar is the most recently summoned thing: it covers whatever was open
-    // before it, as a Spotlight panel does.
-    if app.quick_math.open {
-        return quick_math::view(&app.quick_math, project_quick_math);
-    }
     // `OverlayWindow.vue`'s `visibilityState` order: an exclusive widget wins — the settings
     // window and the item check first, then the price check — and the overlay's own widgets
     // follow it.
@@ -913,6 +912,13 @@ pub const SCENES: &[Scene] = &[
     ("widget-image-strip", |app| app.show_widget(GameId::Poe1, widgets::Kind::ImageStrip)),
     ("widget-delve-grid", |app| app.show_widget(GameId::Poe1, widgets::Kind::DelveGrid)),
     ("poe2-widget-menu", |app| app.show_widget(GameId::Poe2, widgets::Kind::Menu)),
+    // The menu as the quick bar (issues #6/#7): a currency conversion with its rate, the
+    // settings command found by search, and the recent expressions under an empty box.
+    ("widget-menu-math", |app| app.show_quick_bar(GameId::Poe1, "3div + 450c to c")),
+    ("widget-menu-convert", |app| app.show_quick_bar(GameId::Poe1, "1d to c")),
+    ("widget-menu-settings", |app| app.show_quick_bar(GameId::Poe1, "sett")),
+    ("widget-menu-recent", |app| app.show_quick_bar(GameId::Poe1, "")),
+    ("poe2-widget-menu-math", |app| app.show_quick_bar(GameId::Poe2, "2div to ex")),
     ("poe2-widget-stopwatch", |app| app.show_widget(GameId::Poe2, widgets::Kind::Stopwatch)),
     ("poe2-widget-image-strip", |app| app.show_widget(GameId::Poe2, widgets::Kind::ImageStrip)),
     ("poe2-widget-delve-grid", |app| app.show_widget(GameId::Poe2, widgets::Kind::DelveGrid)),
@@ -945,23 +951,6 @@ pub const SCENES: &[Scene] = &[
     // EE2's experience tracker: the first client-log-driven widget, fed the scene's fixed
     // level 72 / area 80 state ([`widgets::xp_tracker::scene_state`]).
     ("poe2-widget-xp-tracker", |app| app.show_widget(GameId::Poe2, widgets::Kind::XpTracker)),
-    // The quick-math bar (issue #6): a spot for trade maths, with the issue's own example,
-    // an empty bar and a division by zero. The mock's history row is seeded by submitting its
-    // own expression first. The live shell opens it at the cursor with `quickMathKey` and
-    // copies the entered value; these scenes draw it alone.
-    ("quick-math", |app| {
-        app.quick_math.open();
-        app.quick_math.set_input("2737 / 20");
-        app.quick_math.submit();
-        app.quick_math.take_copied();
-        app.quick_math.open();
-        app.quick_math.set_input("1.5k / 3 + (20 - 2.5) * 4");
-    }),
-    ("quick-math-empty", |app| app.quick_math.open()),
-    ("quick-math-error", |app| {
-        app.quick_math.open();
-        app.quick_math.set_input("5 / 0");
-    }),
     // The settings window, one scene per menu page, for both games.
     ("settings-poe1-hotkeys", |app| app.settings_page(GameId::Poe1, Page::Hotkeys)),
     ("settings-poe1-chat", |app| app.settings_page(GameId::Poe1, Page::Chat)),
@@ -1038,8 +1027,7 @@ pub fn settings_scene(slug: &str) -> Option<(GameId, Page)> {
 ///
 /// A settings scene is the settings window: upstream's `.window` is at most 50 rem wide and
 /// 38 rem tall (`settings::WIDTH`/`HEIGHT`), so it renders at that size and needs no `--size`.
-/// A quick-math scene is the bar's own card. A price check keeps the price-check window's size,
-/// and an explicit `--size` still wins.
+/// A price check keeps the price-check window's size, and an explicit `--size` still wins.
 pub fn scene_size(scene: Option<&str>) -> (f32, f32) {
     if scene == Some(ui::ds::kit::SCENE) {
         return ui::ds::kit::SIZE;
@@ -1056,9 +1044,6 @@ pub fn scene_size(scene: Option<&str>) -> (f32, f32) {
         if scene.starts_with("ultimatum-check-") {
             return (600.0, 780.0);
         }
-    }
-    if scene.is_some_and(is_quick_math_scene) {
-        return (quick_math::WIDTH, quick_math::HEIGHT);
     }
     if let Some((game, kind)) = scene.and_then(widgets::scene) {
         return widgets::scene_size(game, kind);
@@ -1079,11 +1064,6 @@ fn price_check_scene_size(slug: &str) -> Option<(f32, f32)> {
         return None;
     }
     Some(if slug.starts_with("poe2-") { poe2::price_check::SCENE_SIZE } else { poe1::price_check::SCENE_SIZE })
-}
-
-/// Whether `slug` names the quick-math bar or one of its states.
-fn is_quick_math_scene(slug: &str) -> bool {
-    slug == quick_math::WM_TYPE || slug.starts_with("quick-math-")
 }
 
 /// `--self-test`: the smoke test of a freshly installed executable, which checks that its
@@ -1283,12 +1263,6 @@ mod tests {
             app.design_kit = true;
             return runtime_app(app, size);
         }
-        if is_quick_math_scene(slug) {
-            let mut app = App::replay(SCENES[0].0);
-            let (_, setup) = SCENES.iter().find(|(name, _)| *name == slug).expect("a quick-math scene");
-            setup(&mut app);
-            return runtime_app(app, size);
-        }
         // The rate-limited scenes: the same windows with the search limit full, so the
         // error box is up instead of the listings.
         if slug == "adv-rare-ring-mirrored-catalyst-rate-limited" {
@@ -1449,14 +1423,10 @@ mod tests {
                 // The design's settings window is one card with its own sidebar.
                 assert!(runtime.find("settings-window").is_some(), "{slug}: the card");
                 assert_eq!(text_of(&runtime, "settings-menu-title-text").as_deref(), Some("Settings"), "{slug}");
-            } else if !is_item_check_scene(slug)
-                && !is_quick_math_scene(slug)
-                && widgets::scene(slug).is_none()
-                && *slug != ui::ds::kit::SCENE
-            {
+            } else if !is_item_check_scene(slug) && widgets::scene(slug).is_none() && *slug != ui::ds::kit::SCENE {
                 // The price check, in both games: its header replaces the title bar, and the
-                // close button lives in that header. The item check, quick math, the overlay
-                // widgets and the design kit are cards with nothing more to check here.
+                // close button lives in that header. The item check, the overlay widgets and
+                // the design kit are cards with nothing more to check here.
                 assert!(runtime.find("price-check-header").is_some(), "{slug}: the card header");
                 assert!(runtime.find("titlebar-close").is_some(), "{slug}: close button");
             }
@@ -3198,123 +3168,5 @@ mod tests {
         assert_eq!(text_of(&gem, "item-check-header-title").as_deref(), Some("Uncut Skill Gem (Level 19)"));
         assert!(gem.find("item-check-coe").is_some());
         assert!(gem.find("item-check-dps").is_none());
-    }
-
-    // ---- The quick-math bar (issue #6) ---------------------------------------------------
-
-    /// The scene lays the bar out as the window: the issue's expression evaluates to 570, the
-    /// card fills the render and nothing is clipped.
-    #[test]
-    #[expect(clippy::float_cmp_const, reason = "the card's rect is the scene's exact layout")]
-    fn the_quick_math_scene_shows_its_grouped_result() {
-        assert_eq!(scene_size(Some("quick-math")), (quick_math::WIDTH, quick_math::HEIGHT));
-        let runtime = runtime("quick-math");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("570"));
-        assert_eq!(text_of(&runtime, "quick-math-result-caption").as_deref(), Some("result"));
-        assert_eq!(text_of(&runtime, "quick-math-history-0-expression").as_deref(), Some("2737 / 20"));
-        assert_eq!(text_of(&runtime, "quick-math-history-0-value").as_deref(), Some("136.85"));
-        assert_eq!(text_of(&runtime, "quick-math-hint-copy-label").as_deref(), Some("Copy 570"));
-        let elements = runtime.elements();
-        let card = element(&elements, quick_math::WM_TYPE).expect("the bar");
-        assert_eq!(card.rect, [0.0, 0.0, quick_math::WIDTH, quick_math::HEIGHT], "the scene's window is the card");
-        let input = element(&elements, "quick-math-input").expect("the expression field");
-        assert_eq!(input.text.as_deref(), Some("1.5k / 3 + (20 - 2.5) * 4"));
-    }
-
-    /// A bad expression shows the evaluator's own message, in the error colour.
-    #[test]
-    fn the_quick_math_scene_shows_a_division_by_zero() {
-        let runtime = runtime("quick-math-error");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("division by zero"));
-    }
-
-    /// Typing re-evaluates: the view reads the field, so the result follows it live.
-    #[test]
-    fn the_quick_math_bar_updates_its_result_live() {
-        let mut runtime = runtime("quick-math");
-        replace_input(&mut runtime, "quick-math-input", "2k*3");
-        assert_eq!(runtime.state.quick_math.text(), "2k*3");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("6,000"));
-    }
-
-    /// An empty bar shows a muted dash and says what Enter and Escape do rather than an error.
-    #[test]
-    fn the_empty_quick_math_bar_shows_its_hint() {
-        let runtime = runtime("quick-math-empty");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("\u{2014}"));
-        assert_eq!(text_of(&runtime, "quick-math-result-caption").as_deref(), Some("Enter copies \u{b7} Esc closes"));
-        assert_eq!(text_of(&runtime, "quick-math-input").as_deref(), Some(""));
-    }
-
-    /// A freshly opened bar takes typed keys without a click: [`quick_math::QuickMath::open`]
-    /// focuses the field through its model. The hotkey path relies on it: the first key the
-    /// Windows hook holds back is typed into this field once the overlay has the focus.
-    #[test]
-    fn a_freshly_opened_quick_math_bar_takes_typed_keys_without_a_click() {
-        // The bar is summoned over an already-drawn window, as the hotkey does: it was not on
-        // screen before this frame.
-        let mut runtime = runtime(SCENES[0].0);
-        runtime.state.quick_math.open();
-        runtime.invalidate();
-        runtime.frame(1.0 / 60.0);
-        assert_eq!(text_of(&runtime, "quick-math-input").as_deref(), Some(""));
-        for character in ["2", "*", "3"] {
-            runtime.key(rune::KeyEvent { key: rune::Key::Text(character.into()), mods: rune::Mods::default() });
-            runtime.frame(1.0 / 60.0);
-        }
-        assert_eq!(runtime.state.quick_math.text(), "2*3", "the field took the keys without a click");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("6"));
-    }
-
-    /// Enter submits the typed expression: the bar closes and the shell is handed the plain
-    /// value. `ArrowUp` and `ArrowDown` walk the history around the draft.
-    #[test]
-    fn enter_copies_the_quick_math_value_and_arrow_up_restores_it() {
-        let mut runtime = runtime("quick-math");
-        replace_input(&mut runtime, "quick-math-input", "2k*3");
-        runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
-        runtime.frame(1.0 / 60.0);
-        assert!(!runtime.state.quick_math.open, "Enter closes the bar");
-        assert_eq!(runtime.state.quick_math.take_copied().as_deref(), Some("6000"));
-
-        // Reopen: the history kept the expression. ArrowUp brings it back, ArrowDown returns to
-        // the empty draft.
-        runtime.state.quick_math.open();
-        runtime.invalidate();
-        runtime.frame(1.0 / 60.0);
-        click(&mut runtime, "quick-math-input");
-        runtime.key(rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() });
-        runtime.frame(1.0 / 60.0);
-        assert_eq!(runtime.state.quick_math.text(), "2k*3");
-        assert_eq!(text_of(&runtime, "quick-math-result").as_deref(), Some("6,000"));
-        runtime.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
-        runtime.frame(1.0 / 60.0);
-        assert_eq!(runtime.state.quick_math.text(), "");
-    }
-
-    /// Escape dismisses the bar without touching the history.
-    #[test]
-    fn escape_closes_the_quick_math_bar() {
-        let mut runtime = runtime("quick-math");
-        click(&mut runtime, "quick-math-input");
-        runtime.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
-        runtime.frame(1.0 / 60.0);
-        assert!(!runtime.state.quick_math.open);
-        assert!(runtime.find("quick-math-result").is_none());
-    }
-
-    /// The footer's hints are buttons bound to the keys they show: `Copy 570 ↵` submits and
-    /// `Close Esc` closes.
-    #[test]
-    fn the_quick_math_footer_hints_copy_and_close() {
-        let mut copying = runtime("quick-math");
-        assert_eq!(text_of(&copying, "quick-math-hint-copy-label").as_deref(), Some("Copy 570"));
-        click(&mut copying, "quick-math-hint-copy");
-        assert!(!copying.state.quick_math.open, "copying submits and closes");
-        assert_eq!(copying.state.quick_math.take_copied().as_deref(), Some("570"));
-
-        let mut closing = runtime("quick-math");
-        click(&mut closing, "quick-math-hint-close");
-        assert!(!closing.state.quick_math.open, "Close closes");
     }
 }

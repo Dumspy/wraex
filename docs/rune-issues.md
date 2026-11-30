@@ -99,9 +99,9 @@ re-check each entry: drop the workaround if the bug is gone.
   `30px/700` value and `13px` "result" caption sit on one baseline (`align-items: baseline`).
 - **Cause:** `El` rows lay children out with `items_start`, `items_center`, `items_end` or
   `items_stretch` (`crates/rune/src/el/layout.rs`); there is no baseline-aligned cross axis.
-- **Workaround:** the value and caption share a row with `items_center`, which is a few points
-  off the mock's shared baseline. (`El::border_dash` does exist, so the add rows' dashed `+`
-  tiles need no workaround.) (`rust/crates/app/src/quick_math.rs`).
+- **Workaround:** the quick bar's result row stacks the value over its caption (the rate it
+  used), so nothing needs a shared baseline. (`El::border_dash` does exist, so the add rows'
+  dashed `+` tiles need no workaround.) (`rust/crates/app/src/widgets/menu.rs`, `result_row`).
 
 ## No baseline alignment in a flex row
 
