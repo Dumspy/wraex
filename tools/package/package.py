@@ -6,12 +6,14 @@ Usage (from the repository root, ideally inside `devenv shell`):
     python3 tools/package/package.py                          # host target, version from rust/Cargo.toml
     python3 tools/package/package.py --target x86_64-pc-windows-msvc --archive zip
     python3 tools/package/package.py --target x86_64-pc-windows-msvc --archive zip --installer
-    python3 tools/package/package.py --no-build --binary path/to/wraex --version 0.1.0
+    python3 tools/package/package.py --target x86_64-pc-windows-msvc --archive zip --no-build \
+        --binary path/to/wraex.exe --launcher-binary path/to/wraex-launcher.exe
 
 The output is `dist/wraex-<version>-<target>/`, laid out the way
 `wraex_core::assets` resolves it:
 
     wraex[.exe]
+    wraex-launcher.exe               Windows targets only; see below
     assets/poe1/data/<lang>/{client_strings.js,items.ndjson,stats.ndjson,app_i18n.json}
     assets/poe1/images/...           ref/apt/renderer/public/images
     assets/poe1/icon.png             ref/apt/renderer/public/icon.png
@@ -22,11 +24,20 @@ The app finds `assets/` next to its executable (or in a macOS bundle's
 `Contents/Resources/assets`), so the directory can be renamed or moved as a unit;
 `WRAEX_ASSETS` overrides it.
 
+Windows targets also ship `wraex-launcher.exe` (`rust/crates/launcher`). The installed
+copy is the install root's `wraex.exe`: it unpacks a release zip's `wraex.exe`,
+`assets/` and `licences/` into `app-<version>\` beside itself and starts that copy, so
+the zip is the update format as well. Linux and macOS have no launcher and run the
+binary directly.
+
 `--installer` additionally builds `dist/wraex-<version>-<target>-setup.exe` from that
 directory for Windows targets: the assisted, per-user NSIS install in
 `tools/package/installer.nsi` (the same shape as upstream's electron-builder setup).
-It needs `makensis` (NSIS 3) and ImageMagick, which the release workflow installs;
-the packaged `assets/poe1/icon.png` is converted to the multi-size .ico NSIS takes.
+That setup is the first install only: shortcuts, Add/Remove Programs and the launcher
+in the install root, with this build under `app-<version>\`. Updates arrive as the zip
+above, never as another setup. It needs `makensis` (NSIS 3) and ImageMagick, which the
+release workflow installs; the packaged `assets/poe1/icon.png` is converted to the
+multi-size .ico NSIS takes.
 
 The references' generated `*.index.bin` files are *not* shipped: they exist for the
 TypeScript apps and for the Rust data layer's cross-check test
@@ -64,6 +75,11 @@ GAMES = {
 
 # Editor sources that sit in the images directories but are not images the app loads.
 EDITOR_SOURCES = ("*.pdn", "*.psd", "*.xcf")
+
+# The launcher (`rust/crates/launcher`), shipped for Windows only. The staged name is
+# not the installed one: installer.nsi puts it in the install root as `wraex.exe`,
+# where it unpacks releases into `app-<version>\`.
+LAUNCHER_EXE = "wraex-launcher.exe"
 
 # The sizes the installer's .ico gets. The packaged PNG is 78x78, so these are the
 # sizes that need no upscaling: Windows uses 16 for menus and the title bar, 32 for
@@ -230,24 +246,20 @@ def write_licences(stage: Path, version: str) -> None:
     (licences / "NOTICES.md").write_text(notices(version), encoding="utf-8")
 
 
-def build(target: str | None, explicit_target: bool) -> Path:
-    """`cargo build --release`, returning the binary it wrote."""
-    command = ["cargo", "build", "--release", "--locked", "-p", "wraex-app"]
+def cargo_build(package: str, artifact: str, target: str | None, explicit_target: bool) -> Path:
+    """`cargo build --release` of one workspace package, returning the binary it wrote."""
+    command = ["cargo", "build", "--release", "--locked", "-p", package]
     if explicit_target:
         command += ["--target", target]
     print("$", " ".join(command), f"(in {RUST.relative_to(ROOT)})", flush=True)
     subprocess.run(command, cwd=RUST, check=True)
-    return binary_path(target, explicit_target)
+    directory = RUST / "target" / (target if explicit_target else "") / "release"
+    return directory / artifact
 
 
 def binary_name(target: str) -> str:
-    """The packaged binary's name, which is also what the installer expects."""
+    """The packaged app's name, which is also what the installer and launcher expect."""
     return "wraex.exe" if "windows" in target else "wraex"
-
-
-def binary_path(target: str, explicit_target: bool) -> Path:
-    directory = RUST / "target" / (target if explicit_target else "") / "release"
-    return directory / binary_name(target)
 
 
 def archive(stage: Path, kind: str) -> Path:
@@ -295,7 +307,11 @@ def windows_version(version: str) -> str:
 
 
 def write_uninstall_list(stage: Path, output: Path) -> None:
-    """Emit literal deletes for the packaged files, followed by empty-directory removals."""
+    """Emit literal deletes for the packaged files, followed by empty-directory removals.
+
+    The paths are rooted in `app-${VERSION}`, where installer.nsi installs them; the
+    macro stays a define so this list and the install directory cannot drift apart.
+    """
     paths = sorted(path.relative_to(stage) for name in ("assets", "licences")
                    for path in [stage / name, *(stage / name).rglob("*")])
     commands = []
@@ -305,7 +321,7 @@ def write_uninstall_list(stage: Path, output: Path) -> None:
             raise ValueError(f"unsupported Windows package path: {path}")
         name = str(path.as_posix()).replace("/", chr(92)).replace("$", "$$")
         command = "RMDir" if (stage / path).is_dir() else "Delete"
-        commands.append(f'{command} "$INSTDIR\\{name}"')
+        commands.append(f'{command} "$INSTDIR\\app-${{VERSION}}\\{name}"')
     output.write_text("\n".join(commands) + "\n", encoding="utf-8")
 
 
@@ -348,8 +364,17 @@ def main() -> None:
     parser.add_argument("--version", default=None, help="release version (default: rust/Cargo.toml's workspace version)")
     parser.add_argument("--target", default=None, help="cargo target triple (default: the host's)")
     parser.add_argument("--out", default=str(ROOT / "dist"), help="where the release directory goes (default: dist/)")
-    parser.add_argument("--binary", default=None, help="an already-built binary; skips `cargo build`")
-    parser.add_argument("--no-build", action="store_true", help="do not run cargo; requires --binary")
+    parser.add_argument("--binary", default=None, help="an already-built app binary; skips `cargo build`")
+    parser.add_argument(
+        "--launcher-binary",
+        default=None,
+        help="an already-built launcher binary (Windows targets; skips its `cargo build`)",
+    )
+    parser.add_argument(
+        "--no-build",
+        action="store_true",
+        help="do not run cargo; requires --binary, and --launcher-binary on Windows",
+    )
     parser.add_argument(
         "--languages",
         default="en",
@@ -366,6 +391,7 @@ def main() -> None:
     version = args.version or workspace_version()
     target = args.target or host_target()
     explicit_target = args.target is not None
+    windows = "windows" in target
     for field, value in (("version", version), ("target", target)):
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.+_-]*", value):
             parser.error(f"invalid {field}: expected a single package name component")
@@ -378,20 +404,40 @@ def main() -> None:
     if args.no_build and args.binary is None:
         parser.error("--no-build needs --binary")
 
-    if args.installer and "windows" not in target:
+    if args.no_build and windows and args.launcher_binary is None:
+        parser.error("--no-build needs --launcher-binary for Windows targets (the launcher is built too)")
+
+    if args.launcher_binary is not None and not windows:
+        parser.error(f"--launcher-binary is for Windows targets, not {target} (nothing else ships a launcher)")
+
+    if args.installer and not windows:
         parser.error(f"--installer is for Windows targets, not {target} (there is no wraex.exe to install)")
 
     if args.binary is not None:
         binary = Path(args.binary).resolve()
         if not binary.is_file():
             raise SystemExit(f"no binary at {binary}")
-    elif args.no_build:
-        raise AssertionError("--no-build without --binary was rejected above")
     else:
-        binary = build(target, explicit_target)
+        binary = cargo_build("wraex-app", binary_name(target), target, explicit_target)
 
     if not binary.is_file():
         raise SystemExit(f"cargo did not write {binary} (is wraex-app's binary still named `wraex`?)")
+
+    # Windows is the only target with a launcher: it is what the setup installs as the
+    # root's `wraex.exe`, and it starts the app from `app-<version>\`.
+    launcher: Path | None = None
+    if windows:
+        if args.launcher_binary is not None:
+            launcher = Path(args.launcher_binary).resolve()
+            if not launcher.is_file():
+                raise SystemExit(f"no launcher binary at {launcher}")
+        else:
+            launcher = cargo_build("wraex-launcher", LAUNCHER_EXE, target, explicit_target)
+        if not launcher.is_file():
+            raise SystemExit(
+                f"cargo did not write {launcher} (is wraex-launcher's binary still named "
+                f"`{LAUNCHER_EXE}`?)"
+            )
 
     if stage.exists():
         shutil.rmtree(stage)
@@ -400,13 +446,21 @@ def main() -> None:
     # `wraex_core::assets` documents expect `wraex.exe` beside `assets/`.
     staged = stage / binary_name(target)
     shutil.copy2(binary, staged)
+    # Kept under its own name in the archive: the launcher unpacks `wraex.exe` next to
+    # itself, so it must not be the file that unpacks.
+    staged_launcher: Path | None = None
+    if launcher is not None:
+        staged_launcher = stage / LAUNCHER_EXE
+        shutil.copy2(launcher, staged_launcher)
 
     for game, public in GAMES.items():
         copy(game, public, stage, args.languages)
     write_licences(stage, version)
 
     print(f"\nstaged {stage}")
-    parts = [(staged, "binary")]
+    parts = [(staged, "app binary")]
+    if staged_launcher is not None:
+        parts.append((staged_launcher, "launcher"))
     parts += [(stage / "assets" / game, f"{game} assets") for game in GAMES]
     parts += [(stage / "licences", "licences")]
     width = max(len(label) for _, label in parts)

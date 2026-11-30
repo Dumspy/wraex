@@ -118,12 +118,15 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # `cargo build --release` plus dist/wraex-<version>-<target>/ with assets/ and
-      # licences/, then the archive the release attaches. The Windows run also builds
-      # the assisted NSIS installer beside it (dist/*-setup.exe) from the same
-      # directory, so the setup and the zip always hold the same files.
+      # licences/, then the archive the release attaches. Windows also builds the
+      # launcher (the setup installs it as the root's wraex.exe; it unpacks later zips
+      # into app-<version>\), and the assisted NSIS installer beside the package
+      # (dist/*-setup.exe), so the setup and the zip always hold the same files.
       - name: Cross-compile for Windows
         if: matrix.name == 'windows'
-        run: cargo xwin build --release --locked -p wraex-app --target ${{ matrix.target }}
+        run: |
+          cargo xwin build --release --locked -p wraex-app --target ${{ matrix.target }}
+          cargo xwin build --release --locked -p wraex-launcher --target ${{ matrix.target }}
         working-directory: rust
 
       - name: Package
@@ -131,16 +134,18 @@ jobs:
           PACKAGE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           binary=()
+          launcher=()
           installer=()
           if [[ "${{ matrix.name }}" == windows ]]; then
             binary=(--no-build --binary "rust/target/${{ matrix.target }}/release/wraex.exe")
+            launcher=(--launcher-binary "rust/target/${{ matrix.target }}/release/wraex-launcher.exe")
             installer=(--installer)
           fi
           python3 tools/package/package.py \
             --version "$PACKAGE_VERSION" \
             --target "${{ matrix.target }}" \
             --archive "${{ matrix.archive }}" \
-            "${binary[@]}" "${installer[@]}"
+            "${binary[@]}" "${launcher[@]}" "${installer[@]}"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -179,13 +184,16 @@ jobs:
             - **Windows**: run `wraex-*-x86_64-pc-windows-msvc-setup.exe`: an assisted
               install for the current user, no administrator rights needed, with a Start
               menu entry, an optional desktop shortcut and an uninstaller in Settings >
-              Apps. Your settings and log in `%APPDATA%\Wraex` survive uninstalling and
-              updating (and a newer setup run with `/S` installs over the old one in
-              place). Or unzip `wraex-*-x86_64-pc-windows-msvc.zip` anywhere and run
-              `wraex.exe`; `assets/` must stay next to the executable.
+              Apps. The setup is only the first install: the `wraex.exe` it puts in the
+              install directory is a launcher that unpacks a later release zip into
+              `app-<version>\` and starts it from there. Your settings and log in
+              `%APPDATA%\Wraex` survive uninstalling and updating. Or unzip
+              `wraex-*-x86_64-pc-windows-msvc.zip` anywhere and run `wraex.exe`;
+              `assets/` and `licences/` must stay next to it, and `wraex-launcher.exe` is
+              the launcher the setup installs as that `wraex.exe`.
             - **Linux**: `tar xf wraex-*-x86_64-unknown-linux-gnu.tar.gz` and run
               `wraex-*/wraex`; it uses the distro's Vulkan, X11/Wayland and GTK 3.
 
-            The layout inside the archive (and the installed directory) is the app plus
-            `assets/` (game data, images, tray icon) and `licences/`; set `WRAEX_ASSETS`
-            to point at another assets directory.
+            The layout inside the archive is the app plus `assets/` (game data, images,
+            tray icon) and `licences/`; installed, that is `app-<version>\`, with the
+            launcher beside it. Set `WRAEX_ASSETS` to point at another assets directory.
