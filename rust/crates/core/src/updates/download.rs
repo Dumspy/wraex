@@ -1,10 +1,10 @@
-//! Downloading a newer release's setup and verifying it before anything runs it.
+//! Downloading a newer release's zip and verifying it before the launcher unpacks it.
 //!
-//! A download is only useful to [`super::install`] when its bytes are the ones the release
+//! A download is only useful to [`super::layout`] when its bytes are the ones the release
 //! published, so this module refuses to start without a SHA-256, hashes the bytes as they
-//! stream to disk (one pass, no second read of a tens-of-MB file) and only renames the
-//! `.part` file into place once the size and the digest match. A partly downloaded or
-//! corrupt file is deleted, never left where the installer might find it.
+//! stream to disk (one pass, no second read of a tens-of-MB file) and only renames the `.part`
+//! file into place once the size and the digest match. A partly downloaded or corrupt file is
+//! deleted, never left where the launcher might find it.
 //!
 //! Pure `std` + `sha2`: the platform's [`super::source::Fetch`] does the network part.
 
@@ -17,24 +17,26 @@ use thiserror::Error;
 
 use super::source::{Asset, Release, ReleaseSource};
 
-/// The Windows target the release workflow builds the setup for
+/// The Windows target the release workflow builds the zip for
 /// (`tools/package/package.py --target`).
 pub const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 
-/// `wraex-<version>-<target>-setup.exe`, the name `tools/package/package.py --installer`
-/// gives the setup; the release asset is the same file under the same name.
-pub fn setup_name(version: &str, target: &str) -> String {
-    format!("wraex-{version}-{target}-setup.exe")
+/// `wraex-<version>-<target>.zip`, the archive the packager puts the install tree in.
+///
+/// The archive has one folder, `wraex-<version>-<target>/`, holding `wraex.exe`, `assets/`
+/// and `licences/`; the release asset is the same file under the same name.
+pub fn zip_name(version: &str, target: &str) -> String {
+    format!("wraex-{version}-{target}.zip")
 }
 
-/// The release's setup for `target`, by exact name: no other asset is installable, and a
-/// name that differs by a character is a different file.
-pub fn setup_asset<'a>(release: &'a Release, target: &str) -> Option<&'a Asset> {
-    let name = setup_name(&release.version, target);
+/// The release's zip for `target`, by exact name: the launcher only unpacks the archive that
+/// belongs to this release, and a name that differs by a character is a different file.
+pub fn zip_asset<'a>(release: &'a Release, target: &str) -> Option<&'a Asset> {
+    let name = zip_name(&release.version, target);
     release.assets.iter().find(|asset| asset.name == name)
 }
 
-/// A verified setup on disk.
+/// A verified release zip on disk: what the launcher unpacks into `app-<version>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Downloaded {
     /// The release it belongs to, without the leading `v`.
@@ -46,7 +48,7 @@ pub struct Downloaded {
 }
 
 /// Why a download did not produce a verified file. Every variant but [`Io`](Self::Io) and
-/// [`Source`](Self::Source) means the release cannot be installed from here.
+/// [`Source`](Self::Source) means the release cannot be unpacked from here.
 #[derive(Debug, Error)]
 pub enum DownloadError {
     #[error("release {version} has no {name}")]
@@ -63,19 +65,32 @@ pub enum DownloadError {
     ChecksumMismatch { expected: String, actual: String },
 }
 
-/// Downloads the release's setup for `target` into `dir` and verifies it. An already
-/// downloaded, verified file is reused, so a restart does not fetch tens of MB again.
-pub fn download(
+/// Downloads the release's zip for `target` into `dir` and verifies it.
+///
+/// The launcher unpacks it into an `app-<version>` folder. An already downloaded, verified
+/// file is reused, so a restart does not fetch tens of MB again.
+pub fn download_zip(
     source: &impl ReleaseSource,
     release: &Release,
     target: &str,
     dir: &Path,
 ) -> Result<Downloaded, DownloadError> {
-    let asset = setup_asset(release, target).ok_or_else(|| DownloadError::NoAsset {
+    let asset = zip_asset(release, target).ok_or_else(|| DownloadError::NoAsset {
         version: release.version.clone(),
-        name: setup_name(&release.version, target),
+        name: zip_name(&release.version, target),
     })?;
-    // Never install an unverified file: without a digest there is nothing to check, so the
+    download_asset(source, release, asset, dir)
+}
+
+/// Downloads one `asset` of `release` into `dir` and verifies it. The fetch, the size and
+/// digest checks and the atomic rename live here so the launcher's downloads all share them.
+pub fn download_asset(
+    source: &impl ReleaseSource,
+    release: &Release,
+    asset: &Asset,
+    dir: &Path,
+) -> Result<Downloaded, DownloadError> {
+    // Never unpack an unverified file: without a digest there is nothing to check, so the
     // download does not even start.
     let expected = asset.sha256.clone().ok_or_else(|| DownloadError::NoChecksum { name: asset.name.clone() })?;
 
@@ -113,7 +128,7 @@ pub fn download(
         return Err(DownloadError::ChecksumMismatch { expected, actual: digest });
     }
 
-    // Flushed to the device before the rename, so a crash cannot leave the installer a
+    // Flushed to the device before the rename, so a crash cannot leave the launcher a
     // correctly named file with an empty tail.
     let synced = sink.file.flush().and_then(|()| sink.file.sync_all());
     drop(sink);
@@ -130,7 +145,7 @@ pub fn download(
     Ok(Downloaded { version: release.version.clone(), path, sha256: digest })
 }
 
-/// The file's SHA-256 as 64 lower-case hex digits, streamed in 64 KiB chunks: a setup is
+/// The file's SHA-256 as 64 lower-case hex digits, streamed in 64 KiB chunks: the archive is
 /// tens of MB and does not belong in memory.
 pub fn sha256_file(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
@@ -172,13 +187,17 @@ impl Write for HashingFile {
     }
 }
 
-/// Removes earlier downloads from `dir`: another version's `*-setup.exe` and any leftover
-/// `.part`, but never `keep` (the file just written) and never another kind of file.
+/// Removes earlier downloads from `dir`: another version's `.zip` beside `keep`, and any
+/// leftover `.part`, but never `keep` and never another kind of file.
 #[expect(
     clippy::case_sensitive_file_extension_comparisons,
-    reason = "the names compared are the ones Wraex writes; a user's `x.PART` or `X-Setup.exe` is not ours to delete"
+    reason = "the names compared are the ones Wraex writes; a user's `x.PART` or `X.Zip` is not ours to delete"
 )]
 fn remove_stale(dir: &Path, keep: &Path) {
+    let Some(keep_name) = keep.file_name().and_then(|name| name.to_str()) else { return };
+    if !keep_name.ends_with(".zip") {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -186,7 +205,7 @@ fn remove_stale(dir: &Path, keep: &Path) {
             continue;
         }
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else { continue };
-        if name.ends_with("-setup.exe") || name.ends_with(".part") {
+        if name.ends_with(".zip") || name.ends_with(".part") {
             remove_if_present(&path);
         }
     }
@@ -258,7 +277,7 @@ mod tests {
         dir
     }
 
-    const BYTES: &[u8] = b"the setup's bytes";
+    const BYTES: &[u8] = b"the release zip's bytes";
 
     /// A test string's length as the release announces it.
     fn bytes_len(bytes: &[u8]) -> u64 {
@@ -269,10 +288,11 @@ mod tests {
         hex(&Sha256::digest(bytes))
     }
 
+    /// The `0.2.0` release zip carrying `sha256`, announced as `size` bytes.
     fn asset(sha256: Option<String>, size: u64) -> Asset {
         Asset {
-            name: setup_name("0.2.0", WINDOWS_TARGET),
-            url: "https://github.com/Dumspy/wraex/releases/download/v0.2.0/setup.exe".into(),
+            name: zip_name("0.2.0", WINDOWS_TARGET),
+            url: "https://github.com/Dumspy/wraex/releases/download/v0.2.0/wraex.zip".into(),
             size,
             sha256,
         }
@@ -297,7 +317,7 @@ mod tests {
         let expected = digest(BYTES);
         let release = release(asset(Some(expected.clone()), bytes_len(BYTES)));
 
-        let downloaded = download(&source, &release, WINDOWS_TARGET, &dir).expect("the setup");
+        let downloaded = download_zip(&source, &release, WINDOWS_TARGET, &dir).expect("the zip");
 
         assert_eq!(
             downloaded,
@@ -316,10 +336,10 @@ mod tests {
         let source = FakeSource::serving(BYTES);
         let release = release(asset(Some("00".repeat(32)), bytes_len(BYTES)));
 
-        let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
+        let error = download_zip(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
 
         assert!(matches!(error, DownloadError::ChecksumMismatch { .. }), "{error:?}");
-        assert!(files(&dir).is_empty(), "no setup and no .part: {:?}", files(&dir));
+        assert!(files(&dir).is_empty(), "no zip and no .part: {:?}", files(&dir));
         _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -329,7 +349,7 @@ mod tests {
         let source = FakeSource::serving(BYTES);
         let release = release(asset(Some(digest(BYTES)), bytes_len(BYTES).saturating_add(1)));
 
-        let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
+        let error = download_zip(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
 
         assert!(
             matches!(error, DownloadError::SizeMismatch { expected, actual } if expected == bytes_len(BYTES).saturating_add(1) && actual == bytes_len(BYTES)),
@@ -345,7 +365,7 @@ mod tests {
         let source = FakeSource::serving(BYTES);
         let release = release(asset(None, bytes_len(BYTES)));
 
-        let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
+        let error = download_zip(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
 
         assert!(matches!(error, DownloadError::NoChecksum { .. }), "{error:?}");
         assert_eq!(source.downloads(), 0, "nothing is fetched without a digest to check it");
@@ -353,30 +373,16 @@ mod tests {
     }
 
     #[test]
-    fn a_release_without_the_setup_is_refused() {
-        let dir = temp_dir("no-asset");
-        let source = FakeSource::serving(BYTES);
-        let other = Asset { name: "wraex-0.2.0-x86_64-pc-windows-msvc.zip".into(), ..asset(Some(digest(BYTES)), 0) };
-        let release = release(other);
-
-        let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
-
-        assert!(matches!(error, DownloadError::NoAsset { .. }), "{error:?}");
-        assert_eq!(source.downloads(), 0);
-        assert!(!dir.exists());
-    }
-
-    #[test]
-    fn an_already_downloaded_setup_is_reused() {
+    fn an_already_downloaded_zip_is_reused() {
         let dir = temp_dir("reuse");
         let expected = digest(BYTES);
         std::fs::create_dir_all(&dir).unwrap();
-        let name = setup_name("0.2.0", WINDOWS_TARGET);
+        let name = zip_name("0.2.0", WINDOWS_TARGET);
         std::fs::write(dir.join(&name), BYTES).unwrap();
         let source = FakeSource::serving(b"a different file");
         let release = release(asset(Some(expected.clone()), bytes_len(BYTES)));
 
-        let downloaded = download(&source, &release, WINDOWS_TARGET, &dir).expect("the setup");
+        let downloaded = download_zip(&source, &release, WINDOWS_TARGET, &dir).expect("the zip");
 
         assert_eq!(downloaded.sha256, expected);
         assert_eq!(source.downloads(), 0, "a verified file is not fetched again");
@@ -388,12 +394,12 @@ mod tests {
     fn a_corrupt_leftover_is_replaced() {
         let dir = temp_dir("corrupt");
         std::fs::create_dir_all(&dir).unwrap();
-        let name = setup_name("0.2.0", WINDOWS_TARGET);
-        std::fs::write(dir.join(&name), b"half a setup").unwrap();
+        let name = zip_name("0.2.0", WINDOWS_TARGET);
+        std::fs::write(dir.join(&name), b"half a zip").unwrap();
         let source = FakeSource::serving(BYTES);
         let release = release(asset(Some(digest(BYTES)), bytes_len(BYTES)));
 
-        download(&source, &release, WINDOWS_TARGET, &dir).expect("the setup");
+        download_zip(&source, &release, WINDOWS_TARGET, &dir).expect("the zip");
 
         assert_eq!(source.downloads(), 1);
         assert_eq!(std::fs::read(dir.join(&name)).unwrap(), BYTES);
@@ -405,20 +411,23 @@ mod tests {
     fn older_downloads_are_removed_and_other_files_kept() {
         let dir = temp_dir("stale");
         std::fs::create_dir_all(&dir).unwrap();
-        let old = dir.join(setup_name("0.1.0", WINDOWS_TARGET));
+        let old = dir.join(zip_name("0.1.0", WINDOWS_TARGET));
         std::fs::write(&old, b"old").unwrap();
-        let leftover = dir.join("wraex-0.3.0-x86_64-pc-windows-msvc-setup.exe.part");
+        let leftover = dir.join(format!("{}.part", zip_name("0.3.0", WINDOWS_TARGET)));
         std::fs::write(&leftover, b"partial").unwrap();
+        let setup = dir.join("wraex-0.1.0-x86_64-pc-windows-msvc-setup.exe");
+        std::fs::write(&setup, b"another kind").unwrap();
         let notes = dir.join("notes.txt");
         std::fs::write(&notes, b"keep me").unwrap();
         let source = FakeSource::serving(BYTES);
         let release = release(asset(Some(digest(BYTES)), bytes_len(BYTES)));
 
-        let downloaded = download(&source, &release, WINDOWS_TARGET, &dir).expect("the setup");
+        let downloaded = download_zip(&source, &release, WINDOWS_TARGET, &dir).expect("the zip");
 
-        assert!(!old.exists(), "the previous version's setup is gone");
+        assert!(!old.exists(), "the previous version's zip is gone");
         assert!(!leftover.exists(), "a stray .part is gone");
-        assert!(notes.exists(), "another kind of file is left alone");
+        assert!(setup.exists(), "another kind of file is left alone");
+        assert!(notes.exists(), "a file we did not write is left alone");
         assert!(downloaded.path.exists());
         _ = std::fs::remove_dir_all(&dir);
     }
@@ -429,7 +438,7 @@ mod tests {
         let source = FakeSource::failing("connection reset");
         let release = release(asset(Some(digest(BYTES)), bytes_len(BYTES)));
 
-        let error = download(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
+        let error = download_zip(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
 
         assert!(matches!(&error, DownloadError::Source(message) if message == "connection reset"), "{error:?}");
         assert!(files(&dir).is_empty(), "the .part file is deleted: {:?}", files(&dir));
@@ -437,8 +446,72 @@ mod tests {
     }
 
     #[test]
-    fn the_setup_name_matches_the_packager() {
-        assert_eq!(setup_name("0.2.0", WINDOWS_TARGET), "wraex-0.2.0-x86_64-pc-windows-msvc-setup.exe");
+    fn the_zip_name_matches_the_packager() {
+        assert_eq!(zip_name("0.2.0", WINDOWS_TARGET), "wraex-0.2.0-x86_64-pc-windows-msvc.zip");
         assert_eq!(WINDOWS_TARGET, "x86_64-pc-windows-msvc");
+    }
+
+    /// A zip asset for `version` carrying the test bytes under the packager's name.
+    fn archive(version: &str, sha256: Option<String>, size: u64) -> Asset {
+        Asset {
+            name: zip_name(version, WINDOWS_TARGET),
+            url: "https://github.com/Dumspy/wraex/releases/download/v0.2.0/wraex.zip".into(),
+            size,
+            sha256,
+        }
+    }
+
+    #[test]
+    fn the_release_zip_is_found_by_its_exact_name() {
+        let archive = archive("0.2.0", Some(digest(BYTES)), bytes_len(BYTES));
+        let release = Release { version: "0.2.0".into(), assets: vec![archive.clone()] };
+
+        assert_eq!(zip_asset(&release, WINDOWS_TARGET), Some(&archive));
+        assert_eq!(zip_asset(&release, "aarch64-pc-windows-msvc"), None, "a target is part of the name");
+        assert_eq!(zip_asset(&release, "0.1.0"), None, "a version is part of the name");
+    }
+
+    #[test]
+    fn a_zip_download_verifies_and_only_replaces_other_zips() {
+        let dir = temp_dir("zip-happy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let other = dir.join("notes.txt");
+        std::fs::write(&other, b"not ours to delete").unwrap();
+        let old = dir.join(zip_name("0.1.0", WINDOWS_TARGET));
+        std::fs::write(&old, b"the previous zip").unwrap();
+        let source = FakeSource::serving(BYTES);
+        let expected = digest(BYTES);
+        let release = Release {
+            version: "0.2.0".into(),
+            assets: vec![archive("0.2.0", Some(expected.clone()), bytes_len(BYTES))],
+        };
+
+        let downloaded = download_zip(&source, &release, WINDOWS_TARGET, &dir).expect("the zip");
+
+        assert_eq!(downloaded.version, "0.2.0");
+        assert_eq!(downloaded.path, dir.join(zip_name("0.2.0", WINDOWS_TARGET)));
+        assert_eq!(sha256_file(&downloaded.path).unwrap(), expected);
+        assert!(!old.exists(), "the previous zip is gone");
+        assert!(other.exists(), "a file we did not write stays");
+        assert_eq!(source.downloads(), 1);
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_release_without_the_zip_is_refused() {
+        let dir = temp_dir("zip-no-asset");
+        let source = FakeSource::serving(BYTES);
+        let other =
+            Asset { name: "wraex-0.2.0-x86_64-pc-windows-msvc-setup.exe".into(), ..asset(Some(digest(BYTES)), 0) };
+        let release = release(other);
+
+        let error = download_zip(&source, &release, WINDOWS_TARGET, &dir).unwrap_err();
+
+        assert!(
+            matches!(&error, DownloadError::NoAsset { name, .. } if name == &zip_name("0.2.0", WINDOWS_TARGET)),
+            "{error:?}"
+        );
+        assert_eq!(source.downloads(), 0);
+        assert!(!dir.exists(), "not even the directory is made");
     }
 }

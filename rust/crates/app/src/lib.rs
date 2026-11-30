@@ -258,12 +258,12 @@ impl App {
         }
     }
 
-    /// `settings-poe1-about-ready`: the settings window on `page` with `version` already
-    /// downloaded and verified, so the About page draws its "Install now" state.
-    pub fn settings_update_ready(&mut self, game: GameId, page: Page, version: &str) {
+    /// `settings-poe1-about-ready`: the settings window on `page` with a newer `version`
+    /// available and restartable, so the About page draws its "Restart to update" state.
+    pub fn settings_update_available(&mut self, game: GameId, page: Page, version: &str) {
         self.settings_page(game, page);
         if let Some(settings) = &mut self.settings {
-            settings.update = UpdateInfo::UpdateDownloaded { version: version.to_owned() };
+            settings.update = UpdateInfo::UpdateAvailable { version: version.to_owned(), no_download_reason: None };
         }
     }
 
@@ -758,8 +758,8 @@ fn ultimatum_check_config(case: &str) -> serde_json::Value {
     })
 }
 
-/// The version the "update ready" About scene shows as downloaded.
-pub const READY_VERSION: &str = "0.3.0";
+/// The version the "restart to update" About scene shows as available.
+pub const AVAILABLE_VERSION: &str = "0.3.0";
 
 /// The PoE1 corpus cases the reference screenshots render (`tools/golden/screens/cases.mjs`).
 ///
@@ -890,10 +890,11 @@ pub const SCENES: &[Scene] = &[
     ("settings-poe1-item-check", |app| app.settings_page(GameId::Poe1, Page::ItemCheck)),
     ("settings-poe1-debug", |app| app.settings_page(GameId::Poe1, Page::Debug)),
     ("settings-poe1-about", |app| app.settings_page(GameId::Poe1, Page::About)),
-    // The About page once a newer release is downloaded and verified: the "Install now"
-    // button asks the shell to restart into it (`settings-poe1-about` plus that state).
+    // The About page once a newer release is there and the launcher can install it: the
+    // "Restart to update" button asks the shell to restart (`settings-poe1-about` plus that
+    // state).
     ("settings-poe1-about-ready", |app| {
-        app.settings_update_ready(GameId::Poe1, Page::About, READY_VERSION);
+        app.settings_update_available(GameId::Poe1, Page::About, AVAILABLE_VERSION);
     }),
     ("settings-poe2-hotkeys", |app| app.settings_page(GameId::Poe2, Page::Hotkeys)),
     ("settings-poe2-chat", |app| app.settings_page(GameId::Poe2, Page::Chat)),
@@ -931,7 +932,7 @@ pub fn corpus_poe2(slug: &str) -> String {
 const CORPUS_POE2: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tools/golden/corpus/poe2");
 
 /// A `settings-poe1-maps` style scene slug: the game and the page. `-ready` marks the About
-/// page's downloaded-update state (`settings-poe1-about-ready`), which is the same window.
+/// page's restartable-update state (`settings-poe1-about-ready`), which is the same window.
 pub fn settings_scene(slug: &str) -> Option<(GameId, Page)> {
     let rest = slug.strip_prefix("settings-")?;
     let rest = rest.strip_suffix("-ready").unwrap_or(rest);
@@ -1016,36 +1017,13 @@ fn self_test() -> std::process::ExitCode {
     }
 }
 
-/// `--install-update`: the helper copy that replaces the running app once it has quit.
-/// Also before Rune parses anything, and touches no config, log, window or network.
-fn install_update(arguments: &[String]) -> std::process::ExitCode {
-    let Some(plan) = wraex_core::updates::install::parse_helper_args(arguments) else {
-        // A helper invoked without a complete plan is a bug, not an install.
-        return std::process::ExitCode::from(2);
-    };
-    match wraex_platform::updater::run_helper(&plan) {
-        wraex_core::updates::install::Outcome::Installed => std::process::ExitCode::SUCCESS,
-        wraex_core::updates::install::Outcome::RolledBack { reason } => {
-            _ = writeln!(std::io::stderr(), "wraex: update rolled back: {reason}");
-            std::process::ExitCode::FAILURE
-        }
-        wraex_core::updates::install::Outcome::NotStarted { reason } => {
-            _ = writeln!(std::io::stderr(), "wraex: update not started: {reason}");
-            std::process::ExitCode::FAILURE
-        }
-    }
-}
-
 /// Runs the app: a window, or a headless render with Rune's `--snap`/`--scene`/`--tree`.
 pub fn main() -> std::process::ExitCode {
-    // The self-updater's two modes run before Rune parses anything: `--self-test` is the
-    // smoke test of a freshly installed executable; `--install-update` is the helper copy.
+    // `--self-test` runs before Rune parses anything: it is the launcher's smoke test of a
+    // freshly installed executable (`<root>\app-<version>\wraex.exe --self-test`).
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.iter().any(|arg| arg == "--self-test") {
         return self_test();
-    }
-    if arguments.iter().any(|arg| arg == "--install-update") {
-        return install_update(&arguments);
     }
     // Read `--game` and `--scene` before the window exists: the game picks the config and the
     // data, and a settings scene is a window of its own size. Rune parses the same flags again
@@ -1217,9 +1195,10 @@ mod tests {
         if let Some((game, page)) = settings_scene(slug) {
             let mut app = App::settings_scene(game, page);
             if slug.ends_with("-ready") {
-                // The `-ready` variant: the same page with a verified download behind it.
+                // The `-ready` variant: the same page with a restartable update behind it.
                 if let Some(settings) = &mut app.settings {
-                    settings.update = UpdateInfo::UpdateDownloaded { version: READY_VERSION.to_owned() };
+                    settings.update =
+                        UpdateInfo::UpdateAvailable { version: AVAILABLE_VERSION.to_owned(), no_download_reason: None };
                 }
             }
             return runtime_app(app, size);
@@ -1387,21 +1366,20 @@ mod tests {
         assert_eq!([window.rect[0], window.rect[1]], [10.0, 10.0], "centred in the backdrop");
     }
 
-    /// `settings-poe1-about-ready`: the About page draws the downloaded state, and its
-    /// "Install now" only records the request — a scene has no shell to install it.
+    /// `settings-poe1-about-ready`: the About page draws the restartable state, its current
+    /// version, and its "Restart to update" only records the request — a scene has no
+    /// launcher to restart through.
     #[test]
-    fn the_about_page_offers_a_ready_update() {
+    fn the_about_page_offers_a_restartable_update() {
         let mut runtime = runtime("settings-poe1-about-ready");
-        assert_eq!(text_of(&runtime, "about-update-name").as_deref(), Some("Update ready: 0.3.0"));
-        assert_eq!(
-            text_of(&runtime, "about-update-state").as_deref(),
-            Some("It installs automatically when you quit.")
-        );
-        assert_eq!(text_of(&runtime, "about-install-label").as_deref(), Some("Install now"));
+        assert_eq!(text_of(&runtime, "about-version"), Some(format!("Version {}", env!("CARGO_PKG_VERSION"))));
+        assert_eq!(text_of(&runtime, "about-update-name").as_deref(), Some("Update available: 0.3.0"));
+        assert_eq!(text_of(&runtime, "about-update-state").as_deref(), Some("It installs when Wraex restarts"));
+        assert_eq!(text_of(&runtime, "about-restart-label").as_deref(), Some("Restart to update"));
 
         click(&mut runtime, "about-update-action");
         let settings = runtime.state.settings.as_ref().expect("the settings window");
-        assert!(settings.requests.install, "the button asks the shell to install");
+        assert!(settings.requests.restart, "the button asks the shell to restart");
         assert!(settings.open, "a scene cannot quit");
     }
 

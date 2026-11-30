@@ -3,7 +3,8 @@
 //! Every request carries [`USER_AGENT`]; hosts are the trade proxy's
 //! [`ALLOWED_HOSTS`] plus the update check's [`UPDATE_HOST`], the item art's
 //! [`CDN_HOST`] and the map screenshots' [`SCREENSHOT_HOST`]. A release setup is
-//! downloaded by [`Fetch::fetch`] from [`DOWNLOAD_HOSTS`] (plus [`UPDATE_HOST`]).
+//! downloaded by [`Fetch::fetch`] from
+//! [`wraex_core::updates::DOWNLOAD_HOSTS`] (plus [`UPDATE_HOST`]).
 //! Non-2xx answers come back as responses (the trade site's errors are JSON bodies),
 //! and the body is decoded (gzip) like `net.request` does.
 //!
@@ -32,7 +33,7 @@ use url::Url;
 use wraex_core::images::{CDN_HOST, SCREENSHOT_HOST};
 use wraex_core::trade::api::{ALLOWED_HOSTS, HttpRequest, HttpResponse, Method, Transport, USER_AGENT};
 use wraex_core::updates::source::Fetch;
-use wraex_core::updates::{DOWNLOAD_HOSTS, UPDATE_HOST};
+use wraex_core::updates::{MAX_DOWNLOAD_REDIRECTS, UPDATE_HOST, download_host_allowed};
 
 /// One session's cookies, as a browser keeps them: RFC 6265 matching over
 /// [`CookieStore`], and optionally a JSON file the expiring ones are saved to.
@@ -289,28 +290,12 @@ impl Transport for HttpTransport {
     }
 }
 
-/// The hosts GitHub redirects a release download to. A `browser_download_url` on
-/// `github.com` answers with `release-assets.githubusercontent.com`, or with
-/// `objects.githubusercontent.com` for older uploads. The shared agent never follows a
-/// redirect, so [`Fetch::fetch`] follows this one hop itself and checks its target.
-const ASSET_REDIRECT_HOSTS: &[&str] = &["release-assets.githubusercontent.com", "objects.githubusercontent.com"];
-
-/// A download answers with one redirect; the bound only stops a redirect loop.
-const MAX_DOWNLOAD_REDIRECTS: usize = 5;
-
-/// Whether a release download may send to `host`. The first request starts at a release
-/// host ([`DOWNLOAD_HOSTS`], plus [`UPDATE_HOST`]); a redirect may also land on one of
-/// GitHub's asset hosts.
-fn download_host_allowed(host: &str, redirected: bool) -> bool {
-    DOWNLOAD_HOSTS.contains(&host) || host == UPDATE_HOST || (redirected && ASSET_REDIRECT_HOSTS.contains(&host))
-}
-
 /// Streams a release asset to `sink`. The host allowlist is the download's own
-/// ([`DOWNLOAD_HOSTS`], plus [`UPDATE_HOST`]) because `github.com` is not a trade host;
-/// the redirect GitHub answers with goes to `release-assets.githubusercontent.com` or
-/// `objects.githubusercontent.com`, which is followed here (the shared agent returns the
-/// 3xx instead), and the SHA-256 check in `wraex_core::updates::download` is what makes
-/// the bytes safe.
+/// ([`wraex_core::updates::DOWNLOAD_HOSTS`], plus [`UPDATE_HOST`]) because `github.com` is
+/// not a trade host; the redirect GitHub answers with goes to
+/// `release-assets.githubusercontent.com` or `objects.githubusercontent.com`, which is
+/// followed here (the shared agent returns the 3xx instead), and the SHA-256 check in
+/// `wraex_core::updates::download` is what makes the bytes safe.
 impl Fetch for HttpTransport {
     fn fetch(&self, url: &str, sink: &mut dyn Write) -> Result<u64, String> {
         let mut url = url.to_owned();
@@ -354,6 +339,8 @@ impl Fetch for HttpTransport {
 
 #[cfg(test)]
 mod tests {
+    use wraex_core::updates::DOWNLOAD_HOSTS;
+
     use super::*;
 
     /// A fresh cookie file under the temp dir, named for the test.

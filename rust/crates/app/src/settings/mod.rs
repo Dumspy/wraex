@@ -41,7 +41,7 @@ use serde::de::{DeserializeOwned, Deserializer};
 use serde_json::Value;
 use wraex_core::GameId;
 use wraex_core::config_store::ConfigStore;
-use wraex_core::updates::UpdateInfo;
+use wraex_core::updates::{NoDownloadReason, UpdateInfo};
 
 use crate::trade::Mode;
 
@@ -371,10 +371,10 @@ impl std::fmt::Debug for Check {
 pub struct Requests {
     /// The About page's "Check now": the shell's worker does the check.
     pub check: bool,
-    /// The About page's "Install now": hand the downloaded update to the helper and quit. A
-    /// scene only sets it.
-    pub install: bool,
-    /// The sidebar's "Quit": quit through the shell, which installs a downloaded update first.
+    /// The About page's "Restart to update": restart through the launcher, which installs the
+    /// newer release. A scene only sets it.
+    pub restart: bool,
+    /// The sidebar's "Quit": quit through the shell.
     pub quit: bool,
 }
 
@@ -671,11 +671,13 @@ impl Settings {
 
 /// The update check's one request: GitHub over HTTPS in a window, the recorded answers in a
 /// headless run (there is none for `api.github.com`, so a scene's click shows the offline error
-/// rather than reaching the network).
+/// rather than reaching the network). A scene has no launcher, so its answer never claims the
+/// update can be restarted into.
 fn update_check(mode: Mode, now: u64) -> UpdateInfo {
+    let no_download = Some(NoDownloadReason::NotSupported);
     match mode {
-        Mode::Live => wraex_core::updates::check(&wraex_platform::http::HttpTransport::default(), now, None),
-        Mode::Replay => wraex_core::updates::check(&crate::replay::ReplayTransport::poe1(), now, None),
+        Mode::Live => wraex_core::updates::check(&wraex_platform::http::HttpTransport::default(), now, no_download),
+        Mode::Replay => wraex_core::updates::check(&crate::replay::ReplayTransport::poe1(), now, no_download),
     }
 }
 

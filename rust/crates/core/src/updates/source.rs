@@ -25,14 +25,14 @@ pub struct Release {
 /// One file of a [`Release`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asset {
-    /// The file name, e.g. `wraex-0.2.0-x86_64-pc-windows-msvc-setup.exe`.
+    /// The file name, e.g. `wraex-0.2.0-x86_64-pc-windows-msvc.zip`.
     pub name: String,
     /// Where [`ReleaseSource::download`] fetches it from.
     pub url: String,
     /// The size in bytes the source announced.
     pub size: u64,
     /// The SHA-256 of the file as 64 lower-case hex digits, when the source publishes one.
-    /// A setup without one is never installed.
+    /// A release file without one is never unpacked.
     pub sha256: Option<String>,
 }
 

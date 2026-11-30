@@ -27,7 +27,7 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     let mut page = col().key("page-about").w_full().h_full().items_center().pt(24.0);
     page = page.child(brand(settings));
 
-    // The update panel: gold while a download waits, a neutral outline otherwise.
+    // The update panel: gold while a restartable update waits, a neutral outline otherwise.
     let state = update_state(settings);
     let mut panel = row()
         .key("about-update")
@@ -37,8 +37,8 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
         .gap(14.0)
         .items_center()
         .radius(10.0)
-        .fill(if state.ready { ds::gold().alpha(0.08) } else { ds::control_fill() })
-        .border(1.0, if state.ready { ds::gold().alpha(0.3) } else { ds::border() })
+        .fill(if state.restartable { ds::gold().alpha(0.08) } else { ds::control_fill() })
+        .border(1.0, if state.restartable { ds::gold().alpha(0.3) } else { ds::border() })
         .border_layout();
     let mut copy = col()
         .key("about-update-lines")
@@ -56,7 +56,7 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
                 .px(12.0)
                 .py(6.0)
                 .radius(7.0)
-                .fill(if state.ready { ds::gold() } else { ds::segment_active() })
+                .fill(if state.restartable { ds::gold() } else { ds::segment_active() })
                 .center_y()
                 .focusable(true)
                 .role("button")
@@ -65,8 +65,8 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
                 .child(
                     text(label)
                         .key(key)
-                        .font(if state.ready { ds::type_::BODY_MEDIUM } else { ds::type_::BODY })
-                        .color(if state.ready { ds::surface() } else { ds::fg() }),
+                        .font(if state.restartable { ds::type_::BODY_MEDIUM } else { ds::type_::BODY })
+                        .color(if state.restartable { ds::surface() } else { ds::fg() }),
                 ),
         );
     }
@@ -144,14 +144,14 @@ fn brand(settings: &Settings) -> El {
 /// The action a state's button runs.
 type Action = fn(&mut Settings, &mut rune::Tx);
 
-/// The update panel's two lines, whether it is the gold "ready" panel, and its button.
+/// The update panel's two lines, whether it is the gold "restartable" panel, and its button.
 struct UpdateState {
     /// `updates.maybe_outdated` / `updates.latest` / `updates.available`.
     first: String,
     /// The check's state line.
     second: String,
-    /// Whether a downloaded update waits (the gold panel).
-    ready: bool,
+    /// Whether the update can be restarted into (the gold panel).
+    restartable: bool,
     /// The button, when the state offers one.
     action: Option<UpdateAction>,
 }
@@ -168,17 +168,19 @@ fn update_state(settings: &Settings) -> UpdateState {
     let check = t_key(settings, "updates.check_now");
     let downloads = t_key(settings, "updates.downloads_page");
     let check_action = Some(UpdateAction { key: "about-check-now-label", label: check, run: check_now });
+    let downloads_action =
+        || Some(UpdateAction { key: "about-downloads-label", label: downloads.clone(), run: open_downloads });
     match &settings.update {
         UpdateInfo::Initial => UpdateState {
             first: t_key(settings, "updates.maybe_outdated"),
             second: t_key(settings, "updates.never_checked"),
-            ready: false,
+            restartable: false,
             action: check_action,
         },
         UpdateInfo::CheckingForUpdate => UpdateState {
             first: t_key(settings, "updates.checking"),
             second: t_key(settings, "please_wait"),
-            ready: false,
+            restartable: false,
             action: None,
         },
         UpdateInfo::UpdateNotAvailable { checked_at } => {
@@ -187,35 +189,35 @@ fn update_state(settings: &Settings) -> UpdateState {
             UpdateState {
                 first: t_key(settings, "updates.latest"),
                 second: tr_fmt(settings, "updates.last_checked", &[&when]),
-                ready: false,
+                restartable: false,
                 action: check_action,
             }
         }
         UpdateInfo::Error { .. } => UpdateState {
             first: t_key(settings, "updates.maybe_outdated"),
             second: t_key(settings, "updates.error"),
-            ready: false,
-            action: Some(UpdateAction { key: "about-downloads-label", label: downloads, run: open_downloads }),
+            restartable: false,
+            action: downloads_action(),
         },
-        UpdateInfo::UpdateDownloaded { version } => UpdateState {
-            first: format!("Update ready: {version}"),
-            second: "It installs automatically when you quit.".to_owned(),
-            ready: true,
+        // No reason means the launcher can install it: the app only has to restart.
+        UpdateInfo::UpdateAvailable { version, no_download_reason: None } => UpdateState {
+            first: tr_fmt(settings, "updates.available", &[version]),
+            second: t_key(settings, "updates.installs_on_restart"),
+            restartable: true,
             action: Some(UpdateAction {
-                key: "about-install-label",
-                label: t_key(settings, "updates.install_now"),
-                run: install_now,
+                key: "about-restart-label",
+                label: t_key(settings, "updates.restart_to_update"),
+                run: restart_now,
             }),
         },
-        UpdateInfo::UpdateAvailable { version, no_download_reason } => UpdateState {
+        UpdateInfo::UpdateAvailable { version, no_download_reason: Some(reason) } => UpdateState {
             first: tr_fmt(settings, "updates.available", &[version]),
-            second: match no_download_reason {
-                Some(NoDownloadReason::NotSupported) => t_key(settings, "updates.download_manually"),
-                Some(NoDownloadReason::DisabledByFlag) => t_key(settings, "updates.download_disabled"),
-                None => t_key(settings, "updates.downloading"),
+            second: match reason {
+                NoDownloadReason::NotSupported => t_key(settings, "updates.download_manually"),
+                NoDownloadReason::DisabledByFlag => t_key(settings, "updates.download_disabled"),
             },
-            ready: false,
-            action: Some(UpdateAction { key: "about-downloads-label", label: downloads, run: open_downloads }),
+            restartable: false,
+            action: downloads_action(),
         },
     }
 }
@@ -227,18 +229,19 @@ fn check_now(settings: &mut Settings, _tx: &mut rune::Tx) {
     settings.begin_update_check();
 }
 
-/// The "Install now" button and the footer's install hint: `autoUpdater.quitAndInstall(false)`,
-/// which the shell runs from [`Settings::requests`]. A scene only sets the flag.
-pub const fn request_install(settings: &mut Settings) {
-    settings.requests.install = true;
+/// The "Restart to update" button and the footer's hint: the shell restarts through the
+/// launcher, which installs the newer release ([`Settings::requests`]). A scene only sets the
+/// flag.
+pub const fn request_restart(settings: &mut Settings) {
+    settings.requests.restart = true;
 }
 
-/// The panel's install action, in the [`Action`] shape.
-const fn install_now(settings: &mut Settings, _tx: &mut rune::Tx) {
-    request_install(settings);
+/// The panel's restart action, in the [`Action`] shape.
+const fn restart_now(settings: &mut Settings, _tx: &mut rune::Tx) {
+    request_restart(settings);
 }
 
-/// `openDownloadPage`: the Wraex releases page, for a copy that cannot install the update
+/// `openDownloadPage`: the Wraex releases page, for a copy that cannot restart into the update
 /// itself (a failed check, a portable build, or `--no-updates`).
 fn open_downloads(_settings: &mut Settings, tx: &mut rune::Tx) {
     if let Err(error) = tx.open_url(RELEASES) {
