@@ -80,8 +80,13 @@ The app looks for `assets/` next to its executable (or `Contents/Resources/asset
 a macOS bundle); `WRAEX_ASSETS` points it at another directory. `assets/<game>/` holds
 the reference's `data/<lang>/`, `images/` and `icon.png`, and `licences/` the notices.
 `--installer` builds the assisted per-user setup
-(`tools/package/installer.nsi`) from the packaged directory; it matches upstream's
-electron-builder installer. `.github/workflows/release.yml` runs the script on Linux
+(`tools/package/installer.nsi`) from the packaged directory. The Windows package also
+holds `wraex-launcher.exe` (`rust/crates/launcher`), which the setup installs as the
+install root's `wraex.exe`, with the app in `app-<version>\`. The setup is only the
+first install: on every start the launcher checks for a newer release, unpacks its zip
+into a new `app-<version>\`, runs its `--self-test` and starts the newest good version,
+so an update never touches the running version's files (Dumspy/wraex#110). Its log is
+`launcher.log` in the install root. `.github/workflows/release.yml` runs the script on Linux
 for a `v*` tag (the Windows build is cross-compiled there) and attaches the archives
 and the setup exe to a draft release.
 
