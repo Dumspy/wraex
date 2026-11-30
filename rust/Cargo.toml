@@ -33,6 +33,10 @@ sha1 = "0.10"
 # The self-updater checks a downloaded setup against the release's SHA-256 digest
 # (`wraex_core::updates::download`).
 sha2 = "0.10"
+# The launcher unpacks a release zip itself (`wraex_core::updates::layout`); releases
+# use deflate, and nothing here needs the encryption or other codecs the default
+# features would pull in.
+zip = { version = "9.9", default-features = false, features = ["deflate"] }
 thiserror = "2"
 # Insertion-ordered maps: JavaScript objects iterate in insertion order, and the
 # ported logic walks data maps (`trade.ids`, ...) in that order.

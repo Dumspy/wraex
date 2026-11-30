@@ -22,9 +22,9 @@ pub enum Request {
     ConfigFolder,
     /// The tray's "Quit" (`app.quit`).
     Quit,
-    /// `autoUpdater.quitAndInstall(false)`: install the downloaded update and restart
-    /// (the tray's "Update ready" entry and the About page's "Install now").
-    InstallUpdate,
+    /// Restart through the launcher, which installs the newer release (the tray's "Update
+    /// available" entry and the About page's "Restart to update").
+    RestartToUpdate,
     /// `CLIENT->MAIN::user-action` with `action: 'stash-search'`: type the text into the
     /// stash's search box (one action, the game keeps the focus afterwards).
     StashSearch(String),
@@ -60,7 +60,7 @@ pub const fn tray_request(action: TrayAction) -> Request {
     match action {
         TrayAction::ShowSettingsHint => Request::Settings,
         TrayAction::OpenConfigFolder => Request::ConfigFolder,
-        TrayAction::InstallUpdate => Request::InstallUpdate,
+        TrayAction::RestartToUpdate => Request::RestartToUpdate,
         TrayAction::Quit => Request::Quit,
     }
 }
@@ -152,7 +152,7 @@ mod tests {
     fn the_trays_entries_map_to_the_shell() {
         assert_eq!(tray_request(TrayAction::ShowSettingsHint), Request::Settings);
         assert_eq!(tray_request(TrayAction::OpenConfigFolder), Request::ConfigFolder);
-        assert_eq!(tray_request(TrayAction::InstallUpdate), Request::InstallUpdate);
+        assert_eq!(tray_request(TrayAction::RestartToUpdate), Request::RestartToUpdate);
         assert_eq!(tray_request(TrayAction::Quit), Request::Quit);
     }
 

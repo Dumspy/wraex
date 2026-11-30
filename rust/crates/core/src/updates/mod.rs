@@ -1,16 +1,17 @@
 //! The update check: upstream's `AppUpdater.ts` runs electron-updater.
 //!
-//! Wraex splits that job in three pieces behind the [`source::ReleaseSource`] trait:
-//! [`check_source`] asks whether a newer release exists, [`download`] fetches its setup and
-//! verifies the release's SHA-256, and [`install`] runs the setup on quit with a rollback
-//! (Dumspy/wraex#3).
+//! Wraex splits that job in two (Dumspy/wraex#110). The launcher at the install root is the
+//! one that updates: it downloads a newer release's zip, verifies it and unpacks it beside the
+//! running version ([`download`], [`layout`]). The app only checks whether a newer release
+//! exists, through the [`source::ReleaseSource`] trait ([`check_source`]) or the app's
+//! [`Transport`] ([`check`]), and offers a restart into it.
 //!
-//! [`UpdateInfo`] mirrors the `UpdateInfo` union of `ipc/types.ts`; [`check`] is the
-//! notify-only path the settings page still uses, one request through the app's
-//! [`Transport`].
+//! [`UpdateInfo`] mirrors the `UpdateInfo` union of `ipc/types.ts`. An update the app can
+//! restart into is an [`UpdateInfo::UpdateAvailable`] with no [`NoDownloadReason`]; anything
+//! else only says a newer release exists.
 
 pub mod download;
-pub mod install;
+pub mod layout;
 pub mod source;
 
 use std::cmp::Ordering;
@@ -32,8 +33,26 @@ pub const UPDATE_HOST: &str = "api.github.com";
 /// `objects.githubusercontent.com`; the transport follows that hop itself and checks the
 /// target against its asset hosts, and the SHA-256 still has to match the digest the
 /// release API announced. That catches a corrupt or swapped file, not a compromised
-/// release (the digest comes from the same API, and the setups are unsigned).
+/// release (the digest comes from the same API, and the release zips are unsigned).
 pub const DOWNLOAD_HOSTS: &[&str] = &["github.com"];
+
+/// The hosts GitHub redirects a release download to.
+///
+/// A `browser_download_url` on `github.com` answers with
+/// `release-assets.githubusercontent.com`, or with `objects.githubusercontent.com` for
+/// older uploads. The shared agent never follows a redirect, so
+/// [`crate::updates::source::Fetch`] follows this one hop itself and checks its target.
+pub const ASSET_REDIRECT_HOSTS: &[&str] = &["release-assets.githubusercontent.com", "objects.githubusercontent.com"];
+
+/// A download answers with one redirect; the bound only stops a redirect loop.
+pub const MAX_DOWNLOAD_REDIRECTS: usize = 5;
+
+/// Whether a release download may send to `host`. The first request starts at a release
+/// host ([`DOWNLOAD_HOSTS`], plus [`UPDATE_HOST`]); a redirect may also land on one of
+/// GitHub's asset hosts.
+pub fn download_host_allowed(host: &str, redirected: bool) -> bool {
+    DOWNLOAD_HOSTS.contains(&host) || host == UPDATE_HOST || (redirected && ASSET_REDIRECT_HOSTS.contains(&host))
+}
 
 /// How often upstream checks (`setInterval`, 16 hours).
 pub const CHECK_INTERVAL_MS: u64 = 16 * 60 * 60 * 1000;
@@ -52,15 +71,12 @@ pub enum NoDownloadReason {
 pub enum UpdateInfo {
     Initial,
     CheckingForUpdate,
+    /// A release newer than the running one. No [`NoDownloadReason`] means the launcher can
+    /// install it, so "Restart to update" is possible; otherwise the reason says why not.
     #[serde(rename_all = "camelCase")]
     UpdateAvailable {
         version: String,
         no_download_reason: Option<NoDownloadReason>,
-    },
-    /// The setup is downloaded and verified, and installs on quit (`updates::download`).
-    #[serde(rename_all = "camelCase")]
-    UpdateDownloaded {
-        version: String,
     },
     #[serde(rename_all = "camelCase")]
     UpdateNotAvailable {
@@ -83,12 +99,13 @@ pub fn latest_release_request() -> HttpRequest {
     }
 }
 
-/// Why Wraex cannot download an update itself, if it cannot.
+/// Why Wraex cannot start the update itself, if it cannot.
 ///
-/// `installed` is whether the app runs from an install directory: a portable copy (and any
-/// macOS build) cannot be replaced in place, which upstream reports before the flag, so
-/// `--no-updates` only matters to an installed app. Otherwise the answer is `None`: the
-/// download is Wraex's own job.
+/// `installed` is whether the app runs under the launcher, whose root holds the `app-<version>`
+/// folders (`layout::root_of_app_exe`). A portable copy, a Linux or macOS build and a dev build
+/// have no launcher to hand over to, which upstream reports before the flag, so `--no-updates`
+/// only matters to an installed app. Otherwise the answer is `None`: the launcher downloads and
+/// installs the update when the app restarts.
 pub fn no_download_reason(args: &[String], installed: bool) -> Option<NoDownloadReason> {
     if !installed {
         Some(NoDownloadReason::NotSupported)
@@ -125,21 +142,31 @@ impl<'a> Version<'a> {
     }
 }
 
+/// Compares two `MAJOR.MINOR.PATCH[-prerelease]` versions.
+///
+/// A prerelease sorts below the version it belongs to, and two prereleases compare as plain
+/// strings; `None` when either side cannot be read. The launcher walks `app-<version>`
+/// folders with it, so one rule decides both "is there an update" and "which folder is
+/// newer".
+pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
+    let a = Version::parse(a)?;
+    let b = Version::parse(b)?;
+    Some(match (a.major, a.minor, a.patch).cmp(&(b.major, b.minor, b.patch)) {
+        Ordering::Greater => Ordering::Greater,
+        Ordering::Less => Ordering::Less,
+        Ordering::Equal => match (a.prerelease, b.prerelease) {
+            (None, None) => Ordering::Equal,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(_), None) => Ordering::Less,
+            (Some(a), Some(b)) => a.cmp(b),
+        },
+    })
+}
+
 /// Whether `latest` is a newer version than `current`. A prerelease sorts below
 /// the version it belongs to; prereleases compare as plain strings.
 fn is_newer(latest: &str, current: &str) -> Option<bool> {
-    let latest = Version::parse(latest)?;
-    let current = Version::parse(current)?;
-    let order = (latest.major, latest.minor, latest.patch).cmp(&(current.major, current.minor, current.patch));
-    Some(match order {
-        Ordering::Greater => true,
-        Ordering::Less => false,
-        Ordering::Equal => match (latest.prerelease, current.prerelease) {
-            (None | Some(_), None) => false,
-            (None, Some(_)) => true,
-            (Some(latest), Some(current)) => latest > current,
-        },
-    })
+    compare_versions(latest, current).map(|order| order == Ordering::Greater)
 }
 
 /// [`UpdateInfo`] for a published `version` against the running `current`. A version
@@ -192,9 +219,9 @@ pub fn check(transport: &impl Transport, now: Millis, no_download_reason: Option
 
 /// Checks through a [`ReleaseSource`] instead of a bare [`Transport`].
 ///
-/// Hands the [`Release`] back when it is newer: its assets are what [`download`] fetches. A
-/// source that cannot answer is an [`UpdateInfo::Error`], like a failed request; a version
-/// semver cannot read is one too, and no release is offered then.
+/// Hands the [`Release`] back when it is newer, so the launcher can download its zip
+/// ([`download::download_zip`]). A source that cannot answer is an [`UpdateInfo::Error`], like
+/// a failed request; a version semver cannot read is one too, and no release is offered then.
 pub fn check_source(
     source: &impl ReleaseSource,
     current: &str,
@@ -267,6 +294,21 @@ mod tests {
             }
         );
         assert!(matches!(parsed(200, &release("v0.2.0-rc.2"), "0.2.0-rc.1"), UpdateInfo::UpdateAvailable { .. }));
+    }
+
+    #[test]
+    fn versions_compare_numerically_with_prereleases_below_their_release() {
+        assert_eq!(compare_versions("0.2.0", "0.10.0"), Some(Ordering::Less));
+        assert_eq!(compare_versions("0.10.0", "0.2.0"), Some(Ordering::Greater));
+        assert_eq!(compare_versions("0.2.0", "0.2.0"), Some(Ordering::Equal));
+        assert_eq!(compare_versions("0.2.0-rc.1", "0.2.0"), Some(Ordering::Less));
+        assert_eq!(compare_versions("0.2.0", "0.2.0-rc.1"), Some(Ordering::Greater));
+        assert_eq!(compare_versions("0.2.0-rc.2", "0.2.0-rc.1"), Some(Ordering::Greater));
+        assert_eq!(compare_versions("0.2.0-rc.1", "0.2.0-rc.1"), Some(Ordering::Equal));
+        // A version a folder name could never be read back as.
+        assert_eq!(compare_versions("nightly", "0.2.0"), None);
+        assert_eq!(compare_versions("0.2", "0.2.0"), None);
+        assert_eq!(compare_versions("0.2.0.1", "0.2.0"), None);
     }
 
     #[test]
@@ -353,10 +395,10 @@ mod tests {
     #[test]
     fn no_download_reason_follows_the_install_and_the_flag() {
         let args = |args: &[&str]| args.iter().map(std::string::ToString::to_string).collect::<Vec<_>>();
-        // A portable copy (or macOS) cannot be replaced in place, whatever the flags say.
+        // Without a launcher (a portable copy, Linux, macOS) nothing can install an update.
         assert_eq!(no_download_reason(&args(&[]), false), Some(NoDownloadReason::NotSupported));
         assert_eq!(no_download_reason(&args(&["wraex", "--no-updates"]), false), Some(NoDownloadReason::NotSupported));
-        // An installed app downloads unless the flag turns it off.
+        // Under the launcher the restart installs it, unless the flag turns the check off.
         assert_eq!(no_download_reason(&args(&["wraex"]), true), None);
         assert_eq!(no_download_reason(&args(&["wraex", "--no-updates"]), true), Some(NoDownloadReason::DisabledByFlag));
     }
@@ -378,14 +420,14 @@ mod tests {
         check_source(&FakeSource(result), current, Some(NoDownloadReason::NotSupported), 42)
     }
 
-    fn setup(name: &str) -> source::Asset {
+    fn archive(name: &str) -> source::Asset {
         source::Asset { name: name.into(), url: "https://github.com/x".into(), size: 1, sha256: None }
     }
 
     #[test]
     fn a_newer_release_is_offered_with_its_assets() {
         let release =
-            Release { version: "0.2.0".into(), assets: vec![setup("wraex-0.2.0-x86_64-pc-windows-msvc-setup.exe")] };
+            Release { version: "0.2.0".into(), assets: vec![archive("wraex-0.2.0-x86_64-pc-windows-msvc.zip")] };
         let (info, offer) = checked(Ok(Some(release.clone())), "0.1.0");
         assert_eq!(
             info,
@@ -394,7 +436,7 @@ mod tests {
                 no_download_reason: Some(NoDownloadReason::NotSupported)
             }
         );
-        assert_eq!(offer, Some(release), "the download needs the assets");
+        assert_eq!(offer, Some(release), "the launcher's download needs the release's assets");
     }
 
     #[test]
@@ -415,9 +457,9 @@ mod tests {
         assert_eq!(info, UpdateInfo::Error { checked_at: 42 });
         assert_eq!(offer, None);
 
-        let nightly = Release { version: "nightly".into(), assets: vec![setup("setup.exe")] };
+        let nightly = Release { version: "nightly".into(), assets: vec![archive("wraex-nightly.zip")] };
         let (info, offer) = checked(Ok(Some(nightly)), "0.1.0");
         assert_eq!(info, UpdateInfo::Error { checked_at: 42 });
-        assert_eq!(offer, None, "nothing is downloaded for a version Wraex cannot compare");
+        assert_eq!(offer, None, "nothing is offered for a version Wraex cannot compare");
     }
 }

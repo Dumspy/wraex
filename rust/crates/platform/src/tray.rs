@@ -5,9 +5,10 @@
 //! [`TrayAction`]; showing the settings hint and opening the config folder is the
 //! app's job, so this module knows nothing about dialogs or paths.
 //!
-//! The "Update ready" entry is Wraex's own: upstream only shows that state on the settings
-//! window's About page, while the port also offers the restart from the tray, which is where
-//! a tray-only app is quit from.
+//! The "Update available" entry is Wraex's own: upstream only shows that state on the
+//! settings window's About page, while the port also offers the restart from the tray, which is
+//! where a tray-only app is quit from. Restarting starts the launcher, which installs the
+//! update (Dumspy/wraex#110).
 //!
 //! On macOS the tray must be created on the main thread with an event loop
 //! already running. On Linux the ksni backend serves the menu on the session bus.
@@ -26,21 +27,21 @@ pub enum TrayAction {
     /// `AppTray.ts`: the "Settings/League" message box.
     ShowSettingsHint,
     OpenConfigFolder,
-    /// The verified update is waiting: restart into it (`autoUpdater.quitAndInstall(false)`).
-    /// Wraex's own entry (upstream shows the state only on the About page).
-    InstallUpdate,
+    /// A newer release is available and the launcher can install it: restart into it. Wraex's
+    /// own entry (upstream shows the state only on the About page).
+    RestartToUpdate,
     Quit,
 }
 
 impl TrayAction {
-    pub const ALL: [Self; 4] = [Self::ShowSettingsHint, Self::OpenConfigFolder, Self::InstallUpdate, Self::Quit];
+    pub const ALL: [Self; 4] = [Self::ShowSettingsHint, Self::OpenConfigFolder, Self::RestartToUpdate, Self::Quit];
 
     /// Stable id for the native menu item; it survives a menu rebuild.
     pub const fn menu_id(self) -> &'static str {
         match self {
             Self::ShowSettingsHint => "settings-league",
             Self::OpenConfigFolder => "open-config-folder",
-            Self::InstallUpdate => "install-update",
+            Self::RestartToUpdate => "restart-to-update",
             Self::Quit => "quit",
         }
     }
@@ -60,14 +61,14 @@ pub enum MenuEntry {
 
 /// The menu, `AppTray.ts`'s template order minus "Open in Browser".
 ///
-/// With a downloaded update the first entry says so and installs it on a restart; upstream
+/// With a newer release available the first entry says so and restarts into it; upstream
 /// shows that state only on the About page, so this entry is Wraex's own.
-pub fn menu_items(update_ready: Option<&str>) -> Vec<MenuEntry> {
+pub fn menu_items(update_available: Option<&str>) -> Vec<MenuEntry> {
     let mut items = Vec::new();
-    if let Some(version) = update_ready {
+    if let Some(version) = update_available {
         items.push(MenuEntry::Item {
-            label: format!("Update ready (v{version}): restart to install"),
-            action: TrayAction::InstallUpdate,
+            label: format!("Update available (v{version}): restart to update"),
+            action: TrayAction::RestartToUpdate,
         });
         items.push(MenuEntry::Separator);
     }
@@ -102,8 +103,8 @@ pub fn settings_hint(game: GameId, overlay_key: &str) -> String {
 pub struct Tray {
     icon: TrayIcon,
     overlay_key: String,
-    /// The version in the "Update ready" entry, once a download is verified.
-    update_ready: Option<String>,
+    /// The version in the "Update available" entry, once a newer release is there.
+    update_available: Option<String>,
     /// Dropping a menu item removes it from the native menu, so the builders'
     /// output has to outlive [`Self::icon`].
     items: Vec<Box<dyn IsMenuItem>>,
@@ -113,7 +114,7 @@ impl std::fmt::Debug for Tray {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Tray")
             .field("overlay_key", &self.overlay_key)
-            .field("update_ready", &self.update_ready)
+            .field("update_available", &self.update_available)
             .finish_non_exhaustive()
     }
 }
@@ -130,7 +131,7 @@ impl Tray {
             .with_menu(Box::new(menu))
             .build()
             .map_err(|e| format!("tray: {e}"))?;
-        Ok(Self { icon: native, overlay_key: overlay_key.to_owned(), update_ready: None, items })
+        Ok(Self { icon: native, overlay_key: overlay_key.to_owned(), update_available: None, items })
     }
 
     /// The key the settings hint quotes.
@@ -146,16 +147,17 @@ impl Tray {
         self.rebuild_menu()
     }
 
-    /// A verified download changes the first entry (see [`menu_items`]); `None` removes it
-    /// again, which a shell that starts over needs.
-    pub fn set_update_ready(&mut self, version: Option<String>) -> Result<(), String> {
-        self.update_ready = version;
+    /// A newer restartable release changes the first entry (see [`menu_items`]); `None`
+    /// removes it again, which a later check that finds nothing and a shell that starts over
+    /// need.
+    pub fn set_update_available(&mut self, version: Option<String>) -> Result<(), String> {
+        self.update_available = version;
         self.rebuild_menu()
     }
 
     /// Replaces the native menu after a label changed, keeping the entries' build-out alive.
     fn rebuild_menu(&mut self) -> Result<(), String> {
-        let (menu, items) = native_menu(self.update_ready.as_deref())?;
+        let (menu, items) = native_menu(self.update_available.as_deref())?;
         self.icon.set_menu(Some(Box::new(menu)));
         self.items = items;
         Ok(())
@@ -189,8 +191,8 @@ pub fn set_menu_handler(f: impl Fn(TrayAction) + Send + Sync + 'static) {
 type NativeMenu = (Menu, Vec<Box<dyn IsMenuItem>>);
 
 /// The native menu, and the items backing it.
-fn native_menu(update_ready: Option<&str>) -> Result<NativeMenu, String> {
-    let items: Vec<Box<dyn IsMenuItem>> = menu_items(update_ready)
+fn native_menu(update_available: Option<&str>) -> Result<NativeMenu, String> {
+    let items: Vec<Box<dyn IsMenuItem>> = menu_items(update_available)
         .into_iter()
         .map(|entry| -> Box<dyn IsMenuItem> {
             match entry {
@@ -226,15 +228,15 @@ mod tests {
         );
     }
 
-    /// A verified download adds Wraex's own "Update ready" entry above upstream's.
+    /// A restartable release adds Wraex's own "Update available" entry above upstream's.
     #[test]
-    fn menu_shows_a_ready_update_first() {
+    fn menu_shows_an_available_update_first() {
         assert_eq!(
             menu_items(Some("0.2.0")),
             vec![
                 MenuEntry::Item {
-                    label: "Update ready (v0.2.0): restart to install".to_owned(),
-                    action: TrayAction::InstallUpdate,
+                    label: "Update available (v0.2.0): restart to update".to_owned(),
+                    action: TrayAction::RestartToUpdate,
                 },
                 MenuEntry::Separator,
                 MenuEntry::Item { label: "Settings/League".to_owned(), action: TrayAction::ShowSettingsHint },

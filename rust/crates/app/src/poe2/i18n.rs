@@ -27,6 +27,10 @@ const EXTRA: &[(&str, &str)] = &[
     ("trade_result.trade_site", "Trade site"),
     ("trade_result.rate_limited", "Trade site is rate limiting"),
     ("trade_result.rate_limited_help", "Retry after {0} seconds, or open this search on the trade site."),
+    // The launcher installs an update when Wraex restarts (Dumspy/wraex#110): the About page
+    // offers that restart, which EE2 has no key for.
+    ("updates.restart_to_update", "Restart to update"),
+    ("updates.installs_on_restart", "It installs when Wraex restarts"),
 ];
 
 /// A node of the message tree: a translated string, or a group of them that a dotted key

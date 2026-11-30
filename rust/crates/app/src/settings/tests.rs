@@ -584,15 +584,16 @@ fn escape_cancels_and_ctrl_s_saves() {
     assert_eq!(settings.saved["restoreClipboard"], serde_json::Value::Bool(true));
 }
 
-/// About's footer hint is a real key too: Enter installs a downloaded update.
+/// About's footer hint is a real key too: Enter restarts into an available update.
 #[test]
-fn enter_installs_a_ready_update() {
+fn enter_restarts_into_an_available_update() {
     let mut app = App::settings_scene(GameId::Poe1, Page::About);
-    app.settings.as_mut().expect("the window").update = UpdateInfo::UpdateDownloaded { version: "0.2.0".to_owned() };
+    app.settings.as_mut().expect("the window").update =
+        UpdateInfo::UpdateAvailable { version: "0.2.0".to_owned(), no_download_reason: None };
     let mut runtime = runtime(app);
     release(&mut runtime, rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
     let settings = runtime.state.settings.as_ref().expect("the window");
-    assert!(settings.requests.install, "Enter asks the shell to install");
+    assert!(settings.requests.restart, "Enter asks the shell to restart");
     assert!(settings.open, "a scene cannot quit");
 }
 

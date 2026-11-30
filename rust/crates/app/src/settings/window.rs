@@ -51,9 +51,10 @@ pub fn view<S: 'static>(settings: &Settings, cx: &mut Cx<S>, project: Project<S>
         .child(body)
         .child(footer_bar(settings, project));
 
-    // The window's own keys: Escape closes, Ctrl S saves, and About's Enter installs. They sit
-    // on the scene's root, so they work with nothing focused as well as from a control; a field
-    // that is recording a hotkey keeps Escape, which the release recorder hears instead.
+    // The window's own keys: Escape closes, Ctrl S saves, and About's Enter restarts into an
+    // available update. They sit on the scene's root, so they work with nothing focused as well
+    // as from a control; a field that is recording a hotkey keeps Escape, which the release
+    // recorder hears instead.
     let root = col().key("settings").w_full().h_full();
     // A live window floats over the game: it paints no backdrop and sits at the top centre,
     // where upstream put it. A scene centres the card on the backdrop for the screenshots.
@@ -70,11 +71,8 @@ pub fn view<S: 'static>(settings: &Settings, cx: &mut Cx<S>, project: Project<S>
             settings.cancel();
             return true;
         }
-        if event.key == Key::Enter
-            && settings.page == Page::About
-            && matches!(settings.update, UpdateInfo::UpdateDownloaded { .. })
-        {
-            about::request_install(settings);
+        if event.key == Key::Enter && settings.page == Page::About && restartable_version(&settings.update).is_some() {
+            about::request_restart(settings);
             return true;
         }
         if event.is_command('s')
@@ -95,11 +93,8 @@ pub fn view<S: 'static>(settings: &Settings, cx: &mut Cx<S>, project: Project<S>
         }
         // About's hint names ↵; a release reaches the root even with nothing focused.
         let settings = project(s);
-        if event.key == Key::Enter
-            && settings.page == Page::About
-            && matches!(settings.update, UpdateInfo::UpdateDownloaded { .. })
-        {
-            about::request_install(settings);
+        if event.key == Key::Enter && settings.page == Page::About && restartable_version(&settings.update).is_some() {
+            about::request_restart(settings);
             return true;
         }
         false
@@ -153,8 +148,8 @@ fn menu<S: 'static>(settings: &Settings, project: Project<S>) -> El {
         }
     }
 
-    // `App.quit`: the tray's Quit action. A live window hands it to the shell, which installs a
-    // downloaded update on the way out (`Settings::requests`); a scene quits at once.
+    // `App.quit`: the tray's Quit action. A live window hands it to the shell, a plain quit; a
+    // scene quits at once.
     column.child(el().grow(1.0)).child(
         list_row("settings-quit", false)
             .h(NAV_ROW)
@@ -238,16 +233,13 @@ const fn page_hint(settings: &Settings) -> Option<&'static str> {
 }
 
 /// The footer: the page's status on the left, Cancel and Save on the right, and on About the
-/// install hint while a downloaded update waits.
+/// restart hint while a restartable update waits.
 fn footer_bar<S: 'static>(settings: &Settings, project: Project<S>) -> El {
-    let ready = match &settings.update {
-        UpdateInfo::UpdateDownloaded { version } => Some(version.clone()),
-        _ => None,
-    };
-    let status = footer_status(settings, ready.as_deref());
-    let hints = if settings.page == Page::About && ready.is_some() {
-        vec![Hint::new("settings-install", "Install now", "↵", true, move |s: &mut S| {
-            about::request_install(project(s));
+    let restartable = restartable_version(&settings.update);
+    let status = footer_status(settings, restartable.as_deref());
+    let hints = if settings.page == Page::About && restartable.is_some() {
+        vec![Hint::new("settings-restart", "Restart to update", "↵", true, move |s: &mut S| {
+            about::request_restart(project(s));
         })]
     } else {
         vec![
@@ -262,15 +254,24 @@ fn footer_bar<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     footer("settings-footer", status, hints)
 }
 
+/// The version of an update the About page can restart into: a newer release with no
+/// [`wraex_core::updates::NoDownloadReason`], because the app runs under the launcher.
+fn restartable_version(update: &UpdateInfo) -> Option<String> {
+    match update {
+        UpdateInfo::UpdateAvailable { version, no_download_reason: None } => Some(version.clone()),
+        _ => None,
+    }
+}
+
 /// The footer's left text: the hotkeys instruction, the About update state, else whether the
 /// working copy differs from the saved config.
-fn footer_status(settings: &Settings, ready: Option<&str>) -> Option<El> {
+fn footer_status(settings: &Settings, restartable: Option<&str>) -> Option<El> {
     if let Some(error) = &settings.save_error {
         return Some(text(error.clone()).key("settings-status").font(ds::type_::BODY).color(ds::red()));
     }
     let message: Option<String> = match settings.page {
         Page::Hotkeys => Some("Click a shortcut, then press the new keys".to_owned()),
-        Page::About => ready.map_or_else(
+        Page::About => restartable.map_or_else(
             || {
                 Some(match &settings.update {
                     UpdateInfo::CheckingForUpdate => "Checking for updates".to_owned(),
@@ -279,7 +280,7 @@ fn footer_status(settings: &Settings, ready: Option<&str>) -> Option<El> {
                     _ => "Not checked for updates yet".to_owned(),
                 })
             },
-            |version| Some(format!("{} → {version} downloaded and verified", env!("CARGO_PKG_VERSION"))),
+            |version| Some(format!("{} → {version} available", env!("CARGO_PKG_VERSION"))),
         ),
         _ if settings.config != settings.saved => Some("Unsaved changes".to_owned()),
         _ => None,

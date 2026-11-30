@@ -19,17 +19,17 @@
 //! hook yet, so [`window::Watcher::start`] reports
 //! [`window::WatchError::Unsupported`] there and the app keeps its ordinary windows.
 //! [`http`] sends the trade API's requests, [`tray`] owns the system tray icon and
-//! [`updater`] installs a downloaded setup after the app has quit.
+//! [`relaunch`] starts the launcher again after an update.
 
 pub mod clipboard;
 pub mod http;
 pub mod keyboard;
 pub mod log;
 pub mod overlay;
+pub mod relaunch;
 pub mod shortcuts;
 pub mod time;
 pub mod tray;
-pub mod updater;
 pub mod window;
 
 #[cfg(test)]

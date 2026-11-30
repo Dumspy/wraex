@@ -19,27 +19,37 @@
 ; * per-user, like electron-builder's default `perMachine: false`: the default is
 ;   `%LOCALAPPDATA%\Programs\Wraex`, no elevation (`RequestExecutionLevel user`), and
 ;   the Start menu and desktop entries are the current user's;
-; * the packaged directory is installed as-is. `wraex_core::assets` looks for `assets/`
-;   next to the executable, so `wraex.exe`, `assets/` and `licences/` keep that layout;
+; * the packaged directory is installed under `app-<version>\`: `wraex_core::assets`
+;   looks for `assets/` next to the executable, so the app's `wraex.exe`, `assets/`
+;   and `licences/` stay siblings inside that directory. The launcher from the package
+;   (`wraex-launcher.exe`) becomes `$INSTDIR\wraex.exe`, and that is what the shortcuts,
+;   the finish page and later updates run;
 ; * uninstalling removes the program files but not the user's settings and log in
 ;   `%APPDATA%\Wraex` (config.json, wraex.log), so a reinstall keeps them.
 ;
-; Upgrades and the self-updater (`wraex_core::updates::install`, which runs this setup
-; with `/S` from a helper copy after the app has quit) rely on three things:
+; This setup is only the *first* install: shortcuts, Add/Remove Programs and the
+; launcher. Updates arrive as the release zip, which the launcher unpacks itself into a
+; new `app-<version>\` and starts from there; a newer setup is not the update path and
+; would only compete with the launcher for the install root. The fixed layout is:
 ;
-; * `InstallDirRegKey` below: a newer setup run with `/S` reinstalls over the previous
-;   directory without any UI, because the installer starts from the `InstallLocation`
-;   value of its own Add/Remove Programs entry before the (unshown) directory page.
-;   An explicit `/D=<dir>` still wins over the registry. `Uninstall.exe` is rewritten in
-;   place and the entry is updated, so an updater is a plain silent install and a
-;   restart;
-; * the fixed layout: `wraex.exe`, `assets/`, `licences/`, `wraex.ico`, `Uninstall.exe`
-;   in `$INSTDIR`. An updater must keep writing those names; the old uninstaller is
-;   replaced by the new one, so its file list does not need to match. Files an older
-;   version shipped and a newer one does not may remain on disk:
-;   the app reads its assets by path;
-; * the desktop-shortcut choice is remembered in `HKCU\Software\Wraex`, because a
-;   silent upgrade has no components page to ask again.
+;     wraex.exe                 the launcher (staged as wraex-launcher.exe)
+;     app-<version>\wraex.exe   the app, beside app-<version>\assets\ and \licences\
+;     wraex.ico                 shortcut and Add/Remove Programs icon
+;     Uninstall.exe
+;
+; At runtime the launcher adds entries this setup never writes, so the uninstaller also
+; sweeps `app-*`: an `app-<version>.partial\` while it unpacks, an `app-<version>.failed`
+; marker when an unpack fails, and older `app-<version>\` directories. It deletes
+; `wraex.exe.old` too, which is the previous launcher image after a self-update.
+;
+; `InstallDirRegKey` below: re-running the setup, or a scripted `/S` run, reinstalls over
+; the previous directory instead of the default, because the installer starts from the
+; `InstallLocation` value of its own Add/Remove Programs entry before the (unshown)
+; directory page. An explicit `/D=<dir>` still wins over the registry. It also keeps a
+; repair run from scattering a second copy next to the launcher's install root.
+;
+; The desktop-shortcut choice is remembered in `HKCU\Software\Wraex`, because a silent
+; run has no components page to ask again; an absent value is a first install.
 
 Unicode true
 ; electron-builder's NSIS target compresses the same way.
@@ -65,6 +75,9 @@ SetCompressor /SOLID lzma
 
 !define APP_NAME "Wraex"
 !define APP_EXE "wraex.exe"
+; The staged launcher. It is installed *as* ${APP_EXE} in $INSTDIR, so every shortcut
+; and update entry point below goes through the launcher.
+!define APP_LAUNCHER "wraex-launcher.exe"
 !define APP_ICON "wraex.ico"
 !define APP_PUBLISHER "Wraex contributors"
 !define REG_UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_NAME}"
@@ -121,16 +134,23 @@ Section "${APP_NAME} (required)" SEC_APP
 
   SetOutPath "$INSTDIR"
   ; A running Wraex keeps its own executable open, which would make the `File` below
-  ; fail with a write error. Retry until it is gone; cancelling here changes nothing,
-  ; because the executable is the first file written.
+  ; fail with a write error. Both copies have the image name ${APP_EXE}: the launcher in
+  ; $INSTDIR, and the app in app-<version>\. Deleting each before writing covers either
+  ; of them still running; retry until they are gone. Cancelling here changes nothing,
+  ; because they are the first files written.
   retry_install_exe:
     ClearErrors
     Delete "$INSTDIR\${APP_EXE}"
+    ; Guarded: a first install has no app-<version>\ directory, and `Delete` on a path
+    ; whose directory is missing can set the error flag that the check below reads.
+    ${If} ${FileExists} "$INSTDIR\app-${VERSION}\${APP_EXE}"
+      Delete "$INSTDIR\app-${VERSION}\${APP_EXE}"
+    ${EndIf}
     ${IfNot} ${Errors}
       Goto install_exe_ready
     ${EndIf}
-    ; `/S` is the self-updater's path; a MessageBox there would wait forever, so fail
-    ; with exit code 2 and let it quit Wraex first and retry.
+    ; A MessageBox would wait forever here, so fail with exit code 2 and let the caller
+    ; quit Wraex first and retry.
     ${If} ${Silent}
       SetErrorLevel 2
       Abort "${APP_EXE} is still running; close ${APP_NAME} and retry."
@@ -142,23 +162,39 @@ Section "${APP_NAME} (required)" SEC_APP
     Abort "The installation was cancelled: ${APP_EXE} is still running."
   install_exe_ready:
 
+  ; 0.1/0.2 installed assets/ and licences/ flat in $INSTDIR. The app reads them from
+  ; app-<version>\ now, so the old copies are only dead weight; drop them without a
+  ; prompt (their flat wraex.exe is overwritten by the launcher below). Below the retry
+  ; label, so a retry after the user quits an old build removes them too.
+  RMDir /r "$INSTDIR\assets"
+  RMDir /r "$INSTDIR\licences"
+
+  ; The app and the data it reads live in the directory the launcher starts and
+  ; replaces, so `wraex_core::assets` still finds assets/ beside the app's own exe.
+  SetOutPath "$INSTDIR\app-${VERSION}"
   File "${STAGE_DIR}\${APP_EXE}"
-  ; A shortcut target and the Add/Remove Programs icon; the executable itself has no
-  ; embedded icon yet (that would be a Windows resource in rust/crates/app's build).
-  File "/oname=${APP_ICON}" "${ICON_FILE}"
-  ; The packaged release as built: assets/ (game data, images, tray icon) next to the
-  ; executable, plus the licence notices.
   File /r "${STAGE_DIR}\assets"
   File /r "${STAGE_DIR}\licences"
 
+  ; The launcher goes in the install root under the app's name: that is what the
+  ; shortcuts, the finish page and the launcher's own update path expect.
+  SetOutPath "$INSTDIR"
+  File "/oname=${APP_EXE}" "${STAGE_DIR}\${APP_LAUNCHER}"
+  ; A shortcut target and the Add/Remove Programs icon; the executable itself has no
+  ; embedded icon yet (that would be a Windows resource in rust/crates/app's build).
+  File "/oname=${APP_ICON}" "${ICON_FILE}"
+
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
+  ; `SetOutPath "$INSTDIR"` above is what gives each shortcut its working directory, and
+  ; the launcher resolves app-<version>\ relative to it. Keep it in effect around every
+  ; CreateShortcut.
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_ICON}" 0
   CreateShortcut "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\${APP_ICON}" 0
 
   ; Add/Remove Programs (Settings > Apps) reads HKCU of the installing user. The
-  ; InstallLocation value is what a silent upgrade's InstallDirRegKey reads back.
+  ; InstallLocation value is what a later setup run's InstallDirRegKey reads back.
   WriteRegStr HKCU "${REG_UNINSTALL}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${REG_UNINSTALL}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${REG_UNINSTALL}" "Publisher" "${APP_PUBLISHER}"
@@ -175,10 +211,13 @@ Section "${APP_NAME} (required)" SEC_APP
 SectionEnd
 
 Section "Desktop shortcut" SEC_DESKTOP
+  ; $OUTDIR is the shortcut's working directory, and the launcher needs $INSTDIR. Set
+  ; it here rather than relying on the app section having ended in $INSTDIR.
+  SetOutPath "$INSTDIR"
   CreateShortcut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_ICON}" 0
 SectionEnd
 
-; Not shown as a component: records the choice above for the next silent upgrade, and
+; Not shown as a component: records the choice above for the next run of this setup, and
 ; removes a shortcut the user just unticked.
 Section "-Desktop shortcut choice"
   SectionGetFlags ${SEC_DESKTOP} $0
@@ -192,17 +231,38 @@ Section "-Desktop shortcut choice"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_APP} "The application, the game data, images and licences it reads, and the uninstaller (required)."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_APP} "The launcher, the application, the game data, images and licences it reads, and the uninstaller (required)."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_DESKTOP} "A ${APP_NAME} shortcut on the desktop."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
   ; The program files go first: a running Wraex locks wraex.exe, and cancelling here
-  ; leaves the installation untouched rather than half removed.
+  ; leaves the installation untouched rather than half removed. Every version the
+  ; launcher can start has the image name ${APP_EXE}, so this walks the launcher in
+  ; $INSTDIR and the copy in each app-* directory. $2 records a lock, because the check
+  ; below clears and re-reads the error flag for every file it tries to delete.
   retry_uninstall_exe:
+    StrCpy $2 0
     ClearErrors
     Delete "$INSTDIR\${APP_EXE}"
-    ${IfNot} ${Errors}
+    ${If} ${Errors}
+      StrCpy $2 1
+    ${EndIf}
+    FindFirst $0 $1 "$INSTDIR\app-*"
+    find_locked_exe:
+      StrCmp $1 "" find_locked_exe_done
+      ${If} ${FileExists} "$INSTDIR\$1\*.*"
+        ClearErrors
+        Delete "$INSTDIR\$1\${APP_EXE}"
+        ${If} ${Errors}
+          StrCpy $2 1
+        ${EndIf}
+      ${EndIf}
+      FindNext $0 $1
+      Goto find_locked_exe
+    find_locked_exe_done:
+    FindClose $0
+    ${If} $2 == 0
       Goto uninstall_exe_ready
     ${EndIf}
     ; `QuietUninstallString` (/S): no MessageBox, so an unattended run cannot hang.
@@ -218,10 +278,35 @@ Section "Uninstall"
     Quit
   uninstall_exe_ready:
 
+  ; Left behind when the launcher updates itself: it replaces wraex.exe and renames the
+  ; previous image aside first.
+  Delete "$INSTDIR\wraex.exe.old"
+  ; The launcher's own files: its log, the lock it holds while updating, and the folder a
+  ; release zip is downloaded into before it is unpacked.
+  Delete "$INSTDIR\launcher.log"
+  Delete "$INSTDIR\launcher.lock"
+  RMDir /r "$INSTDIR\packages"
   Delete "$INSTDIR\${APP_ICON}"
   Delete "$INSTDIR\Uninstall.exe"
   ; Delete only paths staged into this installer. RMDir preserves nonempty directories.
   !include "${REMOVE_FILES}"
+  ; `RMDir /r` takes no wildcards, so also walk what the launcher wrote at runtime: this
+  ; install's app-<version>\, an app-<version>.partial\ from an interrupted unpack, an
+  ; app-<version>.failed marker, and versions left behind by earlier app updates.
+  FindFirst $0 $1 "$INSTDIR\app-*"
+  remove_app_entries:
+    StrCmp $1 "" remove_app_entries_done
+    ; A directory and a marker file share the app-* prefix; $1\*.* matches only the
+    ; former, so markers are deleted and directories removed recursively.
+    ${If} ${FileExists} "$INSTDIR\$1\*.*"
+      RMDir /r "$INSTDIR\$1"
+    ${Else}
+      Delete "$INSTDIR\$1"
+    ${EndIf}
+    FindNext $0 $1
+    Goto remove_app_entries
+  remove_app_entries_done:
+  FindClose $0
   ; Deliberately not $APPDATA: settings, the log and the config imported from
   ; Awakened PoE Trade stay, so uninstalling and reinstalling loses nothing.
   RMDir "$INSTDIR"

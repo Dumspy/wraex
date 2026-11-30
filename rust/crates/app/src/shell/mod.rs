@@ -18,7 +18,8 @@
 //!    like a widget, and on Windows the keyboard hook holds back the keys typed into it until
 //!    the overlay takes the focus, then types them again.
 //! 5. **Update check** ([`updates`]): at launch and every 16 hours, shown on the settings
-//!    window's About page.
+//!    window's About page. The launcher installs a newer release, so an update found under it
+//!    only offers a restart ([`wraex_platform::relaunch`]).
 //! 6. **Actions** ([`dispatch`]): the widgets record what their buttons ask for; the shell
 //!    opens the browser, types a stash search or quits. A widget's own config — the `anchor` a
 //!    drag wrote, the `wmZorder` a press set — is written back in the next poll
@@ -85,8 +86,6 @@ use wraex_core::leagues::{LeagueSource, Leagues};
 use wraex_core::num::{f64_to_f32, f64_to_i32, f64_to_u64, u64_to_f64};
 use wraex_core::trade::api::Clock;
 use wraex_core::updates::UpdateInfo;
-use wraex_core::updates::download::Downloaded;
-use wraex_core::updates::install::Plan;
 use wraex_platform::clipboard::{Clipboard, is_poe_item};
 use wraex_platform::overlay::{Modifiers, OverlayController, OverlayEvent, OverlayHandle, TrackArea};
 use wraex_platform::shortcuts::{
@@ -1548,18 +1547,16 @@ impl Live {
     }
 
     /// One place for a new [`UpdateInfo`]: the shell's copy for the settings window, and the
-    /// tray's "Update ready" entry once a download is verified. Both the worker's
-    /// `App::apply_update` and [`Live::poll`] go through it, so the two cannot drift.
+    /// tray's "Update available" entry while the release can be restarted into. Both the
+    /// worker's `App::apply_update` and [`Live::poll`] go through it, so the two cannot drift.
     fn apply_update(&mut self, info: UpdateInfo) {
-        let ready = match &info {
-            UpdateInfo::UpdateDownloaded { version } => Some(version.clone()),
+        let available = match &info {
+            UpdateInfo::UpdateAvailable { version, no_download_reason: None } => Some(version.clone()),
             _ => None,
         };
-        let failure = match (&mut self.tray, ready) {
-            (Some(tray), Some(version)) => tray.set_update_ready(Some(version)).err(),
-            _ => None,
-        };
-        if let Some(error) = failure {
+        if let Some(tray) = &mut self.tray
+            && let Err(error) = tray.set_update_available(available)
+        {
             self.warn(format!("rebuilding the tray menu failed: {error}"));
         }
         self.update = info;
@@ -1587,7 +1584,7 @@ impl Live {
                 }
             }
             dispatch::Request::Quit => self.quit(),
-            dispatch::Request::InstallUpdate => self.install_update(),
+            dispatch::Request::RestartToUpdate => self.restart_to_update(),
             dispatch::Request::Settings => app.open_settings(self),
             dispatch::Request::StashSearch(text) => self.stash_search(&text),
             dispatch::Request::PriceCheck(text) => app.open_price_check(self, &text),
@@ -1599,39 +1596,26 @@ impl Live {
         }
     }
 
-    /// `autoUpdater.quitAndInstall(false)`: the verified setup replaces the app and the app
-    /// comes back. Without a download or an install directory there is nothing to install; a
-    /// helper that will not start leaves the app running rather than quitting into a broken
-    /// update.
-    fn install_update(&mut self) {
-        let Some(downloaded) = self.updates.ready() else {
-            return self.warn("no update has been downloaded yet");
+    /// "Restart to update": start the launcher again with `--wait-pid` for this process and
+    /// the app's own arguments, then quit. The launcher downloads and installs the newer
+    /// release and starts the newest good `app-<version>` once this one has exited.
+    ///
+    /// Without a launcher there is nowhere to restart through; a launcher that will not start
+    /// leaves the app running rather than quitting into nothing.
+    fn restart_to_update(&mut self) {
+        let Some(root) = install_root() else {
+            return self.warn("this copy does not run under the launcher: download the update instead");
         };
-        let Some(install_dir) = install_dir() else {
-            return self.warn("this copy does not run from an install directory: download the update instead");
-        };
-        let plan = install_plan(&downloaded, install_dir, true);
-        match wraex_platform::updater::start_helper(&plan) {
-            Ok(()) => {
-                self.updates.take_ready();
-                self.handle.quit();
-            }
-            Err(error) => self.warn(format!("starting the updater failed: {error}")),
+        let forwarded: Vec<String> = std::env::args().skip(1).collect();
+        match wraex_platform::relaunch::restart(&root, std::process::id(), &forwarded) {
+            Ok(()) => self.handle.quit(),
+            Err(error) => self.warn(format!("restarting through the launcher failed: {error}")),
         }
     }
 
-    /// `app.quit()`, with electron-updater's `autoInstallOnAppQuit`: a verified download is
-    /// installed on the way out, without a relaunch. A failure only warns; the quit happens.
-    fn quit(&mut self) {
-        if let (Some(downloaded), Some(install_dir)) = (self.updates.ready(), install_dir()) {
-            let plan = install_plan(&downloaded, install_dir, false);
-            match wraex_platform::updater::start_helper(&plan) {
-                Ok(()) => {
-                    self.updates.take_ready();
-                }
-                Err(error) => self.warn(format!("quitting without the update: {error}")),
-            }
-        }
+    /// `app.quit()`: a plain quit. An update is installed by the launcher on the next start,
+    /// never on the way out (Dumspy/wraex#110).
+    fn quit(&self) {
         self.handle.quit();
     }
 
@@ -1883,25 +1867,25 @@ impl Live {
     }
 
     /// The About page's buttons: "Check now" wakes the worker (its answer lands through
-    /// [`Live::poll`]'s update branch), and "Install now" is the tray's request, run the same
-    /// way. The sidebar's "Quit" goes the tray's way, so a downloaded update installs on exit.
+    /// [`Live::poll`]'s update branch), and "Restart to update" is the tray's request, run the
+    /// same way. The sidebar's "Quit" goes the tray's way, a plain quit.
     fn poll_settings_requests(&mut self, app: &mut App) -> bool {
-        let (install_requested, quit_requested) = match &mut app.settings {
+        let (restart_requested, quit_requested) = match &mut app.settings {
             Some(settings) => {
                 let requests = std::mem::take(&mut settings.requests);
                 if requests.check {
                     self.updates.check_now();
                 }
-                (requests.install, requests.quit)
+                (requests.restart, requests.quit)
             }
             None => (false, false),
         };
-        if install_requested {
-            self.apply(app, dispatch::Request::InstallUpdate);
+        if restart_requested {
+            self.apply(app, dispatch::Request::RestartToUpdate);
         } else if quit_requested {
             self.apply(app, dispatch::Request::Quit);
         }
-        install_requested || quit_requested
+        restart_requested || quit_requested
     }
 
     /// The PoE1 prices wherever they currently live: the shell keeps the startup fetch warm
@@ -2942,23 +2926,12 @@ pub(crate) fn window_size(game: GameId, shown: &Shown) -> Option<(f32, f32)> {
     }
 }
 
-/// The plan the helper runs: the verified download, where the app is installed, and whether
-/// the app should come back afterwards. Pure, so the hand-off can be tested without spawning.
-pub(crate) fn install_plan(downloaded: &Downloaded, install_dir: PathBuf, relaunch: bool) -> Plan {
-    Plan {
-        setup: downloaded.path.clone(),
-        install_dir,
-        version: downloaded.version.clone(),
-        sha256: downloaded.sha256.clone(),
-        relaunch,
-    }
-}
-
-/// The directory the running app was installed into, if it is an NSIS install: the portable
-/// zip has no `Uninstall.exe`, so it only reports updates.
-fn install_dir() -> Option<PathBuf> {
+/// The install root when the app runs under the launcher: `<root>\wraex.exe` beside the
+/// running `app-<version>` folder. `None` for a portable copy or a dev build, which have no
+/// launcher to restart through.
+pub(crate) fn install_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    wraex_platform::updater::installed_dir(&exe)
+    wraex_core::updates::layout::root_of_app_exe(&exe, wraex_platform::relaunch::LAUNCHER_EXE)
 }
 
 /// Opens `target` with the OS: Electron's `shell.openExternal`/`openPath`.
@@ -3321,11 +3294,11 @@ fn spawn_startup_work(handle: AppHandle<App>, game: GameId, configured: Option<S
 }
 
 /// The update worker: one check at launch, then one per [`updates::CHECK_INTERVAL_MS`] or when
-/// the About page asks. An installed Windows build downloads the setup as it checks; a
-/// portable copy (or a macOS one) only reports it.
+/// the About page asks. The app only checks; the launcher downloads and installs a newer
+/// release when the app restarts (Dumspy/wraex#110). What the check may offer depends on
+/// whether the app runs under that launcher.
 fn spawn_update_check(handle: &AppHandle<App>) {
-    let installed = cfg!(windows)
-        && std::env::current_exe().ok().and_then(|exe| wraex_platform::updater::installed_dir(&exe)).is_some();
+    let installed = install_root().is_some();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let no_download = wraex_core::updates::no_download_reason(&arguments, installed);
     let notify = handle.clone();
@@ -3335,7 +3308,6 @@ fn spawn_update_check(handle: &AppHandle<App>) {
             notify.update(move |app, _tx| app.apply_update(info));
         },
         no_download,
-        wraex_platform::updater::updates_dir(),
     );
     handle.update(move |app, _tx| {
         if let Some(live) = app.shell_mut() {
