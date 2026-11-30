@@ -7,8 +7,9 @@
 //! stash searches live in their own modules:
 //!
 //! - [`menu`]: the quick bar — the redesign's command palette. Whatever is typed is tried as
-//!   maths first (`1d to c`), then searched: the `Settings` command, the config's widgets with
-//!   their `Shown`/`Hidden` state, the add rows and the recent expressions.
+//!   maths first (`1d to c`), then searched: the saved stash-search snippets and the `save`
+//!   command, the `Settings` command, the config's widgets with their `Shown`/`Hidden` state,
+//!   the add rows and the recent expressions.
 //! - [`stopwatch`]: `stopwatch/WidgetTimer.vue` — a timer with play/pause/reset and a `paused`
 //!   badge.
 //! - [`image_strip`]: `WidgetImageStrip.vue` — a titled strip of pictures ("cheat sheets").
