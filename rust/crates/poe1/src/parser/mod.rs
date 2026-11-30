@@ -248,6 +248,24 @@ fn find_in_database(item: &mut Item, d: &Data) -> R<()> {
     Ok(())
 }
 
+/// `makeIdentifiedUnique`: the unidentified item as the unique the resolver picked.
+///
+/// `ParsedItem.ts` keeps the item's other fields, so `isUnidentified` and `rawText` stay the
+/// unidentified text's; only `info` moves to the unique and the old `info` becomes
+/// `uniqueBase`, which [`crate::filters::create_item_filters`] searches the base type by.
+pub fn make_identified_unique(unique_info: BaseType, unidentified: &Item, d: &Data) -> Item {
+    let mut item = unidentified.clone();
+    item.unique_base = item.info.take();
+    item.info = Some(unique_info);
+    // `v(calcDisenchantDust)`; it never fails, and the item already has its info.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "`calc_disenchant_dust` never returns `Err`; `PARSERS` only takes it as a fallible parser"
+    )]
+    let _ = calc_disenchant_dust(&mut item, d);
+    item
+}
+
 #[expect(clippy::unnecessary_wraps, reason = "`PARSERS` stores it as a fallible `VirtualParser`")]
 fn parse_map_tier(item: &mut Item, d: &Data) -> R<()> {
     let text = item.base_type_or_name().to_owned();
@@ -1300,4 +1318,36 @@ fn calc_disenchant_dust(item: &mut Item, _: &Data) -> R<()> {
     let total_multi = 5.0 * (term1 + term2 + term3 + term4) * factors_multi;
     item.dust_equivalent = Some((value * total_multi).floor());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `makeIdentifiedUnique` (the unidentified resolver's pick) over a real unid unique: the
+    /// item keeps the clipboard's text and `isUnidentified`, and gains the uniques' base.
+    #[test]
+    fn identifies_a_unique_over_its_base() {
+        let d = crate::data::tests::en();
+        let text = include_str!("../../testdata/unidentified/ruby-ring.txt");
+        let unidentified = parse_clipboard(d, text).unwrap();
+        assert_eq!(unidentified.rarity, Some(Rarity::Unique));
+        assert!(unidentified.is_unidentified);
+        assert!(unidentified.info().unique.is_none());
+        assert_eq!(unidentified.info().ref_name, "Ruby Ring");
+        assert!(unidentified.unique_base.is_none());
+
+        let variants = d.unique_variants("Ruby Ring");
+        let emberwake = variants.iter().find(|variant| variant.ref_name == "Emberwake").unwrap();
+
+        let identified = make_identified_unique(emberwake.clone(), &unidentified, d);
+        assert_eq!(identified.info().ref_name, "Emberwake");
+        assert_eq!(identified.unique_base.as_ref().unwrap().ref_name, "Ruby Ring");
+        // `calcDisenchantDust`: the unique's value at ilvl 69 (the item had none as a base).
+        assert_eq!(unidentified.dust_equivalent, None);
+        assert_eq!(identified.dust_equivalent, Some(3956.0));
+        assert_eq!(identified.raw_text, unidentified.raw_text);
+        assert_eq!(identified.name, unidentified.name);
+        assert!(identified.is_unidentified);
+    }
 }

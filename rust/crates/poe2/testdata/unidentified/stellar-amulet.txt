@@ -1,0 +1,9 @@
+Item Class: Amulets
+Rarity: Unique
+Stellar Amulet
+--------
+Requires: Level 25
+--------
+Item Level: 70
+--------
+Unidentified

@@ -59,12 +59,7 @@ fn header<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
         return error_header(check, project);
     };
     let info = item.info();
-    // The clipboard's name, then its base type, then the database entry's name: a virtual
-    // item (the item search's pick) carries only the last one.
-    let title = [item.name.as_str(), item.base_type_or_name(), info.name.as_str()]
-        .into_iter()
-        .find(|name| !name.is_empty())
-        .unwrap_or(NO_LABEL);
+    let title = display_name(item);
     let color = title_color(item);
     let name = text(title)
         .key("filter-name-text")
@@ -298,6 +293,11 @@ fn body<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
         return error_body(check);
     }
     let mut body = col().key("price-check-body").w_full().grow(1.0).min_h(0.0);
+    // `CheckedItem.vue`'s root has `v-if="show"`, so while the unidentified resolver is up the
+    // estimate band, the filters, the search row and the values are all gone.
+    if check.needs_identification() {
+        return body.child(identification(check, project));
+    }
     if let Some(estimate) = estimate::<S>(check) {
         body = body.child(estimate);
     }
@@ -318,6 +318,39 @@ fn body<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
         checked = checked.child(dust);
     }
     body.child(checked)
+}
+
+/// The item's name as the window shows it. An unidentified unique the resolver identified
+/// (`makeIdentifiedUnique`) still has the base type's name plate, so the picked unique's database
+/// name is the one to show (`FilterName.vue`'s `activeSearch.name`). Otherwise the clipboard's
+/// name, then its base type, then the database entry's name: a virtual item (the item search's
+/// pick) carries only the last one.
+fn display_name(item: &Item) -> &str {
+    let info = item.info();
+    if item.is_unidentified && item.unique_base.is_some() {
+        return info.name.as_str();
+    }
+    [item.name.as_str(), item.base_type_or_name(), info.name.as_str()]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .unwrap_or(NO_LABEL)
+}
+
+/// `UnidentifiedResolver.vue`: the `item.identification` note over the uniques the base type
+/// can be. A press is `PriceCheckWindow.vue`'s `handleIdentification`: the item becomes that
+/// unique and the normal check runs on it.
+fn identification<S: 'static>(check: &PriceCheck, project: Project<S>) -> El {
+    let Some(item) = check.item() else { return el().key("unique-picker") };
+    let base = item.info().name.as_str();
+    let note = i18n::fmt("item.identification", &[base]);
+    let candidates: Vec<ui::UniqueCandidate> = check
+        .identify_candidates()
+        .into_iter()
+        .map(|unique| ui::UniqueCandidate::new(unique.name, unique.icon))
+        .collect();
+    ui::unique_picker(base, &note, &candidates, GameId::Poe1, move |s: &mut S, index| {
+        project(s).identify_index(index);
+    })
 }
 
 /// The unknown-item card's body: the help line and the raw text in the design's mono block.
@@ -372,7 +405,7 @@ fn estimate<S: 'static>(check: &PriceCheck) -> Option<El> {
                 .color(ds::fg_secondary()),
         )
     } else {
-        per.child(text(item.name.clone()).key("trend-per-name").font(ds::type_::BODY).color(ds::fg_secondary()))
+        per.child(text(display_name(item)).key("trend-per-name").font(ds::type_::BODY).color(ds::fg_secondary()))
     };
 
     let mut band = row()

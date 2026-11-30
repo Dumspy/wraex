@@ -1,0 +1,20 @@
+Item Class: Shields
+Rarity: Unique
+Champion Kite Shield
+--------
+Chance to Block: 26%
+Armour: 425
+Energy Shield: 85
+--------
+Requirements:
+Level: 62
+Str: 85
+Int: 85
+--------
+Sockets: B-B
+--------
+Item Level: 85
+--------
++5% to maximum Cold Resistance (implicit)
+--------
+Unidentified

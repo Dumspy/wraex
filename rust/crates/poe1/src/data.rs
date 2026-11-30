@@ -469,6 +469,30 @@ impl Data {
         self.items.find_lines(includes, and_includes).map(parse)
     }
 
+    /// `UnidentifiedResolver.vue`'s `identifiedVariants`: the uniques whose `unique.base` is
+    /// `base_ref`, deduped by `refName`, in iteration order.
+    ///
+    /// The reference searches the raw lines for `JSON.stringify(baseRefName)` (the quoted
+    /// name), which is what [`Data::items_iter`] takes.
+    pub fn unique_variants(&self, base_ref: &str) -> Vec<BaseType> {
+        let includes = wraex_core::js::json_string(base_ref);
+        let mut found: Vec<BaseType> = Vec::new();
+        for variant in self.items_iter(&includes, &[]) {
+            // `match.namespace === 'UNIQUE' && match.unique!.base === baseType`
+            if variant.namespace != Namespace::Unique
+                || variant.unique.as_ref().is_none_or(|unique| unique.base != base_ref)
+            {
+                continue;
+            }
+            // The reference ignores variants for now (`!possible.some(u => u.refName === match.refName)`).
+            if found.iter().any(|possible| possible.ref_name == variant.ref_name) {
+                continue;
+            }
+            found.push(variant);
+        }
+        found
+    }
+
     /// `ALTQ_GEM_NAMES`
     pub fn altq_gem_names(&self) -> &[String] {
         &self.altq_gem_names
@@ -592,6 +616,22 @@ pub(crate) mod tests {
         assert!(data.replica_unique_names().iter().all(|n| n.starts_with("Replica ")));
         let gems: Vec<_> = data.items_iter(r#""namespace":"GEM""#, &["Empower"]).collect();
         assert!(gems.iter().any(|g| g.ref_name == "Empower Support"));
+    }
+
+    #[test]
+    fn finds_the_uniques_of_a_base() {
+        let data = en();
+        // `ITEMS_ITERATOR(JSON.stringify('Ruby Ring'))`, filtered to `namespace === 'UNIQUE'`
+        // and deduped by `refName`, in the file's order.
+        let rings = data.unique_variants("Ruby Ring");
+        assert_eq!(rings.len(), 10, "{:?}", rings.iter().map(|ring| &ring.ref_name).collect::<Vec<_>>());
+        assert!(rings.iter().all(|ring| ring.namespace == Namespace::Unique));
+        assert!(rings.iter().all(|ring| ring.unique.as_ref().is_some_and(|unique| unique.base == "Ruby Ring")));
+        assert_eq!(rings[0].ref_name, "Ahkeli's Meadow");
+        // A base type can have exactly one unique, or none.
+        let shields: Vec<_> = data.unique_variants("Champion Kite Shield");
+        assert_eq!(shields.iter().map(|shield| shield.ref_name.as_str()).collect::<Vec<_>>(), ["Aegis Aurora"]);
+        assert_eq!(data.unique_variants("Aberrant Fossil"), Vec::<BaseType>::new());
     }
 
     #[test]
