@@ -363,6 +363,155 @@ fn the_empty_menu_lists_the_recent_expressions() {
     assert_eq!(text_of(&runtime, "widget-menu-result").as_deref(), Some("6"), "the restored expression evaluates");
 }
 
+/// The saved snippets of the stash-search widgets: typing an entry's name lists it under
+/// `Snippets`, and Enter types its text into the stash search.
+#[test]
+fn the_menu_lists_a_saved_snippet_and_types_its_text() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.paste("reflect");
+    runtime.frame(1.0 / 60.0);
+
+    assert!(runtime.find("widget-menu-snippets-header").is_some(), "the Snippets heading");
+    // Map rolling (widget 4) holds `Reflect` as its second entry (index 1).
+    assert_eq!(text_of(&runtime, "widget-menu-snippet-4-1-title").as_deref(), Some("Reflect"));
+    assert_eq!(text_of(&runtime, "widget-menu-snippet-4-1-list").as_deref(), Some("Map rolling"));
+    assert!(runtime.find("widget-menu-snippet-4-1-text").is_none(), "an unnamed entry's title is its text");
+    assert!(runtime.find("widget-menu-entry-4").is_none(), "`reflect` matches no widget name");
+    assert_eq!(text_of(&runtime, "widget-menu-hint-toggle-label").as_deref(), Some("Search"));
+
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(actions(&mut runtime), vec![Action::StashSearch("Reflect".to_owned())]);
+    assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some(""), "the box is cleared");
+}
+
+/// A snippet's list title matches too: `rolling` lists all four of "Map rolling"'s searches.
+#[test]
+fn a_snippet_matches_its_list_title() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.paste("rolling");
+    runtime.frame(1.0 / 60.0);
+
+    for index in 0..4 {
+        assert!(runtime.find(&format!("widget-menu-snippet-4-{index}")).is_some(), "Map rolling entry {index}");
+    }
+    assert!(runtime.find("widget-menu-snippet-4-0-title").is_some());
+    assert_eq!(
+        text_of(&runtime, "widget-menu-snippet-4-0-title").as_deref(),
+        Some("\"Pack Size: +3\""),
+        "an unnamed entry shows its text"
+    );
+    assert!(runtime.find("widget-menu-snippet-5-0").is_none(), "Dump sorting has another title");
+}
+
+/// A text that evaluates as maths takes the card over: its snippets are not rows to copy from.
+#[test]
+fn a_maths_text_shows_no_snippet_rows() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    // `3` is a substring of Map rolling's `"Pack Size: +3"`, but the result wins.
+    runtime.paste("3");
+    runtime.frame(1.0 / 60.0);
+    assert!(runtime.find("widget-menu-result").is_some(), "the maths result");
+    assert!(!finds_prefix(&runtime, "widget-menu-snippet-"), "no snippet rows");
+    assert!(runtime.find("widget-menu-snippets-header").is_none());
+}
+
+/// `save <name> <text>` stores the text in a hidden stash-search widget called `Snippets`; saving
+/// the name again replaces its text, and the saved name then finds the snippet in the palette.
+#[test]
+fn the_menu_saves_a_snippet_and_replaces_it() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.paste("save maps-good \"!ur|ky\" ");
+    runtime.frame(1.0 / 60.0);
+
+    assert_eq!(text_of(&runtime, "widget-menu-save-title").as_deref(), Some("Save snippet \"maps-good\""));
+    assert_eq!(text_of(&runtime, "widget-menu-save-text").as_deref(), Some("\"!ur|ky\""));
+    assert_eq!(text_of(&runtime, "widget-menu-hint-toggle-label").as_deref(), Some("Save"));
+    assert!(runtime.find("widget-menu-entry-4").is_none(), "`save …` hides the other rows");
+
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some(""), "the box is cleared");
+    let snippets = snippets_widget(&runtime);
+    assert_eq!(snippets.wm_id, 10, "a new widget, created on first save");
+    assert_eq!(snippets.wm_wants, Wants::Hide, "created hidden, so no card pops up");
+    assert_eq!(snippets.wm_title, "Snippets");
+    let entries = widgets::stash_search::entries(&snippets);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        (entries[0].id, entries[0].name.as_str(), entries[0].text.as_str(), entries[0].hotkey.clone()),
+        (1.0, "maps-good", "\"!ur|ky\"", None)
+    );
+    assert_eq!(
+        snippets.config["entries"][0],
+        serde_json::json!({ "id": 1.0, "name": "maps-good", "text": "\"!ur|ky\"", "hotkey": null }),
+        "the shape `Entry::from_config` reads"
+    );
+    assert!(overlay(&runtime).config_dirty(), "the shell saves the new snippet");
+
+    // Saving the same name again replaces its text instead of adding a second entry.
+    let _created = actions(&mut runtime);
+    runtime.paste("save maps-good \"!ur|ky|no\"");
+    runtime.frame(1.0 / 60.0);
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    let snippets = snippets_widget(&runtime);
+    let entries = widgets::stash_search::entries(&snippets);
+    assert_eq!(entries.len(), 1, "one entry, its text replaced");
+    assert_eq!((entries[0].id, entries[0].text.as_str()), (1.0, "\"!ur|ky|no\""));
+
+    // The saved name finds it, and Enter types the new text into the stash search.
+    let _created = actions(&mut runtime);
+    runtime.paste("maps-good");
+    runtime.frame(1.0 / 60.0);
+    assert!(runtime.find("widget-menu-snippet-10-0").is_some());
+    assert_eq!(text_of(&runtime, "widget-menu-snippet-10-0-title").as_deref(), Some("maps-good"));
+    assert_eq!(text_of(&runtime, "widget-menu-snippet-10-0-text").as_deref(), Some("\"!ur|ky|no\""));
+    assert_eq!(text_of(&runtime, "widget-menu-snippet-10-0-list").as_deref(), Some("\u{b7} Snippets"));
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(actions(&mut runtime), vec![Action::StashSearch("\"!ur|ky|no\"".to_owned())]);
+    assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some(""));
+}
+
+/// `save <name>` without a text is only a hint: one muted row that Enter does nothing with.
+#[test]
+fn a_save_without_a_text_only_shows_a_hint() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.paste("save maps-good");
+    runtime.frame(1.0 / 60.0);
+
+    assert!(runtime.find("widget-menu-save-hint").is_some());
+    assert_eq!(text_of(&runtime, "widget-menu-save-hint-text").as_deref(), Some("save <name> <search text>"));
+    assert!(runtime.find("widget-menu-save").is_none(), "nothing to save");
+    assert!(runtime.find("widget-menu-entry-4").is_none(), "and no other rows");
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert!(actions(&mut runtime).is_empty(), "Enter on the hint does nothing");
+    assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some("save maps-good"));
+}
+
+/// The `Snippets` stash-search widget, once a save created it.
+fn snippets_widget(runtime: &Runtime<App>) -> widgets::Widget {
+    overlay(runtime)
+        .widgets
+        .iter()
+        .find(|widget| widget.wm_type == widgets::stash_search::WM_TYPE && widget.wm_title == "Snippets")
+        .cloned()
+        .expect("the Snippets widget")
+}
+
+/// Whether any element is keyed with `prefix` (the per-entry rows carry the widget and the
+/// entry's index after theirs).
+fn finds_prefix(runtime: &Runtime<App>, prefix: &str) -> bool {
+    runtime.elements().iter().any(|element| element.key.as_deref().is_some_and(|key| key.starts_with(prefix)))
+}
+
 /// `WidgetTimer.vue`: start, tick, pause, reset, on the runtime's clock, and the `paused` badge
 /// and `invisible-on-blur` flag that go with each.
 #[test]

@@ -919,6 +919,9 @@ pub const SCENES: &[Scene] = &[
     ("widget-menu-settings", |app| app.show_quick_bar(GameId::Poe1, "sett")),
     ("widget-menu-recent", |app| app.show_quick_bar(GameId::Poe1, "")),
     ("poe2-widget-menu-math", |app| app.show_quick_bar(GameId::Poe2, "2div to ex")),
+    // Saved stash searches as snippets (issue #9): found by name or list, and `save` from the bar.
+    ("widget-menu-snippets", |app| app.show_quick_bar(GameId::Poe1, "map")),
+    ("widget-menu-save", |app| app.show_quick_bar(GameId::Poe1, "save maps-good \"!ur|ky\"")),
     ("poe2-widget-stopwatch", |app| app.show_widget(GameId::Poe2, widgets::Kind::Stopwatch)),
     ("poe2-widget-image-strip", |app| app.show_widget(GameId::Poe2, widgets::Kind::ImageStrip)),
     ("poe2-widget-delve-grid", |app| app.show_widget(GameId::Poe2, widgets::Kind::DelveGrid)),
