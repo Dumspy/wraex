@@ -503,20 +503,22 @@ fn cancel_returns_to_the_price_check() {
     assert!(runtime.find("settings-window").is_none());
 }
 
-/// Save on the footer writes the working copy through the scene's temp store, and the file
-/// `config::load` reads back holds the change.
+/// Save on the footer writes the working copy through the window's store, and the file
+/// `config::load` reads back holds the change. The store is a per-test temp path, since scenes
+/// share `temp_store`.
 #[test]
 fn save_through_the_window_writes_the_working_copy() {
     let mut runtime = scene(GameId::Poe1, Page::General);
+    let dir = std::env::temp_dir().join(format!("wraex-settings-save-window-{}", std::process::id()));
+    let store = ConfigStore::new(dir.join("config.json"));
+    runtime.state.settings.as_mut().unwrap().store = store.clone();
     click(&mut runtime, "general-restore-clipboard");
     click(&mut runtime, "settings-save");
     assert!(!runtime.state.settings.as_ref().unwrap().open, "Save hides the window");
-    let store = temp_store(GameId::Poe1);
-    let written = std::fs::read_to_string(store.path()).expect("the scene's temp store holds the save");
+    let written = std::fs::read_to_string(store.path()).expect("the window's store holds the save");
     let loaded = load(GameId::Poe1, Some(&written));
     assert_eq!(loaded.config["restoreClipboard"], serde_json::json!(true));
-    // Best effort: other scene tests share this temp path and may have removed it already.
-    drop(std::fs::remove_file(store.path()));
+    std::fs::remove_dir_all(&dir).expect("the per-test temp dir is removable");
 }
 
 /// The sidebar: the design's nav groups, with a divider between them and the muted heading
