@@ -13,8 +13,8 @@ use wraex_poe1::trade::Api;
 use crate::poe1::i18n;
 use crate::poe1::price_check::PriceCheck;
 use crate::poe1::price_check::view::Project;
-use crate::theme::{self, ds, text as type_};
-use crate::ui::{self, icon};
+use crate::theme::ds;
+use crate::ui::icon;
 
 /// The listed-time radios (`OnlineFilterCore.vue`), in template order.
 const LISTED: [(&str, &str); 7] = [
@@ -83,8 +83,8 @@ pub fn panel<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> E
     let Some(filters) = check.item_filters() else { return el() };
     let trade = &filters.trade;
     let offline = trade.offline;
-    let mut left = col().key("online-filter-left").gap(theme::rem(0.25));
-    left = left.child(row().key("online-filter-offline-row").mb(theme::rem(0.25)).child(ui::toggle::toggle(
+    let mut left = col().key("online-filter-left").gap(4.0);
+    left = left.child(row().key("online-filter-offline-row").mb(4.0).child(toggle(
         "online-filter-offline",
         &i18n::t("online_filter.offline_toggle"),
         offline,
@@ -99,22 +99,20 @@ pub fn panel<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> E
                 }));
         }
     }
-    let mut right = col().key("online-filter-right").gap(theme::rem(0.25));
-    let toggle = if api == Api::Bulk {
+    let mut right = col().key("online-filter-right").gap(4.0);
+    let which = if api == Api::Bulk {
         ("online-filter-in-league", "online_filter.in_league_toggle", trade.online_in_league)
     } else {
         ("online-filter-merchant", "online_filter.merchant_toggle", trade.merchant_only)
     };
-    right = right.child(
-        row().key("online-filter-toggle-row").mb(theme::rem(0.25)).opacity(if offline { 0.0 } else { 1.0 }).child(
-            ui::toggle::toggle(toggle.0, &i18n::t(toggle.1), toggle.2, move |s: &mut S| match api {
-                Api::Bulk => project(s).toggle_online_in_league(),
-                Api::Trade => project(s).toggle_merchant_only(),
-            }),
-        ),
-    );
+    right = right.child(row().key("online-filter-toggle-row").mb(4.0).opacity(if offline { 0.0 } else { 1.0 }).child(
+        toggle(which.0, &i18n::t(which.1), which.2, move |s: &mut S| match api {
+            Api::Bulk => project(s).toggle_online_in_league(),
+            Api::Trade => project(s).toggle_merchant_only(),
+        }),
+    ));
     if api == Api::Trade {
-        right = right.child(el().h(theme::rem(0.75)));
+        right = right.child(el().h(10.0));
         for (value, key) in CURRENCY {
             let checked = trade.currency.as_deref().unwrap_or("") == value;
             right = right.child(radio(
@@ -125,22 +123,17 @@ pub fn panel<S: 'static>(check: &PriceCheck, api: Api, project: Project<S>) -> E
             ));
         }
     }
-    let panel = row().gap(theme::rem(2.0)).child(left).child(right);
-    // tippy's light theme: a white frame around the content, four points of padding.
+    let panel = row().gap(24.0).child(left).child(right);
+    // tippy's light theme is a white frame; the redesign draws it on the card's surface.
     row()
         .key("online-filter-panel")
-        .padding(theme::rem(0.25))
-        .radius(theme::ROUNDED)
-        .fill(Color::WHITE)
-        .child(
-            row()
-                .key("online-filter-content")
-                .px(theme::rem(0.5))
-                .py(theme::rem(0.5))
-                .fill(theme::gray(800))
-                .color(theme::gray(400))
-                .child(panel),
-        )
+        .padding(6.0)
+        .radius(ds::RADIUS_CONTROL)
+        .fill(ds::surface())
+        .border(1.0, ds::border())
+        .border_layout()
+        .shadow(8.0, 24.0, ds::card_shadow())
+        .child(row().key("online-filter-content").px(8.0).py(6.0).child(panel))
         .anchored("online-filter", Side::Bottom, Align::Start, 0.0)
 }
 
@@ -149,12 +142,39 @@ fn radio<S: 'static>(key: String, label: &str, checked: bool, on_press: impl Fn(
     let label_key = format!("{key}-label");
     row()
         .key(key)
-        .gap(theme::rem(0.25))
+        .gap(6.0)
         .items_center()
         .focusable(true)
         .role("radio")
         .label(label.to_owned())
         .on_press(on_press)
-        .child(icon::radio(theme::rem(0.875), checked, theme::gray(400)))
-        .child(text(label.to_owned()).key(label_key).font(type_::SM).color(theme::gray(400)))
+        .child(icon::radio(12.0, checked, if checked { ds::fg() } else { ds::fg_muted() }))
+        .child(text(label.to_owned()).key(label_key).font(ds::type_::BODY).color(if checked {
+            ds::fg()
+        } else {
+            ds::fg_secondary()
+        }))
+}
+
+/// `UiToggle.vue`: the redesign's gold switch and its label, pressable as one row.
+fn toggle<S: 'static>(key: &str, label: &str, on: bool, on_press: impl Fn(&mut S) + 'static) -> El {
+    row()
+        .key(key)
+        .h(22.0)
+        .gap(6.0)
+        .items_center()
+        .focusable(true)
+        .role("button")
+        .label(label.to_owned())
+        .on_press(on_press)
+        .child(
+            row()
+                .size(32.0, 18.0)
+                .radius(9.0)
+                .fill(if on { ds::gold() } else { Color::WHITE.alpha(0.1) })
+                .items_center()
+                .pl(if on { 16.0 } else { 2.0 })
+                .child(el().size(14.0, 14.0).radius(7.0).fill(Color::WHITE)),
+        )
+        .child(text(label.to_owned()).key(format!("{key}-label")).font(ds::type_::BODY).color(ds::fg_secondary()))
 }

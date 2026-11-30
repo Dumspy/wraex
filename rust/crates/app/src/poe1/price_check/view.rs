@@ -252,7 +252,7 @@ fn exchange_popover(check: &PriceCheck) -> El {
     let mut content = col().key("exchange-popover-content");
     content = content.child(
         ui::QuickPrice::new("exchange", Some(CurrencyValue { min: rate, max: rate, currency: "chaos" }))
-            .color(theme::gray(900))
+            .color(ds::fg())
             // `PriceCheckWindow.vue`'s `<item-quick-price item-img="/images/divine.png">`.
             .item_img(Picture::local("divine.png"))
             .build(),
@@ -266,23 +266,23 @@ fn exchange_popover(check: &PriceCheck) -> El {
         )]
         let chaos = (rate * divine + 0.5).floor();
         content = content.child(
-            row().key(format!("exchange-row-{tenth}")).pl(theme::rem(0.25)).child(
+            row().key(format!("exchange-row-{tenth}")).px(6.0).child(
                 text(format!("{} div \u{21d2} {} c", number_to_string(divine), number_to_string(chaos)))
                     .key(format!("exchange-{tenth}"))
-                    .font(theme::text::BASE)
-                    .color(theme::gray(900)),
+                    .font(ds::type_::BODY)
+                    .color(ds::fg()),
             ),
         );
     }
-    // tippy's light theme: a white frame with four points of padding.
+    // tippy's light theme is a white frame; the redesign draws it on the card's surface.
     row()
         .key("exchange-popover")
         .padding(4.0)
         .radius(ds::RADIUS_CONTROL)
-        .fill(Color::WHITE)
+        .fill(ds::surface())
         .border(1.0, ds::border())
         .border_layout()
-        .shadow(8.0, 24.0, theme::ds::card_shadow())
+        .shadow(8.0, 24.0, ds::card_shadow())
         .child(content)
         .anchored("titlebar-exchange", Side::Bottom, Align::Start, 4.0)
 }
