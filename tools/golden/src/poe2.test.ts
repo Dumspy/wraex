@@ -25,6 +25,10 @@ import * as itemCheck from '@/web/item-check/hotkeyable-actions'
 // WidgetItemSearch.vue's private matchers, served by vitest.config.ts.
 import { findItems, fuzzyFindHeistGem } from 'virtual:golden-item-search-poe2'
 
+// EE2's recorded trade-site fetch answer, vendored for the Rust tests too
+// (see rust/crates/poe2/testdata/ee2-specs/README.md).
+const EE2_SPECS = path.resolve(import.meta.dirname, '../../../rust/crates/poe2/testdata/ee2-specs')
+
 // bulk-api.ts search: the first exchange request a check sends.
 function optimisticHave (refName: string): string[] {
   if (refName === 'Exalted Orb') return ['divine', 'chaos']
@@ -203,7 +207,7 @@ describe('poe2 listings', () => {
   })
 
   it('records display items', () => {
-    const file = path.join(process.env.GOLDEN_REF!, 'specs/docs/fetchResponses.json')
+    const file = path.join(EE2_SPECS, 'docs/fetchResponses.json')
     const data = JSON.parse(fs.readFileSync(file, 'utf8')) as { result: Array<{ id: string }> }
     const items = data.result.map(result => {
       try {

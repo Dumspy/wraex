@@ -2,7 +2,7 @@
 //!
 //! Everything the references serve from `renderer/public/` is read at runtime. A release
 //! build ships those files beside the executable, so the binary works wherever it is
-//! unpacked; `cargo run` and the tests keep reading the reference checkouts.
+//! unpacked; `cargo run` and the tests read the repo's vendored `assets/<game>` copy.
 //!
 //! The root is resolved once, in this order:
 //!
@@ -13,20 +13,21 @@
 //!    `Contents/MacOS` when the packager put the assets there too).
 //! 3. `Contents/Resources/assets` beside `<exe dir>` when the executable lives in a macOS
 //!    app bundle's `Contents/MacOS`.
-//! 4. Nothing: [`Origin::Development`]. The game crates fall back to the source tree they
-//!    were built from (`ref/<game>/renderer/public`), which is what `cargo run`, `--snap`
-//!    and the tests need.
+//! 4. Nothing: [`Origin::Development`]. The game crates fall back to the repo's vendored
+//!    `assets/<game>` copy, which is what `cargo run`, `--snap` and the tests need.
 //!
 //! Inside a root, each game owns a directory named after its `GameId::as_str` (`poe1`,
 //! `poe2`), laid out like the reference's `renderer/public`:
 //!
 //! ```text
 //! assets/poe1/data/<lang>/{client_strings.js,items.ndjson,stats.ndjson,app_i18n.json}
-//! assets/poe1/images/<name>       ref/apt/renderer/public/images
-//! assets/poe1/icon.png            ref/apt/renderer/public/icon.png
-//! assets/poe2/...                 the same for ref/ee2
+//! assets/poe1/images/<name>       the reference's renderer/public/images
+//! assets/poe1/icon.png            the reference's renderer/public/icon.png
+//! assets/poe2/...                 the same for EE2
 //! licences/                       Wraex's, the references' and Font Awesome's notices
 //! ```
+//!
+//! `tools/sync-assets.py` vendors those trees from the references' `renderer/public`.
 //!
 //! `tools/package/package.py` writes that layout. The games read it through
 //! [`crate::data::DataSource`] and their `wraex_poe1::data::*`/`wraex_poe2::data::*`
@@ -218,7 +219,7 @@ mod tests {
         let resolved = Assets::resolve(Some(&dir.path().join("target/debug/wraex")), None);
         assert_eq!(resolved.origin(), Origin::Development);
         assert_eq!(resolved.root(), None);
-        assert_eq!(resolved.path("poe1/data"), None, "the caller falls back to ref/");
+        assert_eq!(resolved.path("poe1/data"), None, "the caller falls back to assets/poe1");
         assert!(resolved.summary().contains(ENV));
         // An empty override is not a root either.
         assert_eq!(Assets::resolve(Some(&dir.path().join("wraex")), Some(Path::new(""))).origin(), Origin::Development);

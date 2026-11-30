@@ -1,8 +1,8 @@
 //! The `en` UI strings Exiled Exchange 2 ships with.
 //!
 //! Read through the data layer from the game data root's `en/app_i18n.json`
-//! (`ref/ee2/renderer/public/data` in development, `assets/poe2/data` in a release), the
-//! file `web/i18n.ts` loads, and looked up by a dotted key the way `vue-i18n` resolves it.
+//! (`assets/poe2/data` in development and in a release), the file `web/i18n.ts` loads,
+//! and looked up by a dotted key the way `vue-i18n` resolves it.
 //! A key that isn't there prints as itself — which is what EE2 does too: it only ships the
 //! strings it translates, so `t('Instant')`, `t('min')` or `t('Not recognized modifier')`
 //! come out as the English they were written as.

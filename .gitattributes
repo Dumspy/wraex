@@ -12,3 +12,9 @@ tools/golden/corpus/** text eol=lf
 *.otf binary
 *.woff binary
 *.woff2 binary
+# Vendored from the references byte for byte; keep the hashes stable.
+assets/poe1/** -text
+assets/poe2/** -text
+rust/crates/poe2/testdata/ee2-specs/** -text
+# Client logs the tests include_str! and count line by line.
+rust/crates/poe2/tests/data/** text eol=lf

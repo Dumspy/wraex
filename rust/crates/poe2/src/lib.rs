@@ -307,11 +307,12 @@ mod tests {
     }
 
     /// `parseFetchResult` of each listing in EE2's recorded fetch answer
-    /// (`specs/docs/fetchResponses.json`) equals `listings/poe2/display-items.json`.
+    /// (`testdata/ee2-specs/docs/fetchResponses.json`) equals
+    /// `listings/poe2/display-items.json`.
     #[test]
     fn display_items_match_the_fixtures() {
         let data = data::Data::load(&data::reference_source(), "en", Some(data::reference_trade_data())).unwrap();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ref/ee2/renderer/specs/docs/fetchResponses.json");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/ee2-specs/docs/fetchResponses.json");
         let answer: FetchAnswer = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let actual: Vec<serde_json::Value> = answer
             .result

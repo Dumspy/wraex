@@ -6,53 +6,55 @@
 //! about page need them, not the parser.
 //!
 //! Where those files come from is [`wraex_core::assets`]: a packaged install ships them in
-//! `assets/poe1/data`, a development build reads the reference checkout ([`reference_source`]).
+//! `assets/poe1/data`, and so does a development build, from the repo's vendored copy
+//! ([`reference_source`]).
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use wraex_core::data::{ClientStrings, DataError, DataSource, DirSource, ItemTable, StatKeys, StatTable};
 
-/// The languages upstream ships data for (`make-index-files.mjs`).
-pub const LANGUAGES: [&str; 4] = ["en", "ru", "cmn-Hant", "ko"];
-
-/// `ref/apt/renderer/public`, the source tree's copy of what upstream ships.
+/// `assets/poe1`, the repo's copy of what upstream ships in `renderer/public`.
 ///
 /// Only a development build reads this: a release reads the copy in
 /// [`wraex_core::assets`]' root. The path is fixed at compile time, so `cargo run`, the
-/// tests and the golden harness work from any directory.
-const REFERENCE_PUBLIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ref/apt/renderer/public");
+/// tests and the golden harness work from any directory. `tools/sync-assets.py` keeps it
+/// identical to `ref/apt/renderer/public`.
+const SOURCE_TREE_ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/poe1");
 
 /// The `data` files the running app reads: `assets/poe1/data` in a packaged install (see
-/// [`wraex_core::assets`]), the reference checkout in development.
+/// [`wraex_core::assets`]), the same directory of the repo's vendored copy in development.
 pub fn source() -> DirSource {
     wraex_core::assets::Assets::get().path("poe1/data").map_or_else(reference_source, DirSource::new)
 }
 
-/// `ref/apt/renderer/public/data`, the data upstream ships: the reference checkout itself,
-/// for tests and development. The app reads [`source`], which is this in development.
+/// `assets/poe1/data`, the vendored copy of the data upstream ships, for tests and
+/// development.
+///
+/// The app reads [`source`], which is this in development. Vendored from
+/// `ref/apt/renderer/public/data` by `tools/sync-assets.py`.
 pub fn reference_source() -> DirSource {
-    DirSource::new(format!("{REFERENCE_PUBLIC}/data"))
+    DirSource::new(format!("{SOURCE_TREE_ASSETS}/data"))
 }
 
 /// The small art upstream's page serves, which the app draws through `wraex_app::ui::art`.
 ///
 /// That is the currency icons, the stash and dust badges, the influence and roll
-/// markers: read from `assets/poe1/images/<name>` in a packaged install, from the
-/// reference in development.
+/// markers: read from `assets/poe1/images/<name>` in a packaged install, from the same
+/// directory of the repo's vendored copy in development.
 pub fn image_path(name: &str) -> std::path::PathBuf {
     wraex_core::assets::Assets::get()
         .path("poe1/images")
-        .map_or_else(|| std::path::Path::new(REFERENCE_PUBLIC).join("images").join(name), |dir| dir.join(name))
+        .map_or_else(|| std::path::Path::new(SOURCE_TREE_ASSETS).join("images").join(name), |dir| dir.join(name))
 }
 
 /// The product icon upstream ships, which the app puts in the system tray.
 ///
 /// `main/build/icon.png` becomes it on install: `assets/poe1/icon.png` in a packaged
-/// install, `ref/apt/renderer/public/icon.png` in development.
+/// install and in development.
 pub fn icon_path() -> std::path::PathBuf {
     wraex_core::assets::Assets::get()
         .path("poe1/icon.png")
-        .unwrap_or_else(|| std::path::Path::new(REFERENCE_PUBLIC).join("icon.png"))
+        .unwrap_or_else(|| std::path::Path::new(SOURCE_TREE_ASSETS).join("icon.png"))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -418,11 +420,11 @@ impl Data {
         &self.lang
     }
 
-    /// `CLIENT_STRINGS[key]` as text. Every language defines the same keys as
-    /// English (tested), so a missing key is a bug in the caller.
+    /// `CLIENT_STRINGS[key]` as text. The English data defines every key the
+    /// ported modules use, so a missing key is a bug in the caller.
     #[expect(
         clippy::panic,
-        reason = "`every_language_has_the_english_client_string_keys` proves every key exists in every language"
+        reason = "a missing client-string key is a caller bug (upstream's `CLIENT_STRINGS[key]` throws); the panic names the key"
     )]
     pub fn s(&self, key: &str) -> &str {
         self.client_strings.text(key).unwrap_or_else(|| panic!("client string {key} is not text"))
@@ -431,7 +433,7 @@ impl Data {
     /// `CLIENT_STRINGS[key]` as a regex.
     #[expect(
         clippy::panic,
-        reason = "`every_language_has_the_english_client_string_keys` proves every key exists in every language"
+        reason = "a missing client-string key is a caller bug (upstream's `CLIENT_STRINGS[key]` throws); the panic names the key"
     )]
     pub fn re(&self, key: &str) -> &wraex_core::js_regex::Regex {
         self.client_strings.regex(key).unwrap_or_else(|| panic!("client string {key} is not a regex"))
@@ -440,7 +442,7 @@ impl Data {
     /// `CLIENT_STRINGS[key]` as a list.
     #[expect(
         clippy::panic,
-        reason = "`every_language_has_the_english_client_string_keys` proves every key exists in every language"
+        reason = "a missing client-string key is a caller bug (upstream's `CLIENT_STRINGS[key]` throws); the panic names the key"
     )]
     pub fn list(&self, key: &str) -> &[String] {
         self.client_strings.list(key).unwrap_or_else(|| panic!("client string {key} is not a list"))
@@ -578,27 +580,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn loads_every_language() {
-        for lang in LANGUAGES {
-            let data = Data::load(&reference_source(), lang).unwrap_or_else(|e| panic!("{lang}: {e}"));
-            assert_eq!(data.client_strings_ref.text("RARITY_RARE"), Some("Rare"));
-            assert!(data.client_strings.text("RARITY_RARE").is_some(), "{lang}");
-            assert!(data.client_strings.regex("MAP_TIER").is_some(), "{lang}");
-        }
-    }
-
-    /// [`Data::s`] and friends rely on this.
-    #[test]
-    fn every_language_has_the_english_client_string_keys() {
-        let kind = |c: &wraex_core::data::ClientString| std::mem::discriminant(c);
-        let en = en();
-        for lang in LANGUAGES {
-            let data = Data::load(&reference_source(), lang).unwrap();
-            for (key, value) in en.client_strings.iter() {
-                let other = data.client_strings.get(key).unwrap_or_else(|| panic!("{lang}: no {key}"));
-                assert_eq!(kind(other), kind(value), "{lang}: {key}");
-            }
-        }
+    fn loads_the_english_data() {
+        let data = en();
+        assert_eq!(data.lang(), "en");
+        // `init("en")` from the reference's data layer reads these.
+        assert_eq!(data.client_strings_ref.text("RARITY_RARE"), Some("Rare"));
+        assert!(data.client_strings.text("RARITY_RARE").is_some());
+        assert!(data.client_strings.regex("MAP_TIER").is_some());
     }
 
     #[test]
@@ -649,18 +637,16 @@ pub(crate) mod tests {
         assert!(data.check_stat_refs(["no such stat"]).is_err());
     }
 
-    /// Every line of every language reads into the typed schema and writes back
+    /// Every line of the English data reads into the typed schema and writes back
     /// unchanged, so a field the data gains or changes upstream fails here.
     #[test]
-    fn the_schema_covers_every_line() {
+    fn the_english_schema_covers_every_line() {
         let source = reference_source();
         let checks: [(&str, Check); 2] = [("items", roundtrip::<BaseType>), ("stats", roundtrip::<StatOrGroup>)];
-        for lang in LANGUAGES {
-            for (file, check) in checks {
-                let path = format!("{lang}/{file}.ndjson");
-                for (n, line) in source.read_string(&path).unwrap().lines().enumerate() {
-                    check(line).unwrap_or_else(|e| panic!("{path}:{}: {e}", n + 1));
-                }
+        for (file, check) in checks {
+            let path = format!("en/{file}.ndjson");
+            for (n, line) in source.read_string(&path).unwrap().lines().enumerate() {
+                check(line).unwrap_or_else(|e| panic!("{path}:{}: {e}", n + 1));
             }
         }
     }
@@ -668,23 +654,26 @@ pub(crate) mod tests {
     /// The indexes built here hold the same rows, in the same order, as the
     /// `*.index.bin` files `make-index-files.mjs` writes, so lookups land on the
     /// same line even when hashes collide.
+    ///
+    /// Unlike the data, the bins are not vendored: `make-index-files.mjs` writes
+    /// them inside the reference checkout, so this reads both from `ref/apt` and
+    /// needs `golden:prepare` and the submodule (`check:fixtures` runs it).
     #[test]
-    #[ignore = "needs the generated index files: devenv tasks run golden:prepare"]
+    #[ignore = "needs the reference checkout and its generated index files: devenv tasks run golden:prepare"]
     fn indexes_match_the_reference_index_files() {
-        let source = reference_source();
-        for lang in LANGUAGES {
-            let data = Data::load(&source, lang).unwrap();
-            for (file, ours, ndjson) in [
-                ("items-name", data.items().name_index(), data.items().ndjson()),
-                ("items-ref", data.items().ref_index(), data.items().ndjson()),
-                ("stats-ref", data.stats().ref_index(), data.stats().ndjson()),
-                ("stats-matcher", data.stats().matcher_index(), data.stats().ndjson()),
-            ] {
-                let path = format!("{lang}/{file}.index.bin");
-                let reference = wraex_core::data::HashIndex::from_reference_bin(&source.read(&path).unwrap(), ndjson)
-                    .unwrap_or_else(|| panic!("{path}: malformed"));
-                assert!(ours.rows() == reference.rows(), "{path}: rows differ");
-            }
+        const REF_DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ref/apt/renderer/public/data");
+        let source = DirSource::new(REF_DATA);
+        let data = Data::load(&source, "en").unwrap();
+        for (file, ours, ndjson) in [
+            ("items-name", data.items().name_index(), data.items().ndjson()),
+            ("items-ref", data.items().ref_index(), data.items().ndjson()),
+            ("stats-ref", data.stats().ref_index(), data.stats().ndjson()),
+            ("stats-matcher", data.stats().matcher_index(), data.stats().ndjson()),
+        ] {
+            let path = format!("en/{file}.index.bin");
+            let reference = wraex_core::data::HashIndex::from_reference_bin(&source.read(&path).unwrap(), ndjson)
+                .unwrap_or_else(|| panic!("{path}: malformed"));
+            assert!(ours.rows() == reference.rows(), "{path}: rows differ");
         }
     }
 

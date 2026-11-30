@@ -7,6 +7,11 @@ import { vi } from 'vitest'
 
 const REF = process.env.GOLDEN_REF!
 
+// The EE2 snapshots the Rust tests also read (rust/crates/poe2/testdata/ee2-specs):
+// served from the vendored copies so the reference pipeline and the port see the
+// same bytes without depending on the submodule's specs/ directory.
+const EE2_SPECS = path.resolve(import.meta.dirname, '../../../rust/crates/poe2/testdata/ee2-specs')
+
 // The config each case runs with; set by the runner before init().
 declare global {
   var __GOLDEN_CONFIG__: { language: string, widgets: Array<{ wmType: string }> } & Record<string, unknown>
@@ -31,7 +36,7 @@ vi.mock('@/web/background/IPC', () => ({
     proxy: async (url: string) => {
       const m = /api\/trade2?\/data\/(stats|items)$/.exec(url)
       if (!m) throw new Error(`golden: unexpected network request ${url}`)
-      return new Response(fs.readFileSync(path.join(REF, 'specs/data', `${m[1]}.json`)))
+      return new Response(fs.readFileSync(path.join(EE2_SPECS, 'data', `${m[1]}.json`)))
     },
     onEvent: () => new AbortController(),
     sendEvent: (event: unknown) => { globalThis.__GOLDEN_OUTPUT__.push(event) },

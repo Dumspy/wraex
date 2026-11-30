@@ -142,16 +142,22 @@ in
       ${actToken}
       act "$@" workflow_dispatch -W .github/workflows/release.yml -j package
     '';
+    # Refresh the vendored copies of the references' runtime data (assets/) and EE2
+    # spec inputs (rust/crates/poe2/testdata): tests and the packager read them, so
+    # neither needs the submodules. Run it after moving a reference.
+    "assets:sync".exec = "python3 ${root}/tools/sync-assets.py";
     # Reference tracking. Apt ships from master; EE2 ships releases, so pick the
     # tag explicitly:  EE2_TAG=v0.16.3 devenv tasks run ref:ee2:release
     "ref:apt:latest".exec = ''
       git -C ${root}/ref/apt fetch --depth 1 origin master
       git -C ${root}/ref/apt checkout --detach FETCH_HEAD
+      python3 ${root}/tools/sync-assets.py
     '';
     "ref:ee2:release".exec = ''
       test -n "$EE2_TAG" || { echo "set EE2_TAG (e.g. EE2_TAG=v0.16.3)"; exit 1; }
       git -C ${root}/ref/ee2 fetch --depth 1 origin "tag $EE2_TAG"
       git -C ${root}/ref/ee2 checkout --detach FETCH_HEAD
+      python3 ${root}/tools/sync-assets.py
     '';
   };
 

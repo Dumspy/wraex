@@ -13,6 +13,8 @@ on:
       - "fixtures/**"
       # The references: a submodule bump shows up as a `ref/apt` or `ref/ee2` path.
       - "ref/**"
+      # The vendored copies a reference bump must bring with it.
+      - "assets/**"
       # The crates whose tests and data indexes this job checks (wraex-poe1 and
       # wraex-poe2 depend on wraex-core, wraex-game and, for tests, wraex-golden).
       - "rust/crates/core/**"
@@ -33,6 +35,8 @@ on:
       - "fixtures/**"
       # The references: a submodule bump shows up as a `ref/apt` or `ref/ee2` path.
       - "ref/**"
+      # The vendored copies a reference bump must bring with it.
+      - "assets/**"
       # The crates whose tests and data indexes this job checks (wraex-poe1 and
       # wraex-poe2 depend on wraex-core, wraex-game and, for tests, wraex-golden).
       - "rust/crates/core/**"
@@ -72,6 +76,12 @@ jobs:
       - uses: actions/checkout@v6
         with:
           submodules: true
+
+      # A reference bump must come with a re-sync: the vendored copies in assets/
+      # and rust/crates/poe2/testdata are what the tests read.
+      - name: Vendored assets match the references
+        run: python3 tools/sync-assets.py --check
+
       - uses: actions/setup-node@v7
         with:
           # EE2's CI version.

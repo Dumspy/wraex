@@ -64,10 +64,10 @@ jobs:
       run:
         working-directory: rust
     steps:
+      # Tests read only repo-owned data (the vendored assets/ trees and
+      # rust/crates/poe2/testdata), so there are no submodules here: this job is the
+      # check that the suite passes without the references.
       - uses: actions/checkout@v6
-        with:
-          # The game data the poe1/poe2 crates load lives in the references.
-          submodules: true
 
       # Installs the channel, components and targets from rust-toolchain.toml.
       - run: rustup toolchain install

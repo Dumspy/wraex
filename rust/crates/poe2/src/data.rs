@@ -8,64 +8,64 @@
 //! `patrons.json`, which item-check and the about page need.
 //!
 //! Where those files come from is [`wraex_core::assets`]: a packaged install ships them in
-//! `assets/poe2/data`, a development build reads the reference checkout ([`reference_source`]).
+//! `assets/poe2/data`, and so does a development build, from the repo's vendored copy
+//! ([`reference_source`]).
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use wraex_core::data::{ClientStrings, DataError, DataSource, DirSource, ItemTable, StatKeys, StatTable, js_string};
 
-/// The languages EE2 ships game data for (`make-index-files.mjs`). `th` has UI
-/// text only.
-pub const LANGUAGES: [&str; 9] = ["en", "ru", "cmn-Hant", "ko", "ja", "de", "es", "pt", "fr"];
-
-/// `ref/ee2/renderer/public`, the source tree's copy of what EE2 ships.
+/// `assets/poe2`, the repo's copy of what EE2 ships in `renderer/public`.
 ///
 /// Only a development build reads this: a release reads the copy in
 /// [`wraex_core::assets`]' root. The path is fixed at compile time, so `cargo run`, the
-/// tests and the golden harness work from any directory.
-const REFERENCE_PUBLIC: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ref/ee2/renderer/public");
+/// tests and the golden harness work from any directory. `tools/sync-assets.py` keeps it
+/// identical to `ref/ee2/renderer/public`.
+const SOURCE_TREE_ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets/poe2");
 
 /// The game data the running app reads: `assets/poe2/data` in a packaged install (see
-/// [`wraex_core::assets`]), the reference checkout in development.
+/// [`wraex_core::assets`]), the same directory of the repo's vendored copy in development.
 pub fn source() -> DirSource {
     wraex_core::assets::Assets::get().path("poe2/data").map_or_else(reference_source, DirSource::new)
 }
 
-/// `ref/ee2/renderer/public/data`: the data EE2 ships, read from the reference checkout.
+/// `assets/poe2/data`, the vendored copy of the data EE2 ships, for tests and development.
 ///
-/// Tests and development read this; the app reads [`source`], which is this in development.
+/// The app reads [`source`], which is this in development. Vendored from
+/// `ref/ee2/renderer/public/data` by `tools/sync-assets.py`.
 pub fn reference_source() -> DirSource {
-    DirSource::new(format!("{REFERENCE_PUBLIC}/data"))
+    DirSource::new(format!("{SOURCE_TREE_ASSETS}/data"))
 }
 
 /// The small art EE2's page serves: the core currency icons, the `404` fallback and the
 /// augments' sockets and runes.
 ///
 /// The app draws it through `wraex_app::ui::art`: read from `assets/poe2/images/<name>` in a
-/// packaged install, from the reference in development.
+/// packaged install, from the same directory of the repo's vendored copy in development.
 pub fn image_path(name: &str) -> std::path::PathBuf {
     wraex_core::assets::Assets::get()
         .path("poe2/images")
-        .map_or_else(|| std::path::Path::new(REFERENCE_PUBLIC).join("images").join(name), |dir| dir.join(name))
+        .map_or_else(|| std::path::Path::new(SOURCE_TREE_ASSETS).join("images").join(name), |dir| dir.join(name))
 }
 
 /// EE2's product icon, which the app puts in the tray: `assets/poe2/icon.png` in a packaged
-/// install, `ref/ee2/renderer/public/icon.png` in development.
+/// install and in development.
 pub fn icon_path() -> std::path::PathBuf {
     wraex_core::assets::Assets::get()
         .path("poe2/icon.png")
-        .unwrap_or_else(|| std::path::Path::new(REFERENCE_PUBLIC).join("icon.png"))
+        .unwrap_or_else(|| std::path::Path::new(SOURCE_TREE_ASSETS).join("icon.png"))
 }
 
-/// EE2's snapshot of `/api/trade2/data/{items,stats}` (`renderer/specs/data/`),
-/// which its tests and the golden harness serve instead of the trade site.
+/// EE2's snapshot of `/api/trade2/data/{items,stats}`, vendored under
+/// `testdata/ee2-specs/data/`, which its tests and the golden harness serve instead of the
+/// trade site.
 #[expect(
     clippy::expect_used,
     clippy::unwrap_used,
-    reason = "the pinned reference's trade-data snapshot ships with the checkout; unreadable or malformed is a broken environment, not a runtime case"
+    reason = "the vendored trade-data snapshot ships with the repo; unreadable or malformed is a broken environment, not a runtime case"
 )]
 pub fn reference_trade_data() -> TradeData {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ref/ee2/renderer/specs/data");
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/ee2-specs/data");
     let read = |name: &str| std::fs::read_to_string(format!("{dir}/{name}.json")).unwrap();
     TradeData::from_json(&read("items"), &read("stats")).expect("EE2's trade data snapshot parses")
 }
@@ -453,7 +453,7 @@ fn stat_keys(stat: &Stat) -> StatKeys {
 
 #[expect(
     clippy::expect_used,
-    reason = "the ndjson tables were read against the typed schema when built (`the_schema_covers_every_line`); a line that does not parse is corrupt data"
+    reason = "the ndjson tables were read against the typed schema when built (`the_english_schema_covers_every_line`); a line that does not parse is corrupt data"
 )]
 fn parse<T: for<'de> Deserialize<'de>>(line: &str) -> T {
     serde_json::from_str(line).expect("every line parsed when the tables were built")
@@ -599,8 +599,8 @@ impl Data {
         &self.lang
     }
 
-    /// `CLIENT_STRINGS[key]` as text. Every language defines the same keys as
-    /// English (tested), so a missing key is a bug in the caller.
+    /// `CLIENT_STRINGS[key]` as text. The English data defines every key the
+    /// ported modules use, so a missing key is a bug in the caller.
     pub fn s(&self, key: &str) -> &str {
         self.client_strings.text(key).unwrap_or_else(|| missing_client_string(key, "text"))
     }
@@ -918,29 +918,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn loads_every_language() {
-        for lang in LANGUAGES {
-            let data = Data::load(&reference_source(), lang, None).unwrap_or_else(|e| panic!("{lang}: {e}"));
-            assert_eq!(data.client_strings_ref.text("RARITY_RARE"), Some("Rare"));
-            assert!(data.client_strings.text("RARITY_RARE").is_some(), "{lang}");
-            assert!(!data.gem_ns_names().is_empty(), "{lang}");
-            assert!(data.augment_data_by_augment("Iron Rune").is_some(), "{lang}");
-            assert!(!data.trade_stat_by_stat_id("explicit.stat_3299347043"));
-        }
-    }
-
-    /// [`Data::s`] and friends rely on this.
-    #[test]
-    fn every_language_has_the_english_client_string_keys() {
-        let kind = |c: &wraex_core::data::ClientString| std::mem::discriminant(c);
-        let en = en();
-        for lang in LANGUAGES {
-            let data = Data::load(&reference_source(), lang, None).unwrap();
-            for (key, value) in en.client_strings.iter() {
-                let other = data.client_strings.get(key).unwrap_or_else(|| panic!("{lang}: no {key}"));
-                assert_eq!(kind(other), kind(value), "{lang}: {key}");
-            }
-        }
+    fn loads_the_english_data() {
+        let data = Data::load(&reference_source(), "en", None).unwrap();
+        assert_eq!(data.lang(), "en");
+        assert_eq!(data.client_strings_ref.text("RARITY_RARE"), Some("Rare"));
+        assert!(data.client_strings.text("RARITY_RARE").is_some());
+        assert!(!data.gem_ns_names().is_empty(), "gem names");
+        assert!(data.augment_data_by_augment("Iron Rune").is_some());
+        assert!(!data.trade_stat_by_stat_id("explicit.stat_3299347043"));
     }
 
     #[test]
@@ -1049,40 +1034,39 @@ pub(crate) mod tests {
         assert!(!empty.has_item("Crimson Amulet"));
     }
 
-    /// Every line of every language reads into the typed schema and writes back
+    /// Every line of the English data reads into the typed schema and writes back
     /// unchanged, so a field the data gains or changes upstream fails here.
     #[test]
-    fn the_schema_covers_every_line() {
+    fn the_english_schema_covers_every_line() {
         let source = reference_source();
-        for lang in LANGUAGES {
-            let checks: [LineCheck; 2] = [("items", roundtrip::<BaseType>), ("stats", roundtrip::<Stat>)];
-            for (file, check) in checks {
-                let path = format!("{lang}/{file}.ndjson");
-                for (n, line) in source.read_string(&path).unwrap().lines().enumerate() {
-                    check(line).unwrap_or_else(|e| panic!("{path}:{}: {e}", n + 1));
-                }
+        let checks: [LineCheck; 2] = [("items", roundtrip::<BaseType>), ("stats", roundtrip::<Stat>)];
+        for (file, check) in checks {
+            let path = format!("en/{file}.ndjson");
+            for (n, line) in source.read_string(&path).unwrap().lines().enumerate() {
+                check(line).unwrap_or_else(|e| panic!("{path}:{}: {e}", n + 1));
             }
         }
     }
 
-    /// See the PoE1 test of the same name.
+    /// See the PoE1 test of the same name: the bins are written by
+    /// `make-index-files.mjs` inside the reference checkout and are not vendored,
+    /// so this reads both them and the data from `ref/ee2`.
     #[test]
-    #[ignore = "needs the generated index files: devenv tasks run golden:prepare"]
+    #[ignore = "needs the reference checkout and its generated index files: devenv tasks run golden:prepare"]
     fn indexes_match_the_reference_index_files() {
-        let source = reference_source();
-        for lang in LANGUAGES {
-            let data = Data::load(&source, lang, None).unwrap();
-            for (file, ours, ndjson) in [
-                ("items-name", data.items().name_index(), data.items().ndjson()),
-                ("items-ref", data.items().ref_index(), data.items().ndjson()),
-                ("stats-ref", data.stats().ref_index(), data.stats().ndjson()),
-                ("stats-matcher", data.stats().matcher_index(), data.stats().ndjson()),
-            ] {
-                let path = format!("{lang}/{file}.index.bin");
-                let reference = wraex_core::data::HashIndex::from_reference_bin(&source.read(&path).unwrap(), ndjson)
-                    .unwrap_or_else(|| panic!("{path}: malformed"));
-                assert!(ours.rows() == reference.rows(), "{path}: rows differ");
-            }
+        const REF_DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ref/ee2/renderer/public/data");
+        let source = DirSource::new(REF_DATA);
+        let data = Data::load(&source, "en", None).unwrap();
+        for (file, ours, ndjson) in [
+            ("items-name", data.items().name_index(), data.items().ndjson()),
+            ("items-ref", data.items().ref_index(), data.items().ndjson()),
+            ("stats-ref", data.stats().ref_index(), data.stats().ndjson()),
+            ("stats-matcher", data.stats().matcher_index(), data.stats().ndjson()),
+        ] {
+            let path = format!("en/{file}.index.bin");
+            let reference = wraex_core::data::HashIndex::from_reference_bin(&source.read(&path).unwrap(), ndjson)
+                .unwrap_or_else(|| panic!("{path}: malformed"));
+            assert!(ours.rows() == reference.rows(), "{path}: rows differ");
         }
     }
 

@@ -17,8 +17,9 @@ any gem.
 
 ## poe2
 
-- `ee2-*`: the item texts of `ref/ee2/renderer/specs/Parser/items.ts` at v0.16.3,
-  added with `npm run seed:poe2`. Real in-game copies (EE2's own test data).
+- `ee2-*`: the item texts of `ref/ee2/renderer/specs/Parser/items.ts` at v0.16.3.
+  Real in-game copies (EE2's own test data), owned by this corpus now: add new
+  ones by hand.
 
 - `error-*`: texts the parser rejects (`item.parse_error`, `item.unknown`, and
   `item.wrong_language` for a Russian copy). Hand-written.

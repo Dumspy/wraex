@@ -564,10 +564,12 @@ mod tests {
         include_str!("../tests/data/client-log-start-through-red-vale.txt")
     }
 
-    /// `specs/web/FullCampaign.txt`, read from the reference like the harness does.
-    fn full_campaign() -> String {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ref/ee2/renderer/specs/web/FullCampaign.txt");
-        std::fs::read_to_string(path).unwrap()
+    /// An excerpt of `specs/web/FullCampaign.txt` from EE2 at commit `cca3066`:
+    /// lines 1-140, 230-360, 420-440, 915-945, 4335-4345 and 13500-13540. It
+    /// holds every event kind that file emits (game starts twice, a `(null)` map
+    /// source, the Abyss Atlas point line) without the whole 13,570-line campaign.
+    fn full_campaign() -> &'static str {
+        include_str!("../tests/data/client-log-full-campaign-excerpt.txt")
     }
 
     fn run(text: &str) -> (ClientLog, Vec<ClientLogEvent>) {
@@ -605,11 +607,61 @@ mod tests {
         assert_ne!(events, Vec::new());
     }
 
-    /// `clientLog` › "Should parse full campaign client log".
+    /// `clientLog` › "Should parse full campaign client log": every event kind
+    /// the file emits, with the excerpt's exact counts.
     #[test]
     fn the_full_campaign_log_parses() {
-        let (_, events) = run(&full_campaign());
-        assert_ne!(events, Vec::new());
+        let (_, events) = run(full_campaign());
+        let counted: Vec<(InfoType, usize)> = [
+            InfoType::Log,
+            InfoType::GameStart,
+            InfoType::Login,
+            InfoType::LoadZone,
+            InfoType::LevelUp,
+            InfoType::GameVersion,
+            InfoType::AltTab,
+            InfoType::Npc,
+            InfoType::PlayerDeath,
+            InfoType::PassiveTree,
+            InfoType::PermanentBonus,
+            InfoType::SkillPoint,
+            InfoType::MapNav,
+            InfoType::Afk,
+        ]
+        .into_iter()
+        .map(|info| (info, count(&events, info)))
+        .collect();
+        // `Log` lines are not forwarded and `Login` is never produced.
+        assert_eq!(
+            counted,
+            [
+                (InfoType::Log, 0),
+                (InfoType::GameStart, 2),
+                (InfoType::Login, 0),
+                (InfoType::LoadZone, 9),
+                (InfoType::LevelUp, 2),
+                (InfoType::GameVersion, 1),
+                (InfoType::AltTab, 0),
+                (InfoType::Npc, 25),
+                (InfoType::PlayerDeath, 2),
+                (InfoType::PassiveTree, 5),
+                (InfoType::PermanentBonus, 1),
+                (InfoType::SkillPoint, 3),
+                (InfoType::MapNav, 20),
+                (InfoType::Afk, 2),
+            ]
+        );
+        // The excerpt keeps a `(null)` map source and the Abyss Atlas point line.
+        assert!(
+            of(&events, InfoType::MapNav)
+                .iter()
+                .any(|e| matches!(e, Event::MapNav { map_name } if map_name == "(null)"))
+        );
+        assert!(
+            of(&events, InfoType::SkillPoint)
+                .iter()
+                .any(|e| matches!(e, Event::SkillPoint { point_type: PointType::Abyss, .. }))
+        );
     }
 
     /// `clientLog` › "Timestamp should be correct format": the log's naive
