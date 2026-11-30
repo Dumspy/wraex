@@ -45,9 +45,6 @@ pub fn view<S: 'static>(settings: &Settings, project: Project<S>) -> El {
     for (key, label, field, required) in [
         ("hotkeys-overlay", tr(settings, "settings.overlay"), Field::Root("overlayKey"), true),
         ("hotkeys-item-check", item_check, Field::Widget("item-check", "hotkey"), false),
-        // Wraex's own quick-math bar (issue #6). The label is an English literal: the bar has no
-        // i18n key in either reference, and translating it is out of this issue's scope.
-        ("hotkeys-quick-math", "Quick math".to_owned(), Field::Root("quickMathKey"), false),
         ("hotkeys-delve-grid", tr(settings, "settings.delve_grid"), Field::Widget("delve-grid", "toggleKey"), false),
     ] {
         page = page.child(single_row(settings, SingleRow { key, label: &label, field, required }, project));

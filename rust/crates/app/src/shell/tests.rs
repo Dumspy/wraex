@@ -166,9 +166,10 @@ fn widget_id(app: &crate::App, wm_type: &str) -> u32 {
         .wm_id
 }
 
-/// The menu's card offset, from the config's `anchor: { pos: 'tl', x: 5, y: 5 }`.
-fn menu_offset() -> (f32, f32) {
-    anchored_offset("tl", (5.0, 5.0), widgets::scene_size(GameId::Poe1, widgets::Kind::Menu), SCREEN)
+/// The menu's card offset: horizontally centred on the game, its top at
+/// `(screen_height - menu_height) / 2`.
+fn menu_centre() -> (f32, f32) {
+    menu_offset(widgets::scene_size(GameId::Poe1, widgets::Kind::Menu), SCREEN)
 }
 
 /// `OverlayWindow.vue` draws every widget whose `wmWants` is `show`, each at its own anchor
@@ -178,11 +179,11 @@ fn menu_offset() -> (f32, f32) {
 fn the_overlay_draws_every_shown_widget_at_its_own_anchor() {
     let mut app = overlay_app();
     let menu = widget_id(&app, widgets::menu::WM_TYPE);
-    let cards = app.cards_for(true, SCREEN, None, None);
+    let cards = app.cards_for(true, SCREEN, None);
     assert_eq!(cards.len(), 1, "the config's other widgets are hidden");
     assert_eq!(cards[0].shown, Shown::Widget(widgets::menu::WM_TYPE.to_owned()));
     assert_eq!(cards[0].wm_id, Some(menu));
-    assert_eq!(cards[0].offset, menu_offset());
+    assert_eq!(cards[0].offset, menu_centre());
     assert_eq!(cards[0].size(), None, "a `Widget.vue` card is content-sized");
 
     // "Map rolling": the menu's button (or `wm.show`) makes the stash search visible; the menu
@@ -190,13 +191,13 @@ fn the_overlay_draws_every_shown_widget_at_its_own_anchor() {
     // above the `auto` ones.
     let stash = widget_id(&app, widgets::Kind::StashSearch.wm_type());
     app.widgets.as_mut().expect("the overlay").show(stash);
-    let cards = app.cards_for(true, SCREEN, None, None);
+    let cards = app.cards_for(true, SCREEN, None);
     assert_eq!(cards.len(), 2, "the menu and the stash search");
     assert_eq!(cards[0].wm_id, Some(stash), "the `auto` card paints first");
     assert_eq!(cards[1].wm_id, Some(menu), "the menu paints above it");
     let size = widgets::scene_size(GameId::Poe1, widgets::Kind::StashSearch);
     assert_eq!(cards[0].offset, anchored_offset("tl", (35.0, 46.0), size, SCREEN));
-    assert_eq!(cards[1].offset, menu_offset(), "the menu keeps its own anchor");
+    assert_eq!(cards[1].offset, menu_centre(), "the menu keeps its own place");
 
     // The window's `shown` is still the menu (the focused widget), so the native window and the
     // debug log keep naming the overlay's card.
@@ -213,7 +214,7 @@ fn save_returns_to_the_menu_at_its_own_anchor() {
     app.settings = Some(crate::settings::Settings::scene(GameId::Poe1, Page::Hotkeys));
     // `App::open_settings` asks for a centred window; over the game the settings card covers the
     // overlay whatever the placement says.
-    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred), None);
+    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred));
     assert_eq!(cards.len(), 1, "the exclusive settings window hides the menu");
     assert_eq!(cards[0].shown, Shown::Settings);
     assert_eq!(cards[0].offset, (0.0, 0.0));
@@ -223,18 +224,18 @@ fn save_returns_to_the_menu_at_its_own_anchor() {
     // Save: the working copy is written and the window closes, as `Live::poll` runs after it.
     app.settings.as_mut().expect("the settings window").save().expect("the scene's temp store");
     app.hide_settings_widget();
-    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred), None);
+    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred));
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].shown, Shown::Widget(widgets::menu::WM_TYPE.to_owned()));
-    assert_eq!(cards[0].offset, menu_offset(), "the menu is at 5 %/5 %, not where the settings was");
+    assert_eq!(cards[0].offset, menu_centre(), "the menu is centred, not where the settings was");
 
     // Cancel is the same close (`Settings::cancel`), and the same menu.
     app.settings = Some(crate::settings::Settings::scene(GameId::Poe1, Page::General));
     app.settings.as_mut().expect("the settings window").cancel();
     app.hide_settings_widget();
-    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred), None);
+    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred));
     assert_eq!(cards[0].shown, Shown::Widget(widgets::menu::WM_TYPE.to_owned()));
-    assert_eq!(cards[0].offset, menu_offset());
+    assert_eq!(cards[0].offset, menu_centre());
 }
 
 /// After the overlay key's on state with a settings window that never came: the config's
@@ -245,7 +246,7 @@ fn the_settings_widget_card_needs_the_settings_window() {
     let mut app = overlay_app();
     let settings = widget_id(&app, widgets::SETTINGS);
     app.widgets.as_mut().expect("the overlay").show(settings);
-    let cards = app.cards_for(true, SCREEN, None, None);
+    let cards = app.cards_for(true, SCREEN, None);
     assert!(
         cards.iter().all(|card| card.shown != Shown::Settings && card.wm_id != Some(settings)),
         "the settings widget is drawn by the settings window"
@@ -262,7 +263,7 @@ fn the_price_check_draws_alone() {
     app.widgets.as_mut().expect("the overlay").show(stash);
     app.price_check.open = true;
     let cursor = Point { x: 400.0, y: 300.0 };
-    let cards = app.cards_for(true, SCREEN, Some(Placement::Cursor(cursor)), None);
+    let cards = app.cards_for(true, SCREEN, Some(Placement::Cursor(cursor)));
     assert_eq!(cards.len(), 1, "an exclusive widget hides the rest");
     assert_eq!(cards[0].shown, Shown::PriceCheck);
     let size = (crate::poe1::price_check::WIDTH, f64_to_f32(BOUNDS.height));
@@ -271,45 +272,16 @@ fn the_price_check_draws_alone() {
     assert_eq!(app.shown_in(true), Shown::PriceCheck);
 }
 
-/// The quick-math bar is a card in addition to what the overlay already draws (a trader does
-/// maths beside an open price check), and the last one, so it paints on top. It sits at the
-/// cursor that opened it, not at the price check's placement, and alone it is still what the
-/// window shows.
-#[test]
-fn the_quick_math_bar_draws_last_at_its_own_cursor() {
-    let mut app = overlay_app();
-    app.price_check.open = true;
-    let check_cursor = Point { x: 400.0, y: 300.0 };
-    app.quick_math.open();
-    let bar_cursor = Point { x: 900.0, y: 700.0 };
-
-    let cards = app.cards_for(true, SCREEN, Some(Placement::Cursor(check_cursor)), Some(bar_cursor));
-    assert_eq!(cards.len(), 2, "the price check and the bar");
-    assert_eq!(cards[0].shown, Shown::PriceCheck, "the bar is drawn after the check");
-    assert_eq!(cards[1].shown, Shown::QuickMath, "the bar is the last card, on top");
-    let size = (crate::quick_math::WIDTH, crate::quick_math::HEIGHT);
-    assert_eq!(cards[1].size(), Some(size));
-    assert_eq!(cards[1].offset, widget_offset(Some(Placement::Cursor(bar_cursor)), size, SCREEN));
-
-    // Alone (no check, no menu: the overlay is inactive) it is what keeps the window drawn.
-    let mut app = overlay_app();
-    app.quick_math.open();
-    let cards = app.cards_for(false, SCREEN, None, None);
-    assert_eq!(cards.len(), 1, "the bar is the only card");
-    assert_eq!(cards[0].shown, Shown::QuickMath);
-    assert_eq!(app.shown_in(false), Shown::QuickMath);
-}
-
 /// `visibilityState`'s `invisible-on-blur`: the menu goes with the overlay, while a widget whose
 /// flag was cleared (a running stopwatch) stays drawn over the game.
 #[test]
 fn hidden_widgets_are_not_drawn() {
     let mut app = overlay_app();
-    assert!(app.cards_for(false, SCREEN, None, None).is_empty(), "the menu is `invisible-on-blur`");
+    assert!(app.cards_for(false, SCREEN, None).is_empty(), "the menu is `invisible-on-blur`");
 
     let timer = app.widgets.as_mut().expect("the overlay").create(widgets::Kind::Stopwatch.wm_type());
     app.widgets.as_mut().expect("the overlay").timer_start(timer, 0.0);
-    let cards = app.cards_for(false, SCREEN, None, None);
+    let cards = app.cards_for(false, SCREEN, None);
     assert_eq!(cards.len(), 1, "the running stopwatch is the only card off-overlay");
     assert_eq!(cards[0].wm_id, Some(timer));
     // The timer's own anchor is the centre (`cc`), which its card is shifted by.
@@ -348,8 +320,8 @@ fn the_settings_window_covers_the_overlay_and_takes_its_clicks() {
 }
 
 /// The Windows run's whole sequence, as the shell's decisions see it: the overlay key draws the
-/// menu at its anchor; "Map rolling" adds the stash search and keeps the menu; the cog's settings
-/// window is alone; Save brings the menu back at *its* anchor, beside the stash search; the
+/// menu centred; "Map rolling" adds the stash search and keeps the menu; the cog's settings
+/// window is alone; Save brings the menu back centred, beside the stash search; the
 /// background click gives the game its focus back and the overlay draws nothing.
 #[test]
 fn the_windows_runs_sequence_keeps_every_card_in_place() {
@@ -358,41 +330,38 @@ fn the_windows_runs_sequence_keeps_every_card_in_place() {
     let stash = widget_id(&app, widgets::Kind::StashSearch.wm_type());
     let settings = widget_id(&app, widgets::SETTINGS);
 
-    // The overlay key: the menu, at 5 %/5 %.
-    let cards = app.cards_for(true, SCREEN, None, None);
+    // The overlay key: the menu, centred on the game.
+    let cards = app.cards_for(true, SCREEN, None);
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].wm_id, Some(menu));
-    assert_eq!(cards[0].offset, menu_offset());
+    assert_eq!(cards[0].offset, menu_centre());
 
     // "Map rolling": the menu's button is `wm.toggle`, which shows the stash search.
     app.widgets.as_mut().expect("the overlay").toggle(stash);
-    let cards = app.cards_for(true, SCREEN, None, None);
+    let cards = app.cards_for(true, SCREEN, None);
     assert_eq!(cards.len(), 2, "both cards: the image strip must not hide the menu");
-    assert!(cards.iter().any(|card| card.wm_id == Some(menu) && card.offset == menu_offset()));
+    assert!(cards.iter().any(|card| card.wm_id == Some(menu) && card.offset == menu_centre()));
     assert!(cards.iter().any(|card| card.wm_id == Some(stash)));
 
     // The cog: `wm.show(settings)` and the settings window opens. It is exclusive, so it is the
     // only card, covering the overlay.
     app.widgets.as_mut().expect("the overlay").toggle(settings);
     app.settings = Some(crate::settings::Settings::scene(GameId::Poe1, Page::Hotkeys));
-    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred), None);
+    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred));
     assert_eq!(cards.len(), 1);
     assert_eq!(cards[0].shown, Shown::Settings);
 
     // Save: the settings widget goes back to `hide`, and the menu is where it belongs.
     app.settings.as_mut().expect("the settings window").save().expect("the scene's temp store");
     app.hide_settings_widget();
-    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred), None);
+    let cards = app.cards_for(true, SCREEN, Some(Placement::Centred));
     let menu_card = cards.iter().find(|card| card.wm_id == Some(menu)).expect("the menu is back");
-    assert_eq!(menu_card.offset, menu_offset(), "the menu, not the settings window's placement");
+    assert_eq!(menu_card.offset, menu_centre(), "the menu, not the settings window's placement");
     assert!(cards.iter().any(|card| card.wm_id == Some(stash)), "the stash search stayed up");
 
     // The background click: the game gets the focus back, and the overlay draws nothing.
     apply_overlay_event(OverlayEvent::FocusChange { game: true, overlay: false, using_hotkey: false }, &mut app);
-    assert!(
-        app.cards_for(false, SCREEN, None, None).is_empty(),
-        "the menu and the stash search are `invisible-on-blur`"
-    );
+    assert!(app.cards_for(false, SCREEN, None).is_empty(), "the menu and the stash search are `invisible-on-blur`");
     assert_eq!(app.shown_in(false), Shown::None);
 }
 
@@ -400,7 +369,7 @@ fn the_windows_runs_sequence_keeps_every_card_in_place() {
 /// in one window (`OverlayWindow.vue`'s `visibilityState`). The live shell places the same cards
 /// (`App::cards_for`); this renders them from the app's own state, as a `--snap` of a scene does.
 fn game_overlay(app: &App, cx: &mut rune::Cx<App>) -> El {
-    let cards = app.cards_for(true, SCREEN, None, None);
+    let cards = app.cards_for(true, SCREEN, None);
     crate::shell::overlay_root(cards, true, |card| crate::card_at(app, cx, card))
 }
 
@@ -415,8 +384,8 @@ fn rect_of(runtime: &rune::Runtime<App>, key: &str) -> [f32; 4] {
 }
 
 /// The second Windows-run bug, end to end: "Map rolling" from the menu must leave the menu on
-/// screen (its cog included) *and* draw the stash search, each at its own anchor, in one overlay
-/// window.
+/// screen (its cog included) *and* draw the stash search, the menu centred and the stash search
+/// at its own anchor, in one overlay window.
 #[test]
 fn the_menu_and_a_stash_search_draw_together() {
     let mut app = overlay_app();
@@ -430,9 +399,9 @@ fn the_menu_and_a_stash_search_draw_together() {
     runtime.frame(0.0);
 
     assert_eq!(rect_of(&runtime, "overlay-background"), [0.0, 0.0, size.0, size.1]);
-    // The menu at 5 %/5 % of 1600 × 1200, and the stash search at 35 %/46 %.
+    // The menu centred on 1600 × 1200, and the stash search at 35 %/46 %.
     let menu_card = rect_of(&runtime, &format!("card-{menu}"));
-    assert_eq!([menu_card[0], menu_card[1]], [80.0, 60.0]);
+    assert_eq!([menu_card[0], menu_card[1]], [520.0, 347.0]);
     let stash_card = rect_of(&runtime, &format!("card-{stash}"));
     assert_eq!([stash_card[0], stash_card[1]], [560.0, 552.0]);
     // Both cards are drawn, and the menu still offers its settings action: the widget menu did
@@ -516,7 +485,7 @@ fn closing_settings_lists_it_in_the_menu_again() {
 }
 
 /// `Widget.vue`'s `anchor`: the percentages of the overlay, shifted by the `translate` the
-/// `pos` picks. The menu's `anchor: { pos: 'tl', x: 5, y: 5 }` puts it at 5 %/5 % of the game.
+/// `pos` picks (the menu ignores its own anchor: see [`menu_centred_on_the_game`]).
 #[test]
 fn a_widgets_anchor_places_it_in_the_overlay() {
     let bounds = Bounds { x: 0.0, y: 0.0, width: 1600.0, height: 1200.0 };
@@ -529,6 +498,39 @@ fn a_widgets_anchor_places_it_in_the_overlay() {
     assert_eq!(
         anchored_offset("tl", (5.0, 5.0), size, Screen { bounds, scale: 1.5 }),
         (f64_to_f32(1600.0 / 1.5 * 0.05), f64_to_f32(1200.0 / 1.5 * 0.05))
+    );
+}
+
+/// The widget menu is a Raycast-style palette: it is placed horizontally centred on the game,
+/// its top edge at `(screen_height - menu_height) / 2`, whatever its config anchor says. That
+/// keeps the top edge still while the list filters.
+#[test]
+fn menu_centred_on_the_game() {
+    let bounds = Bounds { x: 0.0, y: 0.0, width: 1600.0, height: 1200.0 };
+    let size = widgets::scene_size(GameId::Poe1, widgets::Kind::Menu);
+    let (left, top) = menu_offset(size, Screen { bounds, ..SCREEN });
+    assert_eq!((left, top), (520.0, 347.0), "1600×1200 with the 560×506 menu");
+
+    // At 150 % the game is 1600 physical px wide but the card is laid out in points.
+    let scaled = Screen { bounds, scale: 1.5 };
+    assert_eq!(
+        menu_offset(size, scaled),
+        (f64_to_f32((1600.0 / 1.5 - f64::from(size.0)) / 2.0), f64_to_f32((1200.0 / 1.5 - f64::from(size.1)) / 2.0))
+    );
+
+    // A menu larger than the game is clamped to its top-left rather than going negative.
+    assert_eq!(menu_offset((2000.0, 2000.0), Screen { bounds, ..SCREEN }), (0.0, 0.0));
+
+    // And through the card the overlay draws: the config's anchor is ignored for the menu.
+    let app = overlay_app();
+    let menu = widget_id(&app, widgets::menu::WM_TYPE);
+    let cards = app.cards_for(true, SCREEN, None);
+    assert_eq!(cards[0].wm_id, Some(menu));
+    assert_eq!(cards[0].offset, (left, top));
+    assert_ne!(
+        cards[0].offset,
+        anchored_offset("tl", (5.0, 5.0), size, Screen { bounds, ..SCREEN }),
+        "the menu is not at its config anchor"
     );
 }
 
@@ -623,10 +625,6 @@ fn a_window_is_sized_for_what_it_draws() {
     assert_eq!(window_size(GameId::Poe1, &Shown::PriceCheck), Some((crate::poe1::price_check::WIDTH, HEIGHT)));
     assert_eq!(window_size(GameId::Poe1, &Shown::Poe2), Some((crate::poe2::price_check::WIDTH, HEIGHT)));
     assert_eq!(
-        window_size(GameId::Poe1, &Shown::QuickMath),
-        Some((crate::quick_math::WIDTH, crate::quick_math::HEIGHT))
-    );
-    assert_eq!(
         window_size(GameId::Poe1, &Shown::Widget(widgets::Kind::Menu.name().to_owned())),
         Some(widgets::scene_size(GameId::Poe1, widgets::Kind::Menu))
     );
@@ -651,7 +649,6 @@ fn only_widgets_are_the_overlay() {
     assert!(is_overlay(&Shown::PriceCheck));
     assert!(is_overlay(&Shown::Poe2));
     assert!(is_overlay(&Shown::ItemCheck));
-    assert!(is_overlay(&Shown::QuickMath), "Wraex's bar is drawn in the overlay window");
     assert!(is_overlay(&Shown::Widget(widgets::Kind::Menu.name().to_owned())));
     assert!(!is_overlay(&Shown::Settings));
     assert!(!is_overlay(&Shown::None));
@@ -768,67 +765,6 @@ fn a_broken_config_falls_back_to_an_empty_host_config() {
     assert_eq!(host.shortcuts, Vec::new());
     assert_eq!(host.overlay_key, "Shift + Space");
     assert_eq!(host.language, "en");
-}
-
-/// Wraex's own quick-math hotkey is appended to the game's shortcuts, in both the translated
-/// and the fallback path. A config without the key gets `Alt + M`; a cleared one adds nothing;
-/// a configured one is used as it is.
-#[test]
-fn the_quick_math_hotkey_comes_from_the_config() {
-    fn trigger(host: &HostConfig) -> Option<&ShortcutAction> {
-        host.shortcuts
-            .iter()
-            .find(|entry| entry.action == Action::TriggerEvent { target: crate::quick_math::WM_TYPE.to_owned() })
-    }
-
-    let default = host_config(GameId::Poe1, &config());
-    let entry = trigger(&default).expect("the default config's quick-math hotkey");
-    assert_eq!(entry.shortcut, crate::quick_math::DEFAULT_KEY);
-    assert_eq!(entry.shortcut, "Alt + M");
-    assert!(entry.keep_mod_keys, "the game keeps the modifiers the user holds");
-
-    let mut cleared = config();
-    cleared[crate::quick_math::CONFIG_KEY] = serde_json::Value::Null;
-    assert!(trigger(&host_config(GameId::Poe1, &cleared)).is_none(), "the user cleared it");
-
-    let mut custom = config();
-    custom[crate::quick_math::CONFIG_KEY] = serde_json::json!("Ctrl + Q");
-    assert_eq!(trigger(&host_config(GameId::Poe1, &custom)).map(|entry| entry.shortcut.as_str()), Some("Ctrl + Q"));
-
-    // The fallback path (a config the game's translation rejects) adds it too.
-    let fallback = host_config(GameId::Poe1, &serde_json::json!({ "quickMathKey": "Ctrl + Q" }));
-    assert_eq!(trigger(&fallback).map(|entry| entry.shortcut.as_str()), Some("Ctrl + Q"));
-}
-
-/// The bar's typing capture is armed exactly while it can do something: the bar is open, the
-/// keyboard hook exists, and the overlay does not hold the keyboard yet.
-#[test]
-fn the_typing_capture_is_armed_only_while_the_bar_waits_for_the_focus() {
-    // (bar open, hook, the window a key would reach)
-    assert!(
-        capture_wanted(CaptureState { bar_open: true, has_watcher: true, owner: KeyOwner::Game }),
-        "the bar waits for its first key"
-    );
-    assert!(
-        capture_wanted(CaptureState { bar_open: true, has_watcher: true, owner: KeyOwner::OverlayPending }),
-        "the hand-over is under way"
-    );
-    assert!(
-        !capture_wanted(CaptureState { bar_open: false, has_watcher: true, owner: KeyOwner::Game }),
-        "a closed bar lets every key through"
-    );
-    assert!(
-        !capture_wanted(CaptureState { bar_open: true, has_watcher: false, owner: KeyOwner::Game }),
-        "no hook to capture with"
-    );
-    assert!(
-        !capture_wanted(CaptureState { bar_open: true, has_watcher: true, owner: KeyOwner::Overlay }),
-        "the overlay window already has the keyboard"
-    );
-    assert!(
-        !capture_wanted(CaptureState { bar_open: true, has_watcher: true, owner: KeyOwner::Elsewhere }),
-        "another application's keys are never taken"
-    );
 }
 
 /// The price-check hotkey's whole effect: `MAIN->CLIENT::item-text` opens the window on the
@@ -1065,19 +1001,6 @@ fn escape_closes_the_card_and_gives_the_game_its_focus() {
     assert_eq!(app.shown(), Shown::None);
 }
 
-/// The bar is `hide-on-blur` like the checks: the game taking the focus (Escape through the
-/// overlay, a background click, alt-tab) closes it.
-#[test]
-fn the_game_taking_the_focus_closes_the_quick_math_bar() {
-    let mut app = overlay_app();
-    app.quick_math.open();
-    assert_eq!(app.shown_in(false), Shown::QuickMath);
-
-    apply_overlay_event(OverlayEvent::FocusChange { game: true, overlay: false, using_hotkey: false }, &mut app);
-    assert!(!app.quick_math.open, "the bar closed with the overlay");
-    assert_eq!(app.shown_in(false), Shown::None);
-}
-
 /// The game taking the focus back (the player clicked into it) closes a non-pinned widget, as
 /// `OverlayWindow.vue`'s `focus-change` handler does.
 #[test]
@@ -1277,7 +1200,7 @@ fn overlay_runtime(app: App) -> rune::Runtime<App> {
 
 /// The `wmId`s of the cards the overlay draws over the game, in paint order.
 fn card_ids(app: &App) -> Vec<Option<u32>> {
-    app.cards_for(true, SCREEN, None, None).iter().map(|card| card.wm_id).collect()
+    app.cards_for(true, SCREEN, None).iter().map(|card| card.wm_id).collect()
 }
 
 /// The saved config, read the way the next start reads it.
@@ -1368,17 +1291,6 @@ fn chat_hotkey(app: &App, text: &str) -> ShortcutAction {
         .find(|entry| matches!(&entry.action, Action::PasteInChat { text: command, .. } if command.as_str() == text))
         .cloned()
         .unwrap_or_else(|| panic!("no `{text}` chat hotkey"))
-}
-
-/// Wraex's quick-math hotkey (`trigger-event` to `quick-math`).
-fn quick_math_hotkey(app: &App) -> ShortcutAction {
-    let live = app.live.as_ref().expect("the live shell");
-    live.shortcuts
-        .actions()
-        .iter()
-        .find(|entry| entry.action == Action::TriggerEvent { target: crate::quick_math::WM_TYPE.to_owned() })
-        .cloned()
-        .expect("the config's quick-math hotkey")
 }
 
 /// A hotkey press as Rune delivers it: the handler `Live::register_hotkeys` installs, which is
@@ -1610,37 +1522,6 @@ fn a_chat_command_works_again_after_its_clipboard_restore() {
     assert_eq!(*written.lock().unwrap(), vec!["/hideout", "a password", "/hideout"], "the second press goes through");
 }
 
-/// The quick-math hotkey through the real path: it opens the bar (standalone here, with no
-/// window to sit over), the shell draws it, and Enter's value goes to the clipboard as it is.
-#[test]
-fn the_quick_math_hotkey_opens_the_bar_and_enter_copies_the_value() {
-    let mut app = live_app("quick-math", TestClipboard::default());
-    press(&mut app, quick_math_hotkey);
-    assert!(app.quick_math.open, "the hotkey opened the bar");
-    poll(&mut app);
-    assert_eq!(drawn(&app), vec![Shown::QuickMath], "the shell draws the bar's card");
-
-    // Enter, as the field's handler runs it.
-    app.quick_math.set_input("1.5k / 3");
-    assert_eq!(app.quick_math.submit().as_deref(), Some("500"));
-    poll(&mut app);
-    assert!(!app.quick_math.open, "Enter closed the bar");
-    assert_eq!(
-        app.live.as_mut().expect("the live shell").clipboard.read_text(),
-        "500",
-        "the plain value, not the grouped one"
-    );
-    assert!(drawn(&app).is_empty(), "nothing is left to draw: {:?}", drawn(&app));
-
-    // The hotkey toggles it closed again too.
-    press(&mut app, quick_math_hotkey);
-    poll(&mut app);
-    press(&mut app, quick_math_hotkey);
-    assert!(!app.quick_math.open);
-    poll(&mut app);
-    assert_eq!(drawn(&app), []);
-}
-
 /// `Widget.vue`'s move handles through the real path: a drag of the stopwatch's centre handle
 #[test]
 fn dragging_a_widgets_handle_moves_it_and_saves_the_anchor() {
@@ -1679,7 +1560,7 @@ fn dragging_a_widgets_handle_moves_it_and_saves_the_anchor() {
     runtime.pointer_move(400.0, 300.0);
     runtime.frame(1.0 / 60.0);
     assert_eq!(runtime.state.widgets.as_ref().unwrap().widget(timer).unwrap().anchor(), (25.0, 25.0));
-    let cards = runtime.state.cards_for(true, SCREEN, None, None);
+    let cards = runtime.state.cards_for(true, SCREEN, None);
     let card = cards.iter().find(|card| card.wm_id == Some(timer)).expect("the timer's card");
     assert_eq!(card.offset, anchored_offset("cc", (25.0, 25.0), size, SCREEN));
 
@@ -1703,7 +1584,7 @@ fn dragging_a_widgets_handle_moves_it_and_saves_the_anchor() {
     assert_eq!(widget.anchor(), (25.0, 25.0));
     assert_eq!(widget.zorder(), Some(2.0));
     assert_eq!(card_ids(&restarted), vec![Some(menu), Some(timer)], "the menu, then the stopwatch");
-    let cards = restarted.cards_for(true, SCREEN, None, None);
+    let cards = restarted.cards_for(true, SCREEN, None);
     assert_eq!(cards[1].offset, anchored_offset("cc", (25.0, 25.0), size, SCREEN));
 }
 

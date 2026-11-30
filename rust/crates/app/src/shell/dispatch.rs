@@ -36,11 +36,10 @@ pub enum Request {
     /// `MAIN->CLIENT::widget-action`: a widget's hotkey (the delve grid's toggle, a timer's
     /// start/stop).
     WidgetAction { target: String, elapsed_ms: u64 },
-    /// The quick-math bar's hotkey (Wraex's own `quickMathKey`): open it at the cursor, or close
-    /// it if it is already up.
-    QuickMath,
     /// Draw the widget the config's `wmWants` now shows (`wm.show(wmId)` from the menu).
     ShowWidget(u32),
+    /// The quick bar's result: write it to the clipboard and hand the game its focus back.
+    CopyText(String),
     /// Nothing the port does yet, and why.
     Unsupported(String),
 }
@@ -106,6 +105,7 @@ pub fn widget_request(action: &crate::widgets::Action) -> Request {
         Action::StashSearch(text) => Request::StashSearch(text.clone()),
         // Applied by `App::poll` (`open_picked_item`), which has the parsed item.
         Action::PriceCheckItem(_) => Request::Unsupported("price-check item".to_owned()),
+        Action::CopyText(text) => Request::CopyText(text.clone()),
     }
 }
 
@@ -128,15 +128,7 @@ pub fn shortcut_requests(events: Vec<ShortcutEvent>, elapsed_ms: u64) -> Vec<Req
                     other => Request::Unsupported(format!("item text for {other}")),
                 }
             }
-            ShortcutEvent::WidgetAction { target } => {
-                // Wraex's own bar, not an upstream widget: its hotkey is a `trigger-event` like
-                // the delve grid's, but the shell opens a window rather than a widget action.
-                if target == crate::quick_math::WM_TYPE {
-                    Request::QuickMath
-                } else {
-                    Request::WidgetAction { target, elapsed_ms }
-                }
-            }
+            ShortcutEvent::WidgetAction { target } => Request::WidgetAction { target, elapsed_ms },
             ShortcutEvent::OcrRequest { target, .. } => Request::Unsupported(format!("OCR for {target}")),
         })
         .collect()
@@ -197,14 +189,6 @@ mod tests {
         assert_eq!(
             shortcut_requests(vec![ShortcutEvent::WidgetAction { target: "stopwatch-start-stop:3".to_owned() }], 1234),
             vec![Request::WidgetAction { target: "stopwatch-start-stop:3".to_owned(), elapsed_ms: 1234 }]
-        );
-    }
-
-    #[test]
-    fn the_quick_math_hotkey_opens_the_bar_rather_than_a_widget_action() {
-        assert_eq!(
-            shortcut_requests(vec![ShortcutEvent::WidgetAction { target: crate::quick_math::WM_TYPE.to_owned() }], 0),
-            vec![Request::QuickMath]
         );
     }
 

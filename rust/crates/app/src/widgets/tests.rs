@@ -16,7 +16,16 @@ use wraex_core::GameId;
 
 use crate::widgets::item_search::Tab;
 use crate::widgets::{self, Action, Kind, Wants};
-use crate::{App, theme, view};
+use crate::{App, quick_math, theme, view};
+
+/// The PoE1 rates the quick-bar tests convert with: 200 chaos to a divine, freshly loaded.
+fn poe1_rates() -> quick_math::Rates {
+    quick_math::Rates {
+        currencies: quick_math::poe1_currencies(Some(200.0)),
+        source: "poe.ninja",
+        loaded_at_ms: Some(1_700_000_000_000),
+    }
+}
 
 fn runtime(kind: Kind) -> Runtime<App> {
     runtime_game(GameId::Poe1, kind)
@@ -201,13 +210,13 @@ fn the_menu_search_filters_widgets_and_add_rows() {
 fn the_menu_arrow_keys_move_the_selection() {
     let mut runtime = runtime(Kind::Menu);
     click(&mut runtime, "widget-menu-paste-input");
-    // The rows are item search (3), map rolling (4), dump sorting (5), ...; the second is 4.
+    // Empty, the first row is the `Settings` command; the widget rows follow (item search is
+    // 3, map rolling 4, dump sorting 5, ...), then the add rows.
     runtime.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
     runtime.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
-    runtime.key(rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() });
     runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
     runtime.frame(1.0 / 60.0);
-    assert_eq!(actions(&mut runtime), vec![Action::Show(4)], "the second row was selected");
+    assert_eq!(actions(&mut runtime), vec![Action::Show(4)], "the second widget row was selected");
 }
 
 /// Enter on an "Add widget" row creates that widget (`wm.create`), as the old popover did.
@@ -252,13 +261,106 @@ fn the_poe2_add_rows_list_the_notepad() {
 #[test]
 fn the_menu_footer_hints_act() {
     let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    // Empty, the first row is the `Settings` command; one Down selects the first widget.
+    runtime.key(rune::KeyEvent { key: rune::Key::Down, mods: rune::Mods::default() });
     click(&mut runtime, "widget-menu-hint-toggle");
-    assert_eq!(actions(&mut runtime), vec![Action::Show(3)], "the first row's widget shows");
+    assert_eq!(actions(&mut runtime), vec![Action::Show(3)], "the first widget row shows");
 
     click(&mut runtime, "widget-menu-paste-input");
     runtime.key(rune::KeyEvent { key: rune::Key::Command(','), mods: rune::Mods::default() });
     runtime.frame(1.0 / 60.0);
     assert_eq!(actions(&mut runtime), vec![Action::EditInSettings(2)]);
+}
+
+/// The empty box's primary hint is the selected `Settings` command, which Ctrl+, also opens.
+#[test]
+fn the_empty_menu_offers_the_settings_command_first() {
+    let mut runtime = runtime(Kind::Menu);
+    assert!(runtime.find("widget-menu-command-settings").is_some());
+    assert_eq!(text_of(&runtime, "widget-menu-hint-toggle-label").as_deref(), Some("Open"));
+    click(&mut runtime, "widget-menu-command-settings");
+    assert_eq!(actions(&mut runtime), vec![Action::EditInSettings(2)]);
+}
+
+/// Typing maths converts with the overlay's rates: the result is the first row, Enter copies
+/// the plain value, records the expression and clears the box.
+#[test]
+fn the_menu_converts_currency_and_copies_the_plain_value() {
+    let mut runtime = runtime(Kind::Menu);
+    overlay_mut(&mut runtime).rates = Some(poe1_rates());
+    overlay_mut(&mut runtime).now_ms = 1_700_000_000_000;
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.paste("1d to c");
+    runtime.frame(1.0 / 60.0);
+
+    assert_eq!(text_of(&runtime, "widget-menu-result").as_deref(), Some("200 c"));
+    assert_eq!(text_of(&runtime, "widget-menu-hint-toggle-label").as_deref(), Some("Copy"), "the result is selected");
+    assert_eq!(
+        text_of(&runtime, "widget-menu-result-caption").as_deref(),
+        Some("1 div = 200 c \u{b7} poe.ninja \u{b7} just now")
+    );
+    assert!(runtime.find("widget-menu-entry-3").is_none(), "a conversion hides the widget rows");
+
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(actions(&mut runtime), vec![Action::CopyText("200".to_owned())]);
+    assert_eq!(overlay(&runtime).math_history.recent(5).collect::<Vec<_>>(), ["1d to c"]);
+    assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some(""), "the box is cleared");
+}
+
+/// `sett` finds the `Settings` command and Enter opens the settings window.
+#[test]
+fn the_menu_finds_settings_and_opens_it() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.paste("sett");
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(text_of(&runtime, "widget-menu-command-settings-title").as_deref(), Some("Settings"));
+    assert!(runtime.find("widget-menu-entry-3").is_none(), "no widget matches `sett`");
+
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(actions(&mut runtime), vec![Action::EditInSettings(2)]);
+}
+
+/// `5 +` is an expression still being typed: a muted `…` row that Enter does nothing with.
+#[test]
+fn an_unfinished_expression_shows_a_muted_row() {
+    let mut runtime = runtime(Kind::Menu);
+    click(&mut runtime, "widget-menu-paste-input");
+    runtime.paste("5 +");
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(text_of(&runtime, "widget-menu-result").as_deref(), Some("\u{2026}"));
+    assert!(runtime.find("widget-menu-entry-3").is_none(), "a maths text hides the widget rows");
+
+    runtime.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+    runtime.frame(1.0 / 60.0);
+    assert!(actions(&mut runtime).is_empty(), "Enter on `…` does nothing");
+    assert_eq!(overlay(&runtime).math_history.recent(5).count(), 0);
+    assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some("5 +"));
+}
+
+/// The empty box lists the recent expressions newest first, with their current values; pressing
+/// one puts it back in the box.
+#[test]
+fn the_empty_menu_lists_the_recent_expressions() {
+    let mut runtime = runtime(Kind::Menu);
+    overlay_mut(&mut runtime).math_history.push("1+1");
+    overlay_mut(&mut runtime).math_history.push("2*3");
+    runtime.invalidate();
+    runtime.frame(1.0 / 60.0);
+
+    assert!(runtime.find("widget-menu-recent-header").is_some());
+    assert_eq!(text_of(&runtime, "widget-menu-recent-0-expression").as_deref(), Some("2*3"));
+    assert_eq!(text_of(&runtime, "widget-menu-recent-0-value").as_deref(), Some("6"));
+    assert_eq!(text_of(&runtime, "widget-menu-recent-1-expression").as_deref(), Some("1+1"));
+    assert_eq!(text_of(&runtime, "widget-menu-recent-1-value").as_deref(), Some("2"));
+
+    click(&mut runtime, "widget-menu-recent-0");
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(text_of(&runtime, "widget-menu-paste-input").as_deref(), Some("2*3"));
+    assert_eq!(text_of(&runtime, "widget-menu-result").as_deref(), Some("6"), "the restored expression evaluates");
 }
 
 /// `WidgetTimer.vue`: start, tick, pause, reset, on the runtime's clock, and the `paused` badge

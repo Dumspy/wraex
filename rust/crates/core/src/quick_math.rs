@@ -5,15 +5,17 @@
 //! stays game-agnostic. The language is small on purpose: decimal numbers with an
 //! optional unit suffix (`k` and `m` by default), `+ - * /` with the usual
 //! precedence, unary signs and parentheses. [`Units`] is the hook for
-//! currency-aware maths: issue #7 passes units that know `div` and `c` to
-//! [`evaluate_with`], so this module never learns a game's currency names.
+//! currency-aware maths: [`evaluate_currency`] passes a game's [`Currencies`] to
+//! the parser, so this module never learns a game's currency names.
 //!
 //! A tokenizer with byte offsets feeds a recursive-descent parser that evaluates
 //! while it parses. Nesting (parentheses and unary signs) is capped at
 //! [`MAX_DEPTH`], so no input can exhaust the stack.
 
-/// What a word after a number means: `k` → 1 000. Issue #7 will add currency
-/// words (`div`, `c`) through this hook, so keep it a trait.
+use std::cell::RefCell;
+
+/// What a word after a number means: `k` → 1 000. [`Currencies`] adds a game's
+/// currency words (`div`, `c`) through this hook, so keep it a trait.
 pub trait Units {
     /// The factor a number followed by `word` is multiplied by, or `None` for a
     /// word it does not know. `word` arrives as typed; the implementation
@@ -113,6 +115,95 @@ pub fn evaluate_with(input: &str, units: &dyn Units) -> Result<f64, QuickMathErr
     let mut parser = Parser { tokens: &tokens, pos: 0, units };
     let value = parser.expression(0)?;
     parser.peek_at().map_or(Ok(value), |at| Err(QuickMathError::UnexpectedToken { at }))
+}
+
+/// One currency the bar knows, valued in the base currency.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Currency {
+    /// The short name the result is shown with, e.g. `"div"`, `"c"`, `"ex"`.
+    pub short: String,
+    /// Every word that names it, lowercase, e.g. `["d", "div", "divine", "divines"]`.
+    /// `short` must be among them.
+    pub aliases: Vec<String>,
+    /// How many base-currency units one of it is worth (the base currency itself is
+    /// `1.0`).
+    pub value: f64,
+}
+
+/// The currencies an evaluation knows: `base` is the `short` of the one every
+/// amount is converted through.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Currencies {
+    /// The `short` of the base currency every [`Currency::value`] is expressed in.
+    pub base: String,
+    /// The currencies the bar offers.
+    pub list: Vec<Currency>,
+}
+
+impl Currencies {
+    /// The currency a word names (case-insensitive alias match).
+    pub fn find(&self, word: &str) -> Option<&Currency> {
+        self.list.iter().find(|currency| currency.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(word)))
+    }
+}
+
+/// `k` and `m` first, then the currency aliases, so a currency can never shadow
+/// the default thousand and million.
+impl Units for Currencies {
+    fn factor(&self, word: &str) -> Option<f64> {
+        Suffixes.factor(word).or_else(|| self.find(word).map(|currency| currency.value))
+    }
+}
+
+/// A result and the currency it is in; `None` for a plain number.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Amount {
+    /// The amount in [`Amount::unit`]'s currency, or a plain number without one.
+    pub value: f64,
+    /// A [`Currency::short`], or `None` for a plain number.
+    pub unit: Option<String>,
+}
+
+/// `input` with currency-aware units: `3div * 2`, `450c / 12`, `450 to div`.
+///
+/// A trailing `to <currency>` or `in <currency>` converts into that currency:
+/// `1d to c` is 200 `c`. Without one, the result stays in the single currency the
+/// expression named (`3div * 2` is 6 `div`), comes out in the base currency when
+/// several were mixed (`2.5div - 300c` is 200 `c`), and stays a plain number when
+/// none was named (`1.5k / 3` is 500).
+pub fn evaluate_currency(input: &str, currencies: &Currencies) -> Result<Amount, QuickMathError> {
+    let mut tokens = tokenize(input)?;
+    let target = strip_target(&mut tokens, currencies)?;
+    if is_still_typing(&tokens, currencies) {
+        return Err(QuickMathError::UnexpectedEnd);
+    }
+    if tokens.is_empty() {
+        return Err(QuickMathError::Empty);
+    }
+    let recorder = Recorder::new(currencies);
+    let value = {
+        let mut parser = Parser { tokens: &tokens, pos: 0, units: &recorder };
+        let value = parser.expression(0)?;
+        if let Some(at) = parser.peek_at() {
+            return Err(QuickMathError::UnexpectedToken { at });
+        }
+        value
+    };
+    let named = recorder.named.into_inner();
+    if let Some(currency) = target {
+        return Ok(Amount { value: divide(value, currency.value)?, unit: Some(currency.short.clone()) });
+    }
+    let single = match named.split_first() {
+        Some((first, rest)) if rest.iter().all(|short| short == first) => currencies.find(first),
+        _ => None,
+    };
+    if let Some(currency) = single {
+        return Ok(Amount { value: divide(value, currency.value)?, unit: Some(currency.short.clone()) });
+    }
+    if named.is_empty() {
+        return Ok(Amount { value, unit: None });
+    }
+    Ok(Amount { value, unit: Some(currencies.base.clone()) })
 }
 
 /// How the result is copied to the clipboard: plain ASCII, no grouping, at most
@@ -319,6 +410,90 @@ enum Op {
     Sub,
     Mul,
     Div,
+}
+
+/// [`Units`] that answers like `currencies` and remembers every currency it named.
+struct Recorder<'a> {
+    currencies: &'a Currencies,
+    named: RefCell<Vec<String>>,
+}
+
+impl<'a> Recorder<'a> {
+    const fn new(currencies: &'a Currencies) -> Self {
+        Self { currencies, named: RefCell::new(Vec::new()) }
+    }
+}
+
+impl Units for Recorder<'_> {
+    fn factor(&self, word: &str) -> Option<f64> {
+        if let Some(factor) = Suffixes.factor(word) {
+            return Some(factor);
+        }
+        let currency = self.currencies.find(word)?;
+        self.named.borrow_mut().push(currency.short.clone());
+        Some(currency.value)
+    }
+}
+
+/// `value / divisor`, refusing a zero divisor the way the parser does.
+fn divide(value: f64, divisor: f64) -> Result<f64, QuickMathError> {
+    if divisor == 0.0 {
+        return Err(QuickMathError::DivisionByZero);
+    }
+    finite(value / divisor)
+}
+
+/// Whether `word` is the `to`/`in` a conversion target follows, case-insensitively.
+const fn is_connector(word: &str) -> bool {
+    word.eq_ignore_ascii_case("to") || word.eq_ignore_ascii_case("in")
+}
+
+/// Whether `word` is the start of `to`/`in` (`t`, `i`), which is the user still
+/// typing rather than an unknown unit.
+fn is_partial_connector(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    ["to", "in"].iter().any(|connector| connector.len() > lower.len() && connector.starts_with(lower.as_str()))
+}
+
+/// Whether the input stops inside a word the user is still typing (`1d t` → `to`),
+/// so raising [`QuickMathError::UnknownUnit`] would be premature.
+fn is_still_typing(tokens: &[Token], currencies: &Currencies) -> bool {
+    let Some(Token { kind: TokenKind::Word(word), .. }) = tokens.last() else {
+        return false;
+    };
+    if is_connector(word) || currencies.factor(word).is_some() {
+        return false;
+    }
+    is_partial_connector(word)
+}
+
+/// The currency a trailing `to`/`in` names, with those two tokens removed.
+///
+/// A trailing bare `to`/`in` is [`QuickMathError::UnexpectedEnd`]: the user has not
+/// typed the target's name yet.
+fn strip_target<'a>(
+    tokens: &mut Vec<Token>,
+    currencies: &'a Currencies,
+) -> Result<Option<&'a Currency>, QuickMathError> {
+    let Some(Token { at, kind: TokenKind::Word(word) }) = tokens.last() else {
+        return Ok(None);
+    };
+    if is_connector(word) {
+        return Err(QuickMathError::UnexpectedEnd);
+    }
+    let target_at = *at;
+    let target = word.clone();
+    let Some(Token { kind: TokenKind::Word(connector), .. }) = tokens.get(tokens.len().saturating_sub(2)) else {
+        return Ok(None);
+    };
+    if !is_connector(connector) {
+        return Ok(None);
+    }
+    let Some(currency) = currencies.find(&target) else {
+        return Err(QuickMathError::UnknownUnit { at: target_at, word: target });
+    };
+    tokens.truncate(tokens.len().saturating_sub(2));
+    Ok(Some(currency))
 }
 
 struct Parser<'a> {
@@ -706,5 +881,90 @@ mod tests {
                 let _ = format_grouped(value);
             }
         }
+    }
+
+    /// PoE1-like currencies: chaos is the base, 200 chaos to a divine, half a chaos
+    /// to an exalted orb.
+    fn poe1_currencies() -> Currencies {
+        Currencies {
+            base: "c".to_owned(),
+            list: vec![
+                super::Currency {
+                    short: "c".to_owned(),
+                    aliases: vec!["c".to_owned(), "chaos".to_owned()],
+                    value: 1.0,
+                },
+                super::Currency {
+                    short: "div".to_owned(),
+                    aliases: vec!["d".to_owned(), "div".to_owned(), "divine".to_owned(), "divines".to_owned()],
+                    value: 200.0,
+                },
+                super::Currency {
+                    short: "ex".to_owned(),
+                    aliases: vec!["ex".to_owned(), "exa".to_owned(), "exalt".to_owned(), "exalted".to_owned()],
+                    value: 0.5,
+                },
+            ],
+        }
+    }
+
+    /// `evaluate_currency` with the PoE1-like currencies, unwrapped for the cases
+    /// that must succeed.
+    fn amount(input: &str) -> (f64, Option<String>) {
+        match evaluate_currency(input, &poe1_currencies()) {
+            Ok(Amount { value, unit }) => (value, unit),
+            Err(error) => panic!("{input:?} failed: {error}"),
+        }
+    }
+
+    #[test]
+    fn currency_targets_convert() {
+        assert_eq!(amount("1d to c"), (200.0, Some("c".to_owned())));
+        assert_eq!(amount("1 div in chaos"), (200.0, Some("c".to_owned())));
+        assert_eq!(amount("3div in chaos"), (600.0, Some("c".to_owned())));
+        assert_eq!(amount("400c to d"), (2.0, Some("div".to_owned())));
+        // The expression named no currency, so its numbers are already base units.
+        assert_eq!(amount("450 to div"), (2.25, Some("div".to_owned())));
+        assert_eq!(amount("1 ex to c"), (0.5, Some("c".to_owned())));
+        // Aliases and the connector are case-insensitive.
+        assert_eq!(amount("1D TO C"), (200.0, Some("c".to_owned())));
+    }
+
+    #[test]
+    fn currency_results_keep_their_place() {
+        // One currency: the result stays in it.
+        assert_eq!(amount("3div * 2"), (6.0, Some("div".to_owned())));
+        assert_eq!(amount("450c / 12"), (37.5, Some("c".to_owned())));
+        assert_eq!(amount("1 div + 2 div"), (3.0, Some("div".to_owned())));
+        // Mixed currencies come out in the base one.
+        assert_eq!(amount("2.5div - 300c"), (200.0, Some("c".to_owned())));
+        // No currency named: a plain number, as `evaluate_with` gives it.
+        assert_eq!(amount("1.5k / 3"), (500.0, None));
+        assert_eq!(amount("2.5m"), (2_500_000.0, None));
+    }
+
+    #[test]
+    fn incomplete_targets_are_not_errors_yet() {
+        let currencies = poe1_currencies();
+        for input in ["1d to", "1d in", "1d t", "1d i"] {
+            assert_eq!(evaluate_currency(input, &currencies), Err(QuickMathError::UnexpectedEnd));
+        }
+        // Nothing but the target names: nothing to evaluate.
+        assert_eq!(evaluate_currency("to c", &currencies), Err(QuickMathError::Empty));
+    }
+
+    #[test]
+    fn unknown_currency_words_stay_unknown_units() {
+        let currencies = poe1_currencies();
+        assert_eq!(
+            evaluate_currency("1d to x", &currencies),
+            Err(QuickMathError::UnknownUnit { at: 6, word: "x".to_owned() })
+        );
+        assert_eq!(
+            evaluate_currency("1 foo", &currencies),
+            Err(QuickMathError::UnknownUnit { at: 2, word: "foo".to_owned() })
+        );
+        // A word after a number is only a unit when the number wants one.
+        assert_eq!(evaluate_currency("1d to 5", &currencies), Err(QuickMathError::UnexpectedToken { at: 3 }));
     }
 }

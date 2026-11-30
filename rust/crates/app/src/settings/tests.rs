@@ -124,15 +124,6 @@ fn every_settings_page_shows_its_labels() {
         assert!(has_text(&hotkeys, "Auto-hide Mode"), "{game:?}: price check hotkey row");
         assert!(hotkeys.find("hotkeys-overlay-input").is_some(), "{game:?}: overlay key field");
         assert_eq!(text_of(&hotkeys, "hotkeys-price-check-ctrl-label").as_deref(), Some("Ctrl"));
-        // Wraex's own bar: a row of its own, with the default hotkey from `fill_defaults`.
-        assert!(has_text(&hotkeys, "Quick math"), "{game:?}: quick-math row");
-        let keys: Vec<String> =
-            (0..2).filter_map(|index| text_of(&hotkeys, &format!("hotkeys-quick-math-input-key-{index}"))).collect();
-        assert_eq!(
-            keys,
-            crate::quick_math::DEFAULT_KEY.split(" + ").collect::<Vec<_>>(),
-            "{game:?}: the bar's default hotkey"
-        );
         assert!(has_text(&hotkeys, "Stash tab scrolling"), "{game:?}: stash scroll");
 
         let chat = scene(game, Page::Chat);
@@ -259,41 +250,6 @@ fn recording_a_hotkey_produces_upstreams_string() {
         rune::KeyEvent { key: rune::Key::Function(12), mods: rune::Mods { ctrl: true, ..rune::Mods::default() } },
     );
     assert_eq!(runtime.state.settings.as_ref().unwrap().string(Field::Root("overlayKey")), "Ctrl + Alt + D");
-}
-
-/// The bar's own hotkey row writes and clears `quickMathKey`, Wraex's root key.
-#[test]
-fn recording_the_quick_math_hotkey_writes_its_root_key() {
-    let key = crate::quick_math::CONFIG_KEY;
-    let mut runtime = scene(GameId::Poe1, Page::Hotkeys);
-    assert_eq!(
-        runtime.state.settings.as_ref().unwrap().string(Field::Root(key)),
-        crate::quick_math::DEFAULT_KEY,
-        "the default config carries the default hotkey"
-    );
-
-    click(&mut runtime, "hotkeys-quick-math-input");
-    release(
-        &mut runtime,
-        rune::KeyEvent {
-            key: rune::Key::Text("Q".to_owned()),
-            mods: rune::Mods { ctrl: true, ..rune::Mods::default() },
-        },
-    );
-    let settings = runtime.state.settings.as_ref().unwrap();
-    assert_eq!(settings.string(Field::Root(key)), "Ctrl + Q");
-    let keys: Vec<String> =
-        (0..2).filter_map(|index| text_of(&runtime, &format!("hotkeys-quick-math-input-key-{index}"))).collect();
-    assert_eq!(keys, ["Ctrl", "Q"], "one keycap per key");
-
-    // Backspace clears it (the field is not required): `null` means no hotkey.
-    click(&mut runtime, "hotkeys-quick-math-input");
-    release_named(&mut runtime, "Backspace");
-    assert_eq!(
-        runtime.state.settings.as_ref().unwrap().config[key],
-        serde_json::Value::Null,
-        "clearing writes null, which the host config reads as no hotkey"
-    );
 }
 
 /// A release of one named key, with no modifiers.
@@ -635,40 +591,6 @@ fn a_live_settings_window_does_not_paint_the_backdrop() {
     let (fill, card_top) = root_fill_and_card_top(App::settings_scene(GameId::Poe1, Page::General));
     assert_eq!(fill, theme::ds::backdrop(), "a scene keeps the backdrop");
     assert!(card_top > 0.0, "a scene centres the card: {card_top}");
-}
-
-#[test]
-fn a_config_without_the_quick_math_key_gets_its_default() {
-    for game in [GameId::Poe1, GameId::Poe2] {
-        // Upstream's defaults know nothing about Wraex's bar.
-        let upstream = match game {
-            GameId::Poe2 => wraex_poe2::config::default_config(),
-            GameId::Poe1 => wraex_poe1::config::default_config(),
-        };
-        assert!(
-            !matches!(
-                &upstream,
-                serde_json::Value::Object(config) if config.contains_key(crate::quick_math::CONFIG_KEY)
-            ),
-            "{game:?}"
-        );
-        let loaded = load(game, Some(&upstream.to_string()));
-        assert_eq!(
-            loaded.config[crate::quick_math::CONFIG_KEY],
-            serde_json::Value::String(crate::quick_math::DEFAULT_KEY.to_owned()),
-            "{game:?}: the missing key gets the default"
-        );
-        assert_eq!(
-            default_config(game)[crate::quick_math::CONFIG_KEY],
-            serde_json::Value::String("Alt + M".to_owned()),
-            "{game:?}"
-        );
-        // A cleared key is kept, not defaulted again.
-        let mut cleared = default_config(game);
-        cleared[crate::quick_math::CONFIG_KEY] = serde_json::Value::Null;
-        let loaded = load(game, Some(&cleared.to_string()));
-        assert_eq!(loaded.config[crate::quick_math::CONFIG_KEY], serde_json::Value::Null, "{game:?}");
-    }
 }
 
 #[test]
