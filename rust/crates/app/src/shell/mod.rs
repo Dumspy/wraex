@@ -1888,6 +1888,16 @@ impl Live {
         restart_requested || quit_requested
     }
 
+    /// The PoE1 prices wherever they currently live: the shell keeps the startup fetch warm
+    /// until the first price check takes it, and the price check window owns the list from then
+    /// on. A list for another league is not the live game's, so it is not used.
+    fn poe1_prices(&self, app: &App) -> Option<wraex_poe1::prices::Prices> {
+        self.prices.as_ref().map(|prices| prices.prices().clone()).or_else(|| {
+            (self.game == GameId::Poe1 && app.price_check.league == self.league)
+                .then(|| app.price_check.prices.prices().clone())
+        })
+    }
+
     /// `AppSpec::poll`'s live half: tray clicks, update answers, landed prices, the windows'
     /// recorded actions, and the window itself.
     fn poll(&mut self, app: &mut App, tx: &mut Tx) -> bool {
@@ -1958,6 +1968,13 @@ impl Live {
             && prices.poll()
         {
             changed = true;
+            // The card's deal summary reads poe.ninja: prices landing while it is open reach
+            // it, from the same list `poe1_prices` hands the next item check.
+            if app.ultimatum_check_open()
+                && let Some(prices) = self.poe1_prices(app)
+            {
+                app.set_ultimatum_prices(&prices);
+            }
         }
 
         // The widgets' buttons, and the item check's, record what they want; the shell runs it.
@@ -2025,6 +2042,7 @@ impl App {
             design_kit: false,
             mode: live.mode,
             waker: None,
+            images_seen: 0,
             live: Some(live),
         }
     }
@@ -2041,7 +2059,14 @@ impl App {
     /// app instead.
     pub fn poll_with(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let live_changed = self.with_live(|app, live| live.poll(app, tx)).unwrap_or(false);
-        self.poll(clock) || live_changed
+        let changed = self.poll(clock) || live_changed;
+        // A running stopwatch changes between inputs, and nothing else wakes the window for it.
+        // `App::poll` has just advanced the clocks to `clock`, so this is the time to the next
+        // displayed second: one wake per second, and that frame's poll reports the new second.
+        if let Some(tick) = self.widgets.as_ref().and_then(|overlay| overlay.next_tick_in(clock)) {
+            tx.wake_after(tick);
+        }
+        changed
     }
 
     /// The cards the live overlay draws over the game (Windows with the window followed), in
@@ -2587,6 +2612,25 @@ impl App {
         }
     }
 
+    /// Copy poe.ninja's prices into an open Inscribed Ultimatum item check: the card's deal
+    /// summary reads them. True when the card's prices changed.
+    pub(crate) fn set_ultimatum_prices(&mut self, prices: &wraex_poe1::prices::Prices) -> bool {
+        let Some(check) = self.item_check.as_mut().filter(|check| is_open_ultimatum(check)) else {
+            return false;
+        };
+        if check.prices == *prices {
+            return false;
+        }
+        check.prices.clone_from(prices);
+        true
+    }
+
+    /// Whether an Inscribed Ultimatum item check is open: only then is a price list worth
+    /// copying (the list is poe.ninja's whole overview).
+    pub(crate) fn ultimatum_check_open(&self) -> bool {
+        self.item_check.as_ref().is_some_and(is_open_ultimatum)
+    }
+
     /// `MAIN->CLIENT::item-text` for `item-check`, and its own hotkeys, which press the
     /// button whose page they open.
     fn open_item_check(&mut self, live: &mut Live, text: &str, action: Option<ItemAction>) {
@@ -2606,13 +2650,11 @@ impl App {
             live.warn(format!("the copied text is not a {:?} item", live.game));
             return;
         }
-        // The Ultimatum card's value line reads poe.ninja, which the shell keeps warm: copy the
-        // blob into the widget's own prices, only for an Inscribed Ultimatum.
-        if let Some(check) = self.item_check.as_mut()
-            && check.item().is_some_and(wraex_poe1::ultimatum::is_ultimatum)
-            && let Some(prices) = live.prices.as_ref()
-        {
-            check.prices = prices.prices().clone();
+        // The Ultimatum card's deal summary reads poe.ninja, which the app keeps warm or the
+        // price check window owns once it is open: copy the blob into the widget's prices,
+        // only for an Inscribed Ultimatum.
+        if let Some(prices) = live.poe1_prices(self) {
+            self.set_ultimatum_prices(&prices);
         }
         let requests: Vec<dispatch::Request> = match live.game {
             GameId::Poe2 => self
@@ -3272,6 +3314,11 @@ fn spawn_update_check(handle: &AppHandle<App>) {
             live.updates = worker;
         }
     });
+}
+
+/// An open item check on an Inscribed Ultimatum, whose card reads poe.ninja's prices.
+fn is_open_ultimatum(check: &crate::poe1::item_check::ItemCheck) -> bool {
+    check.open && check.item().is_some_and(wraex_poe1::ultimatum::is_ultimatum)
 }
 
 #[cfg(test)]

@@ -649,6 +649,31 @@ impl Data {
         self.items.find_lines(includes, and_includes).map(parse)
     }
 
+    /// `UnidentifiedResolver.vue`'s `identifiedVariants`: the uniques whose `unique.base` is
+    /// `base_ref`, deduped by `refName`, in iteration order.
+    ///
+    /// The reference searches the raw lines for `JSON.stringify(baseRefName)` (the quoted
+    /// name), which is what [`Data::items_iter`] takes. EE2's files put a space after every
+    /// `:`, so the quoted name is still what the search finds.
+    pub fn unique_variants(&self, base_ref: &str) -> Vec<BaseType> {
+        let includes = wraex_core::js::json_string(base_ref);
+        let mut found: Vec<BaseType> = Vec::new();
+        for variant in self.items_iter(&includes, &[]) {
+            // `match.namespace === 'UNIQUE' && match.unique!.base === baseType`
+            if variant.namespace != Namespace::Unique
+                || variant.unique.as_ref().is_none_or(|unique| unique.base != base_ref)
+            {
+                continue;
+            }
+            // The reference ignores variants for now (`!possible.some(u => u.refName === match.refName)`).
+            if found.iter().any(|possible| possible.ref_name == variant.ref_name) {
+                continue;
+            }
+            found.push(variant);
+        }
+        found
+    }
+
     /// `GEM_NS_NAMES`
     pub fn gem_ns_names(&self) -> &[String] {
         &self.gem_ns_names
@@ -966,6 +991,33 @@ pub(crate) mod tests {
         assert_eq!(matcher.string, "# to maximum Life");
         assert!(data.stat_by_match_str("no such stat text").is_none());
         assert!(data.stats_iter("to maximum Life", &[]).any(|s| s.stat_ref == "# to maximum Life"));
+    }
+
+    #[test]
+    fn finds_the_uniques_of_a_base() {
+        let data = en();
+        // `ITEMS_ITERATOR(JSON.stringify('Stellar Amulet'))`, filtered to `namespace ===
+        // 'UNIQUE'` and deduped by `refName`, in the file's order.
+        let amulets = data.unique_variants("Stellar Amulet");
+        assert_eq!(
+            amulets.iter().filter_map(|amulet| amulet.ref_name.as_deref()).collect::<Vec<_>>(),
+            ["Astramentis", "Fixation of Yix", "Hinekora's Sight", "Strugglescream"]
+        );
+        assert!(amulets.iter().all(|amulet| amulet.namespace == Namespace::Unique));
+        assert!(
+            amulets.iter().all(|amulet| amulet.unique.as_ref().is_some_and(|unique| unique.base == "Stellar Amulet"))
+        );
+        // EE2 lists a unique once per base it is sold on (one line per variant), so the
+        // dedupe by `refName` is what leaves the three Berek rings.
+        let rings = data.unique_variants("Two-Stone Ring");
+        assert_eq!(
+            rings.iter().filter_map(|ring| ring.ref_name.as_deref()).collect::<Vec<_>>(),
+            ["Berek's Grip", "Berek's Pass", "Berek's Respite"]
+        );
+        // A base type can have exactly one unique, or none.
+        let rings = data.unique_variants("Unset Ring");
+        assert_eq!(rings.iter().filter_map(|ring| ring.ref_name.as_deref()).collect::<Vec<_>>(), ["Bursting Decay"]);
+        assert_eq!(data.unique_variants("Chaos Orb"), Vec::<BaseType>::new());
     }
 
     #[test]

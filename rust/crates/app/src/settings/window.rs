@@ -55,56 +55,51 @@ pub fn view<S: 'static>(settings: &Settings, cx: &mut Cx<S>, project: Project<S>
     // available update. They sit on the scene's root, so they work with nothing focused as well
     // as from a control; a field that is recording a hotkey keeps Escape, which the release
     // recorder hears instead.
-    col()
-        .key("settings")
-        .w_full()
-        .h_full()
-        .center()
-        .fill(ds::backdrop())
-        .on_key(move |s: &mut S, event: &KeyEvent, _tx: &mut rune::Tx| {
-            let settings = project(s);
-            if settings.recording.is_some() {
-                return false;
+    let root = col().key("settings").w_full().h_full();
+    // A live window floats over the game: it paints no backdrop and sits at the top centre,
+    // where upstream put it. A scene centres the card on the backdrop for the screenshots.
+    let root = match settings.mode {
+        Mode::Live => root.items_center(),
+        Mode::Replay => root.center().fill(ds::backdrop()),
+    };
+    root.on_key(move |s: &mut S, event: &KeyEvent, _tx: &mut rune::Tx| {
+        let settings = project(s);
+        if settings.recording.is_some() {
+            return false;
+        }
+        if event.key == Key::Escape {
+            settings.cancel();
+            return true;
+        }
+        if event.key == Key::Enter && settings.page == Page::About && restartable_version(&settings.update).is_some() {
+            about::request_restart(settings);
+            return true;
+        }
+        if event.is_command('s')
+            || ((event.mods.ctrl || event.mods.cmd)
+                && matches!(&event.key, Key::Text(text) if text.eq_ignore_ascii_case("s")))
+        {
+            if let Err(error) = settings.save() {
+                settings.save_error = Some(format!("Save failed: {error}"));
             }
-            if event.key == Key::Escape {
-                settings.cancel();
-                return true;
-            }
-            if event.key == Key::Enter
-                && settings.page == Page::About
-                && restartable_version(&settings.update).is_some()
-            {
-                about::request_restart(settings);
-                return true;
-            }
-            if event.is_command('s')
-                || ((event.mods.ctrl || event.mods.cmd)
-                    && matches!(&event.key, Key::Text(text) if text.eq_ignore_ascii_case("s")))
-            {
-                if let Err(error) = settings.save() {
-                    settings.save_error = Some(format!("Save failed: {error}"));
-                }
-                return true;
-            }
-            false
-        })
-        .on_key_up(move |s: &mut S, event: &KeyEvent, tx: &mut rune::Tx| {
-            // A hotkey that is capturing keys hears the release, Escape included.
-            if hotkey::record(project(s), event, tx.physical_key()) {
-                return true;
-            }
-            // About's hint names ↵; a release reaches the root even with nothing focused.
-            let settings = project(s);
-            if event.key == Key::Enter
-                && settings.page == Page::About
-                && restartable_version(&settings.update).is_some()
-            {
-                about::request_restart(settings);
-                return true;
-            }
-            false
-        })
-        .child(frame)
+            return true;
+        }
+        false
+    })
+    .on_key_up(move |s: &mut S, event: &KeyEvent, tx: &mut rune::Tx| {
+        // A hotkey that is capturing keys hears the release, Escape included.
+        if hotkey::record(project(s), event, tx.physical_key()) {
+            return true;
+        }
+        // About's hint names ↵; a release reaches the root even with nothing focused.
+        let settings = project(s);
+        if event.key == Key::Enter && settings.page == Page::About && restartable_version(&settings.update).is_some() {
+            about::request_restart(settings);
+            return true;
+        }
+        false
+    })
+    .child(frame)
 }
 
 /// The sidebar: the title, the page groups with their dividers and the Quit row.

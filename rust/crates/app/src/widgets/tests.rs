@@ -7,6 +7,8 @@
 
 #![expect(clippy::disallowed_macros, reason = "expected JSON written as literals")]
 
+use std::time::Duration;
+
 use rune::runtime::ElementInfo;
 use rune::text::TextSystem;
 use rune::{Env, Runtime};
@@ -315,6 +317,36 @@ fn the_stopwatch_counts_up_and_stops() {
         overlay(&runtime).widget(id).is_some_and(|widget| widget.has_flag("invisible-on-blur")),
         "a stopped timer hides with the overlay"
     );
+}
+
+/// A running clock asks the window for the frame its next second lands in (`App::poll_with` hands
+/// [`widgets::Overlay::next_tick_in`] to Rune's `wake_after`): none while nothing runs, and the
+/// remainder of the displayed second while one does.
+#[test]
+fn a_running_stopwatch_asks_for_its_next_second() {
+    let overlay = widgets::Overlay::scene(GameId::Poe1, Kind::Menu);
+    assert_eq!(overlay.next_tick_in(0.0), None, "no timer at all");
+
+    let mut overlay = widgets::Overlay::scene(GameId::Poe1, Kind::Stopwatch);
+    let id = overlay.shown;
+    assert_eq!(overlay.next_tick_in(0.0), None, "a paused clock needs no frame");
+
+    overlay.timer_toggle(id, 0.0);
+    // Nothing has advanced it yet, but the clock it is asked about has: a whole second is spent,
+    // so the next one is a second away.
+    assert_eq!(overlay.next_tick_in(0.0), Some(Duration::from_secs(1)));
+    // A quarter of a second in, the displayed second changes in three quarters of one — and the
+    // poll reports that second, which is what redraws the card.
+    assert!(overlay.poll(1.25), "the displayed second changed");
+    assert_eq!(overlay.next_tick_in(1.25), Some(Duration::from_millis(750)));
+    assert_eq!(overlay.next_tick_in(1.5), Some(Duration::from_millis(500)), "measured from the clock");
+
+    // A paused clock, and a running one whose widget is hidden, need no frames.
+    overlay.timer_toggle(id, 1_500.0);
+    assert_eq!(overlay.next_tick_in(1.5), None, "paused");
+    overlay.timer_toggle(id, 1_500.0);
+    overlay.widget_mut(id).expect("the timer widget").set_wants(Wants::Hide);
+    assert_eq!(overlay.next_tick_in(1.5), None, "not drawn");
 }
 
 /// A reset while running restarts it at one second (`(isRunning) ? 1000 : 0`), and the hotkeys

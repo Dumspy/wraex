@@ -88,6 +88,8 @@ pub struct App {
     mode: Mode,
     /// The waker `AppSpec::poll` gave the app, handed to whichever window is built later.
     waker: Option<Waker>,
+    /// [`ui::art::loaded_count`] at the last poll: a higher count is a picture to redraw.
+    images_seen: u64,
     /// The running app's OS half: the tray, the hotkeys, the clipboard and the startup work
     /// ([`shell`]). `None` in a scene, a `--snap` render and a test, which is what keeps every
     /// side effect out of them.
@@ -109,6 +111,7 @@ impl std::fmt::Debug for App {
             .field("design_kit", &self.design_kit)
             .field("mode", &self.mode)
             .field("waker", &self.waker.is_some())
+            .field("images_seen", &self.images_seen)
             .field("live", &self.live)
             .finish()
     }
@@ -179,6 +182,7 @@ impl App {
             design_kit: false,
             mode,
             waker: None,
+            images_seen: 0,
             live: None,
         }
     }
@@ -200,6 +204,7 @@ impl App {
             design_kit: false,
             mode,
             waker: None,
+            images_seen: 0,
             live: None,
         };
         app.attach_waker();
@@ -392,6 +397,39 @@ impl App {
         app
     }
 
+    /// The unidentified-unique picker (`UNIDENTIFIED_UNIQUE_SCENE`): an unidentified unique
+    /// Ruby Ring whose base type ten uniques use, so the window asks which one it is instead of
+    /// showing filters (`UnidentifiedResolver.vue`).
+    pub fn unidentified_unique_scene() -> Self {
+        Self::with_mode(UNIDENTIFIED_UNIQUE_TEXT, Mode::Replay)
+    }
+
+    /// The same window after the picker's first candidate (`IDENTIFIED_UNIQUE_SCENE`),
+    /// `handleIdentification`'s result: the normal unique check, whose search has no recorded
+    /// answer, so the results area is the trade error.
+    pub fn identified_unique_scene() -> Self {
+        let mut app = Self::unidentified_unique_scene();
+        app.price_check.identify_index(0);
+        app
+    }
+
+    /// PoE2's unidentified-unique picker (`POE2_UNIDENTIFIED_UNIQUE_SCENE`): an unidentified
+    /// unique Stellar Amulet whose base type four uniques use (`UnidentifiedResolver.vue`).
+    pub fn poe2_unidentified_unique_scene() -> Self {
+        Self::with_mode_poe2(POE2_UNIDENTIFIED_UNIQUE_TEXT, Mode::Replay)
+    }
+
+    /// The same window after the picker's first candidate (`POE2_IDENTIFIED_UNIQUE_SCENE`),
+    /// `handleIdentification`'s result: the normal unique check, whose search has no recorded
+    /// answer, so the results area is the trade error.
+    pub fn poe2_identified_unique_scene() -> Self {
+        let mut app = Self::poe2_unidentified_unique_scene();
+        if let Some(check) = &mut app.poe2 {
+            check.identify_index(0);
+        }
+        app
+    }
+
     /// The port's Inscribed Ultimatum item check (`--scene ultimatum-check-<case>`): upstream has
     /// no reference case, so the text is the parser's fixture and the decisions are the scene's
     /// own. The value line reads the replay's poe.ninja blob, which the scene's price check loads.
@@ -440,10 +478,21 @@ impl App {
     }
 
     /// `AppSpec::poll`: a landed answer in whichever window is open, the overlay's stopwatches
-    /// advanced to `clock`, and the item search's picked entry opened; true when something
-    /// changed.
+    /// advanced to `clock`, an image that finished loading, and the item search's picked entry
+    /// opened; true when something changed.
     pub fn poll(&mut self, clock: f64) -> bool {
+        // An image decoded or fetched on its worker drew a placeholder when its frame was built;
+        // the wake only asks for a poll, so the poll has to report the change itself.
+        let loaded = ui::art::loaded_count();
+        let images = loaded != self.images_seen;
+        self.images_seen = loaded;
         let poe1 = self.price_check.poll();
+        // Prices landing for the price check window reach an open Inscribed Ultimatum card
+        // too: after the first price check, the window owns the list the card's summary reads.
+        if poe1 && self.ultimatum_check_open() {
+            let prices = self.price_check.prices.prices().clone();
+            self.set_ultimatum_prices(&prices);
+        }
         let ticked = self.price_check.tick(clock);
         let poe2 = self.poe2.as_mut().is_some_and(poe2::price_check::PriceCheck::poll);
         let ticked_poe2 = self.poe2.as_mut().is_some_and(|check| check.tick(clock));
@@ -473,7 +522,16 @@ impl App {
             self.open_picked_item(picked);
             true
         });
-        poe1 || poe2 || settings || widgets || opened || repaired || prepared || market_updated || ticked || ticked_poe2
+        poe1 || poe2
+            || settings
+            || widgets
+            || opened
+            || repaired
+            || prepared
+            || market_updated
+            || ticked
+            || ticked_poe2
+            || images
     }
 
     /// `MAIN->CLIENT::item-text` with an item the parser never saw: the item search's
@@ -701,6 +759,33 @@ pub const ULTIMATUM_SCENE: &str = "ultimatum-survive-currency";
 
 const ULTIMATUM_TEXT: &str = include_str!("../../poe1/testdata/ultimatum/survive-currency.txt");
 
+/// The unidentified-unique picker's scene (`--scene unique-unidentified-ruby-ring`): an
+/// unidentified unique Ruby Ring, which ten uniques use.
+///
+/// Upstream has no reference case for the resolver, so the item text is the parser's fixture;
+/// the candidates' art is the harness's `--image` recordings (`tools/golden/screens/images.mjs`).
+pub const UNIDENTIFIED_UNIQUE_SCENE: &str = "unique-unidentified-ruby-ring";
+
+/// The same window after the picker's first candidate was picked (`--scene
+/// unique-identified-ruby-ring`): the normal unique check, `handleIdentification`'s result.
+pub const IDENTIFIED_UNIQUE_SCENE: &str = "unique-identified-ruby-ring";
+
+const UNIDENTIFIED_UNIQUE_TEXT: &str = include_str!("../../poe1/testdata/unidentified/ruby-ring.txt");
+
+/// PoE2's unidentified-unique picker (`--scene poe2-unique-unidentified-stellar-amulet`): an
+/// unidentified unique Stellar Amulet, which four uniques use.
+///
+/// EE2 has no reference case for the resolver, so the item text is the parser's fixture; the
+/// candidates' art is the harness's `--image` recordings (`tools/golden/screens/images.mjs`).
+pub const POE2_UNIDENTIFIED_UNIQUE_SCENE: &str = "poe2-unique-unidentified-stellar-amulet";
+
+/// The same window after the picker's first candidate (Astramentis) was picked (`--scene
+/// poe2-unique-identified-stellar-amulet`): the normal unique check, `handleIdentification`'s
+/// result.
+pub const POE2_IDENTIFIED_UNIQUE_SCENE: &str = "poe2-unique-identified-stellar-amulet";
+
+const POE2_UNIDENTIFIED_UNIQUE_TEXT: &str = include_str!("../../poe2/testdata/unidentified/stellar-amulet.txt");
+
 /// The Inscribed Ultimatum texts the item check scenes render.
 const ULTIMATUM_CASES: &[(&str, &str)] = &[
     ("survive-currency", include_str!("../../poe1/testdata/ultimatum/survive-currency.txt")),
@@ -785,6 +870,11 @@ pub const SCENES: &[Scene] = &[
     ("adv-rare-amulet-anointed", |app| app.load("adv-rare-amulet-anointed")),
     // The port's own feature: an Inscribed Ultimatum, which upstream cannot price-check.
     (ULTIMATUM_SCENE, |app| *app = App::ultimatum_scene()),
+    // The unidentified-unique picker, and the same window after its pick (issue #103).
+    (UNIDENTIFIED_UNIQUE_SCENE, |app| *app = App::unidentified_unique_scene()),
+    (IDENTIFIED_UNIQUE_SCENE, |app| *app = App::identified_unique_scene()),
+    (POE2_UNIDENTIFIED_UNIQUE_SCENE, |app| *app = App::poe2_unidentified_unique_scene()),
+    (POE2_IDENTIFIED_UNIQUE_SCENE, |app| *app = App::poe2_identified_unique_scene()),
     // The port's Inscribed Ultimatum check, the item check's other port-only card.
     ("ultimatum-check-survive-currency", |app| *app = App::ultimatum_check_scene("survive-currency")),
     ("ultimatum-check-altar-currency", |app| *app = App::ultimatum_check_scene("altar-currency")),
@@ -1215,6 +1305,18 @@ mod tests {
         if slug == ULTIMATUM_SCENE {
             return runtime_app(App::ultimatum_scene(), size);
         }
+        if slug == UNIDENTIFIED_UNIQUE_SCENE {
+            return runtime_app(App::unidentified_unique_scene(), size);
+        }
+        if slug == IDENTIFIED_UNIQUE_SCENE {
+            return runtime_app(App::identified_unique_scene(), size);
+        }
+        if slug == POE2_UNIDENTIFIED_UNIQUE_SCENE {
+            return runtime_app(App::poe2_unidentified_unique_scene(), size);
+        }
+        if slug == POE2_IDENTIFIED_UNIQUE_SCENE {
+            return runtime_app(App::poe2_identified_unique_scene(), size);
+        }
         slug.strip_prefix("poe2-").map_or_else(
             || runtime_app(App::replay(slug), size),
             |case| runtime_app(App::with_mode_poe2(&corpus_poe2(case), Mode::Replay), size),
@@ -1492,6 +1594,54 @@ mod tests {
         press_key(&mut runtime, rune::Key::Escape);
         assert!(!runtime.state.price_check.open, "Escape closes it");
         assert!(runtime.find("price-check-header").is_none());
+    }
+
+    /// The unidentified-unique picker (`UnidentifiedResolver.vue`): the window asks which
+    /// unique the base type is, and a press on a candidate is `handleIdentification` — the
+    /// item becomes that unique and the normal check replaces the picker.
+    #[test]
+    fn the_unidentified_unique_picker_identifies_the_item() {
+        let mut runtime = runtime(UNIDENTIFIED_UNIQUE_SCENE);
+        assert_eq!(
+            text_of(&runtime, "unique-picker-note").as_deref(),
+            Some("You are trying to price check unidentified Unique item with base type \"Ruby Ring\". Which one?")
+        );
+        assert!(runtime.find("checked-item").is_none(), "no filters while the picker is up");
+        assert!(runtime.find("unique-picker-0").is_some());
+
+        click(&mut runtime, "unique-picker-0");
+        assert!(runtime.find("unique-picker").is_none());
+        assert!(runtime.find("checked-item").is_some(), "the normal check replaces the picker");
+        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Ahkeli's Meadow"));
+        let item = runtime.state.price_check.item().expect("the identified item");
+        assert_eq!(item.info().ref_name, "Ahkeli's Meadow");
+        assert_eq!(item.unique_base.as_ref().map(|base| base.ref_name.as_str()), Some("Ruby Ring"));
+    }
+
+    /// PoE2's unidentified-unique picker (`UnidentifiedResolver.vue`): the same ask, and a press
+    /// on a candidate is `handleIdentification` — `select` replaces only `info`, so the item
+    /// keeps its text and `Unidentified` and the normal check replaces the picker.
+    #[test]
+    fn the_poe2_unidentified_unique_picker_identifies_the_item() {
+        let mut runtime = runtime(POE2_UNIDENTIFIED_UNIQUE_SCENE);
+        assert_eq!(
+            text_of(&runtime, "unique-picker-note").as_deref(),
+            Some(
+                "You are trying to price check unidentified Unique item with base type \"Stellar Amulet\". Which one?"
+            )
+        );
+        assert!(runtime.find("checked-item").is_none(), "no filters while the picker is up");
+        assert!(runtime.find("unique-picker-0").is_some());
+
+        click(&mut runtime, "unique-picker-0");
+        assert!(runtime.find("unique-picker").is_none());
+        assert!(runtime.find("checked-item").is_some(), "the normal check replaces the picker");
+        assert_eq!(text_of(&runtime, "filter-name-text").as_deref(), Some("Astramentis"));
+        let item = runtime.state.poe2.as_ref().and_then(|check| check.item()).expect("the identified item");
+        assert_eq!(item.info().ref_name.as_deref(), Some("Astramentis"));
+        assert_eq!(item.info().unique.as_ref().map(|unique| unique.base.as_str()), Some("Stellar Amulet"));
+        assert_eq!(item.name, "Stellar Amulet", "the clipboard's name plate is unchanged");
+        assert!(item.is_unidentified);
     }
 
     /// Ctrl C on the unknown-item card copies its item text; the footer reports it.
@@ -2339,6 +2489,31 @@ mod tests {
             text_of(&runtime, "ultimatum-check-monsters-text").as_deref(),
             Some("Monsters: 10% increased damage, 30% more life")
         );
+    }
+
+    /// Without poe.ninja prices the deal summary still reads: the design's muted dash, not a
+    /// blank column (the live card used to open with no values when the price check had already
+    /// taken the prices).
+    #[test]
+    fn the_ultimatum_check_shows_a_dash_without_prices() {
+        let mut runtime = runtime("ultimatum-check-survive-currency");
+        runtime.state.item_check.as_mut().expect("the item check").prices = wraex_poe1::prices::Prices::default();
+        runtime.invalidate();
+        settle(&mut runtime);
+
+        assert_eq!(text_of(&runtime, "ultimatum-check-sacrifice-value-text").as_deref(), Some("\u{2014}"));
+        assert_eq!(text_of(&runtime, "ultimatum-check-reward-value-text").as_deref(), Some("\u{2014}"));
+        assert_eq!(text_of(&runtime, "ultimatum-check-profit").as_deref(), Some("\u{2014}"));
+        let elements = runtime.elements();
+        for key in
+            ["ultimatum-check-sacrifice-value-text", "ultimatum-check-reward-value-text", "ultimatum-check-profit"]
+        {
+            assert_eq!(
+                element(&elements, key).unwrap().text_color,
+                Some(theme::ds::fg_muted()),
+                "`{key}` is the card's muted placeholder"
+            );
+        }
     }
 
     /// Clicking a modifier marks its tier and every higher one for the profile, and the badge

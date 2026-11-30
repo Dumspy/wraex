@@ -22,7 +22,7 @@ use serde::{Deserialize, Deserializer};
 use wraex_core::Rarity;
 use wraex_core::num::f64_to_u32;
 use wraex_game::ParseError;
-use wraex_poe2::data::{Data, TradeData, source};
+use wraex_poe2::data::{BaseType, Data, TradeData, source};
 use wraex_poe2::filters::create_item_filters::{CreateOptions, category_to_trade_id};
 use wraex_poe2::filters::{
     CreatePresetsOptions, FilterError, FilterNumeric, FilterPreset, ItemFilters, Presets, StatFilter, create_presets,
@@ -238,6 +238,9 @@ pub struct PriceCheck {
     /// `createPresets(item, …)`, one preset per way of searching the item. `None` when the
     /// item did not parse (the reference never reaches `CheckedItem` then).
     pub presets: Option<Result<Presets, FilterError>>,
+    /// The options `createPresets` was built with: [`PriceCheck::build`] derives them from the
+    /// config once, and [`PriceCheck::identify`] reuses them for the unique it picks.
+    options: CreatePresetsOptions,
     /// `doSearch` (`CheckedItem.vue`): the results replace the Search button once set.
     pub do_search: bool,
     /// `leagues.selectedId`: the title bar shows it.
@@ -386,17 +389,13 @@ impl PriceCheck {
         options.filters.use_en =
             (config["language"] == "cmn-Hant" && config["realm"] == "pc-ggg") || config["preferredTradeSite"] == "www";
         options.default_all_selected = widget.default_all_selected.unwrap_or(false);
-        let presets = item.as_ref().ok().map(|item| create_presets(data(mode), item, &options));
-        let do_search = match (&item, &presets) {
-            (Ok(item), Some(Ok(presets))) => initial_do_search(item, presets),
-            _ => false,
-        };
         let prices = prices::load(mode);
         let mut check = Self {
             text,
             item,
-            presets,
-            do_search,
+            presets: None,
+            options,
+            do_search: false,
             league: league.to_owned(),
             open: true,
             stats_collapsed: false,
@@ -420,23 +419,51 @@ impl PriceCheck {
             focused_field: None,
             mode,
         };
+        check.trade.latency = widget.api_latency_seconds.unwrap_or(API_LATENCY_SECONDS);
+        check.apply_price_overviews(overviews);
+        check.derive_item();
+        check.auto_identify();
+        check
+    }
+
+    /// Everything the window derives from the item: `createPresets`, the listing type the
+    /// first search forces, `CheckedItem.vue`'s initial `doSearch`, the filter block's text
+    /// fields and the search the reference starts by itself.
+    fn derive_item(&mut self) {
+        self.presets = self.item.as_ref().ok().map(|item| create_presets(data(self.mode), item, &self.options));
         // `CheckedItem.vue`'s watch forces online listings before a bulk search.
-        if check
-            .item()
-            .is_some_and(|item| api_to_satisfy_search(item, check.item_stats(), check.filters()) == Api::Bulk)
-            && let Some(filters) = check.filters_mut()
+        if self.item().is_some_and(|item| api_to_satisfy_search(item, self.item_stats(), self.filters()) == Api::Bulk)
+            && let Some(filters) = self.filters_mut()
         {
             "online".clone_into(&mut filters.trade.listing_type);
         }
-        check.trade.latency = widget.api_latency_seconds.unwrap_or(API_LATENCY_SECONDS);
-        check.apply_price_overviews(overviews);
-        check.sync_inputs();
+        // `CheckedItem.vue`'s `show` is false while the resolver is up, so its filters and the
+        // search watch are not there either: the pick starts the search instead.
+        self.do_search = if self.needs_identification() {
+            false
+        } else {
+            match (&self.item, &self.presets) {
+                (Ok(item), Some(Ok(presets))) => initial_do_search(item, presets),
+                _ => false,
+            }
+        };
+        self.sync_inputs();
         // `CheckedItem.vue`'s `watch(..., { immediate: true })` starts the search the
         // reference makes by itself (a unique, a trial coin, ...).
-        if check.do_search {
-            check.search();
+        if self.do_search {
+            self.search();
         }
-        check
+    }
+
+    /// `UnidentifiedResolver.vue`'s `if (possible.length === 1) select(possible[0])`: a base
+    /// type only one unique uses needs no picker.
+    fn auto_identify(&mut self) {
+        let candidates = self.identify_candidates();
+        if let [only] = candidates.as_slice()
+            && let Some(ref_name) = only.ref_name.clone()
+        {
+            self.identify(&ref_name);
+        }
     }
 
     /// The transport this window was built with.
@@ -879,6 +906,50 @@ impl PriceCheck {
     /// The parsed item, when the text was one.
     pub fn item(&self) -> Option<&Item> {
         self.item.as_ref().ok()
+    }
+
+    /// `CheckedItem.vue`'s `noUniqueSelection`, inverted: an unidentified unique whose base
+    /// type does not say which unique it is yet. The window draws the resolver's picker in
+    /// place of the filters (`UnidentifiedResolver.vue`).
+    pub fn needs_identification(&self) -> bool {
+        self.item().is_some_and(|item| {
+            item.rarity == Some(Rarity::Unique) && item.is_unidentified && item.info().unique.is_none()
+        })
+    }
+
+    /// `UnidentifiedResolver.vue`'s `identifiedVariants`: the uniques the item's base type can
+    /// be, in the game data's order. Empty when there is nothing to pick.
+    pub fn identify_candidates(&self) -> Vec<BaseType> {
+        let Some(item) = self.item().filter(|_| self.needs_identification()) else { return Vec::new() };
+        let Some(base) = item.info().ref_name.as_deref() else { return Vec::new() };
+        data(self.mode).unique_variants(base)
+    }
+
+    /// `PriceCheckWindow.vue`'s `handleIdentification`: `UnidentifiedResolver.vue`'s `select`
+    /// makes the item the unique it picked (`{ ...item, info }`, so the text and
+    /// `isUnidentified` stay) and everything the item decides is built again, so the normal
+    /// check runs on it. False when `ref_name` is not a candidate.
+    pub fn identify(&mut self, ref_name: &str) -> bool {
+        let Some(unique) =
+            self.identify_candidates().into_iter().find(|unique| unique.ref_name.as_deref() == Some(ref_name))
+        else {
+            return false;
+        };
+        let Ok(unidentified) = &self.item else { return false };
+        let mut identified = unidentified.clone();
+        identified.info = Some(unique);
+        self.item = Ok(identified);
+        self.derive_item();
+        true
+    }
+
+    /// [`PriceCheck::identify`] by the candidate's position in [`PriceCheck::identify_candidates`],
+    /// which is what a press on the picker's grid knows.
+    pub fn identify_index(&mut self, index: usize) -> bool {
+        let Some(unique) = self.identify_candidates().get(index).and_then(|unique| unique.ref_name.clone()) else {
+            return false;
+        };
+        self.identify(&unique)
     }
 
     /// `FilterName.vue`'s `toggleAccuracy`.
@@ -1416,6 +1487,60 @@ mod tests {
         check.set_listing_type("any");
         assert!(check.do_search, "the trade option change re-searched");
         assert!(!check.trade.rows.is_empty() || check.trade.error.is_some(), "a new request went out");
+    }
+
+    /// An unidentified unique whose base type four uniques use: the picker is up, nothing is
+    /// searched and the filters behind it are not what the window shows.
+    #[test]
+    fn an_unidentified_unique_waits_for_a_pick() {
+        let check = PriceCheck::with_mode(
+            include_str!("../../../../poe2/testdata/unidentified/stellar-amulet.txt"),
+            Mode::Replay,
+        );
+        assert!(check.needs_identification());
+        assert_eq!(
+            check.identify_candidates().iter().filter_map(|unique| unique.ref_name.as_deref()).collect::<Vec<_>>(),
+            ["Astramentis", "Fixation of Yix", "Hinekora's Sight", "Strugglescream"]
+        );
+        assert!(!check.do_search, "the resolver is up: `CheckedItem.vue`'s watch is not");
+        assert!(check.trade.error.is_none() && check.trade.rows.is_empty(), "no search ran");
+        // The presets exist behind the picker, as they do in `CheckedItem.vue`'s setup.
+        assert!(check.presets.as_ref().is_some_and(Result::is_ok));
+    }
+
+    /// `handleIdentification`: the item is the picked unique and the unique's own check runs
+    /// (a unique searches by itself). Unlike PoE1, `select` replaces only `info`.
+    #[test]
+    fn a_pick_rebuilds_the_unique_check() {
+        let mut check = PriceCheck::with_mode(
+            include_str!("../../../../poe2/testdata/unidentified/stellar-amulet.txt"),
+            Mode::Replay,
+        );
+        assert!(check.identify("Astramentis"));
+        assert!(!check.needs_identification());
+        let item = check.item().expect("the identified item");
+        assert_eq!(item.info().ref_name.as_deref(), Some("Astramentis"));
+        assert_eq!(item.info().unique.as_ref().map(|unique| unique.base.as_str()), Some("Stellar Amulet"));
+        // The clipboard's own text and `Unidentified` stay.
+        assert_eq!(item.name, "Stellar Amulet");
+        assert!(item.is_unidentified);
+        assert!(check.presets.as_ref().is_some_and(Result::is_ok), "presets are built again");
+        assert_eq!(check.filters().search_exact.name.as_deref(), Some("Astramentis"), "the unique's own search");
+        assert!(check.do_search, "a unique searches by itself");
+        assert!(!check.identify("Not A Unique"), "only the base type's uniques are candidates");
+    }
+
+    /// `UnidentifiedResolver.vue`'s `possible.length === 1`: a base type only one unique uses
+    /// is picked without showing the grid.
+    #[test]
+    fn a_single_candidate_identifies_itself() {
+        let check =
+            PriceCheck::with_mode(include_str!("../../../../poe2/testdata/unidentified/unset-ring.txt"), Mode::Replay);
+        assert!(!check.needs_identification());
+        let item = check.item().expect("the identified item");
+        assert_eq!(item.info().ref_name.as_deref(), Some("Bursting Decay"));
+        assert_eq!(item.info().unique.as_ref().map(|unique| unique.base.as_str()), Some("Unset Ring"));
+        assert!(check.do_search);
     }
 }
 

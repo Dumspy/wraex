@@ -1,0 +1,9 @@
+Item Class: Rings
+Rarity: Unique
+Unset Ring
+--------
+Requires: Level 44
+--------
+Item Level: 70
+--------
+Unidentified
