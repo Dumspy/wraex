@@ -612,8 +612,8 @@ fn the_delve_grid_draws_nine_by_eleven_cells() {
     assert_eq!(overlay(&runtime).widget(id).map(|widget| widget.wm_wants), Some(Wants::Hide));
 }
 
-/// `Widget.vue`'s hover panel: `hide`, `edit`, `move` and `delete` as the widget allows them,
-/// and `delete` removes the widget (`wm.remove`).
+/// `Widget.vue`'s hover panel: `hide`, `edit` and `delete` as the widget allows them, and
+/// `delete` removes the widget (`wm.remove`). Moving is the card's own drag, not a panel entry.
 #[test]
 fn the_widgets_hover_panel_offers_its_actions() {
     let mut runtime = runtime_panel(Kind::Stopwatch);
@@ -623,10 +623,10 @@ fn the_widgets_hover_panel_offers_its_actions() {
     hover(&mut runtime, "stopwatch");
     assert_eq!(overlay(&runtime).hover, Some(id));
     // `WidgetTimer.vue` is `hideable: false` and edits in the settings window.
-    assert_eq!(text_of(&runtime, &format!("widget-{id}-edit-label")).as_deref(), Some("edit"));
-    assert_eq!(text_of(&runtime, &format!("widget-{id}-move-label")).as_deref(), Some("move"));
-    assert_eq!(text_of(&runtime, &format!("widget-{id}-delete-label")).as_deref(), Some("delete"));
+    assert_eq!(text_of(&runtime, &format!("widget-{id}-edit-label")).as_deref(), Some("Edit"));
+    assert_eq!(text_of(&runtime, &format!("widget-{id}-delete-label")).as_deref(), Some("Delete"));
     assert!(runtime.find(&format!("widget-{id}-hide")).is_none());
+    assert!(runtime.find(&format!("widget-{id}-move")).is_none(), "the card itself drags");
 
     // `edit` on a widget without inline editing opens the settings window on it.
     click(&mut runtime, &format!("widget-{id}-edit"));
@@ -634,27 +634,13 @@ fn the_widgets_hover_panel_offers_its_actions() {
     // and `EditInSettings` is the port's note of which widget the settings window was pointed at.
     assert_eq!(actions(&mut runtime), vec![Action::Show(2), Action::EditInSettings(id)]);
 
-    // `move` draws the handles; the timer's are the centre one.
-    click(&mut runtime, &format!("widget-{id}-move"));
-    assert_eq!(overlay(&runtime).moving, Some(id));
-    assert!(runtime.find(&format!("widget-{id}-handle-cc")).is_some());
-    let elements_before = runtime.elements();
-    assert!(
-        element(&elements_before, &format!("widget-{id}")).is_some_and(|frame| frame.opacity < 1.0),
-        "`Widget.vue`'s `opacity-75` starts as the move mode comes on"
-    );
-    settle(&mut runtime);
-    let elements = runtime.elements();
-    let frame = element(&elements, &format!("widget-{id}")).expect("the card's frame");
-    assert!((frame.opacity - 0.75).abs() < 0.01, "`opacity-75` while moving: {}", frame.opacity);
-
     click(&mut runtime, &format!("widget-{id}-delete"));
     assert!(overlay(&runtime).widget(id).is_none(), "removed");
     assert_eq!(actions(&mut runtime), vec![Action::Remove(id)]);
 }
 
 /// The image strip's panel has `hide` and edits inline; the delve grid's is `hide` only
-/// (`readonly`, `removable: false`, no move handles).
+/// (`readonly`, `removable: false`), and neither has a `move` entry any more.
 #[test]
 fn the_panel_follows_each_widgets_props() {
     let mut strip = runtime_panel(Kind::ImageStrip);
@@ -662,7 +648,7 @@ fn the_panel_follows_each_widgets_props() {
     let id = overlay(&strip).shown;
     assert!(strip.find(&format!("widget-{id}-hide")).is_some());
     assert!(strip.find(&format!("widget-{id}-edit")).is_some());
-    assert!(strip.find(&format!("widget-{id}-move")).is_some());
+    assert!(strip.find(&format!("widget-{id}-move")).is_none());
     assert!(strip.find(&format!("widget-{id}-delete")).is_some());
     click(&mut strip, &format!("widget-{id}-hide"));
     assert_eq!(actions(&mut strip), vec![Action::Hide(id)]);
@@ -672,42 +658,136 @@ fn the_panel_follows_each_widgets_props() {
     let id = overlay(&grid).shown;
     assert!(grid.find(&format!("widget-{id}-hide")).is_some());
     assert!(grid.find(&format!("widget-{id}-edit")).is_none(), "readonly");
-    assert!(grid.find(&format!("widget-{id}-move")).is_none(), "`move-handles: none`");
+    assert!(grid.find(&format!("widget-{id}-move")).is_none());
     assert!(grid.find(&format!("widget-{id}-delete")).is_none(), "`removable: false`");
 }
 
-/// `Widget.vue`'s `updatePosition`: `Math.min(Math.max(e.clientX / window.innerWidth, 0), 1) *
-/// 100`, the percentages an `anchor` stores.
+/// Dragging the stopwatch's card (anywhere but its own controls) moves the widget the way a
+/// window moves: the pointer's travel becomes the card's top-left, the card dims, and the
+/// release is one config save.
 #[test]
-fn a_pointer_becomes_the_anchors_percentages() {
-    assert_eq!(widgets::pointer_percent([400.0, 300.0], (1600.0, 1200.0)), (25.0, 25.0));
-    assert_eq!(widgets::pointer_percent([0.0, 0.0], (1600.0, 1200.0)), (0.0, 0.0));
-    assert_eq!(widgets::pointer_percent([1600.0, 1200.0], (1600.0, 1200.0)), (100.0, 100.0));
-    // Outside the overlay the percentage stops at the edge, as upstream's clamp does.
-    assert_eq!(widgets::pointer_percent([-50.0, 2000.0], (1600.0, 1200.0)), (0.0, 100.0));
-    // A scene (or a window) whose size is not known yet has no percentages to write.
-    assert_eq!(widgets::pointer_percent([20.0, 20.0], (0.0, 0.0)), (0.0, 0.0));
+fn dragging_the_stopwatch_card_moves_it_and_asks_to_save() {
+    let mut runtime = runtime_sized(GameId::Poe1, Kind::Stopwatch, (1600.0, 1200.0));
+    // A scene's window is its card; the drag maths needs the overlay the anchor is a percentage
+    // of, which a live window has.
+    overlay_mut(&mut runtime).size = (1600.0, 1200.0);
+    let id = overlay(&runtime).shown;
+    let (x, y) = runtime.find("stopwatch-time").expect("the clock");
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(overlay(&runtime).moving, None, "a plain press only raises the card");
+    overlay_mut(&mut runtime).take_config_dirty(); // the press's `bringToTop`
+
+    // Under the 4 pt threshold the card stays put.
+    runtime.pointer_move(x + 2.0, y + 1.0);
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(overlay(&runtime).moving, None);
+    assert_eq!(overlay(&runtime).widget(id).unwrap().anchor(), (50.0, 50.0));
+
+    // Past it, the card follows the pointer: 653.5 + 200 and 575 + 150, centre 1000 × 750 of
+    // the 1600 × 1200 overlay.
+    runtime.pointer_move(x + 200.0, y + 150.0);
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(overlay(&runtime).moving, Some(id), "`Widget.vue`'s `isMoving`");
+    assert_eq!(overlay(&runtime).widget(id).unwrap().anchor_pos(), "cc");
+    assert_eq!(overlay(&runtime).widget(id).unwrap().anchor(), (62.5, 62.5));
+    let elements = runtime.elements();
+    assert!(
+        element(&elements, &format!("widget-{id}")).is_some_and(|frame| frame.opacity < 1.0),
+        "`opacity-75` starts as the drag does"
+    );
+    settle(&mut runtime);
+    let elements = runtime.elements();
+    let frame = element(&elements, &format!("widget-{id}")).expect("the card's frame");
+    assert!((frame.opacity - 0.75).abs() < 0.01, "`opacity-75` while dragged: {}", frame.opacity);
+
+    runtime.pointer_up(x + 200.0, y + 150.0);
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(overlay(&runtime).moving, None, "the drag ended");
+    assert!(overlay_mut(&mut runtime).take_config_dirty(), "the shell has a new anchor to save");
+    assert!(!overlay(&runtime).config_dirty(), "one save per gesture");
 }
 
-/// `Widget.vue`'s `startMove`/`updatePosition`: a handle press makes its `pos` the anchor, puts
-/// that corner under the pointer and follows it; the release is what the shell saves, and a
-/// cancelled gesture (Rune takes the pointer away) puts the anchor back.
+/// A click on the card, or a wobble under the threshold, only raises it: the anchor stays as the
+/// config has it, `pos` included, even where a drag would pick another one.
 #[test]
-fn a_move_handle_writes_the_anchor_and_asks_to_save() {
+fn clicking_the_card_only_raises_it() {
+    let mut runtime = runtime_sized(GameId::Poe1, Kind::Stopwatch, (800.0, 600.0));
+    overlay_mut(&mut runtime).size = (800.0, 600.0);
+    let id = overlay(&runtime).shown;
+    // `tl` at the left third's middle height: a drag would write `cl` here.
+    overlay_mut(&mut runtime).widget_mut(id).unwrap().set_anchor("tl", 3.0, 40.0);
+    runtime.frame(1.0 / 60.0);
+    let before = (overlay(&runtime).widget(id).unwrap().anchor_pos(), overlay(&runtime).widget(id).unwrap().anchor());
+    let (x, y) = runtime.find("stopwatch-time").expect("the clock");
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.frame(1.0 / 60.0);
+    runtime.pointer_move(x + 2.0, y + 1.0);
+    runtime.frame(1.0 / 60.0);
+    runtime.pointer_up(x + 2.0, y + 1.0);
+    runtime.frame(1.0 / 60.0);
+    assert_eq!(overlay(&runtime).moving, None);
+    assert_eq!(
+        (overlay(&runtime).widget(id).unwrap().anchor_pos(), overlay(&runtime).widget(id).unwrap().anchor()),
+        before,
+        "a click does not move the card"
+    );
+}
+
+/// The stopwatch's own button keeps its press: a click there runs it and never starts a card
+/// drag (Rune hands a press to the deepest element with a handler).
+#[test]
+fn a_press_on_the_stopwatchs_button_does_not_drag_the_card() {
+    let mut runtime = runtime_sized(GameId::Poe1, Kind::Stopwatch, (800.0, 600.0));
+    overlay_mut(&mut runtime).size = (800.0, 600.0);
+    let id = overlay(&runtime).shown;
+    let before = (overlay(&runtime).widget(id).unwrap().anchor_pos(), overlay(&runtime).widget(id).unwrap().anchor());
+    let (x, y) = runtime.find("stopwatch-play").expect("the play button");
+    runtime.pointer_move(x, y);
+    runtime.pointer_down(x, y);
+    runtime.frame(1.0 / 60.0);
+    runtime.pointer_up(x, y);
+    runtime.frame(1.0 / 60.0);
+    assert!(overlay(&runtime).timer(id).expect("the timer").running, "the button ran");
+    assert_eq!(overlay(&runtime).moving, None);
+    assert_eq!(
+        (overlay(&runtime).widget(id).unwrap().anchor_pos(), overlay(&runtime).widget(id).unwrap().anchor()),
+        before,
+        "the card did not move"
+    );
+}
+
+/// The gesture behind the frame: `drag_start` keeps the press's anchor, `drag_move` waits for
+/// the pointer to travel past the threshold and then follows it, and `drag_end` either restores
+/// the anchor (cancelled) or asks the shell to save the new one.
+#[test]
+fn the_card_drag_writes_the_anchor_and_asks_to_save() {
     let mut app = App::widgets_scene(GameId::Poe1, Kind::Stopwatch);
     let overlay = app.widgets.as_mut().expect("a widget scene");
     let id = overlay.shown;
+    let card = widgets::scene_size(GameId::Poe1, Kind::Stopwatch);
     let before = (overlay.widget(id).expect("the timer").anchor_pos(), overlay.widget(id).unwrap().anchor());
     overlay.size = (1600.0, 1200.0);
 
-    overlay.begin_move(id, "tl", [400.0, 300.0]);
-    assert_eq!(overlay.moving, Some(id), "`Widget.vue`'s `isMoving`");
-    assert_eq!(overlay.widget(id).unwrap().anchor_pos(), "tl");
-    assert_eq!(overlay.widget(id).unwrap().anchor(), (25.0, 25.0));
+    overlay.drag_start(id, card);
+    assert_eq!(overlay.moving, None, "a press raises without moving the card yet");
     assert!(overlay.take_config_dirty(), "the press raised the widget (`bringToTop`)");
 
-    // A cancelled drag is not a move: the anchor is the one the press found.
-    overlay.end_move(id, "tl", [400.0, 300.0], true);
+    // Under the threshold: still a click.
+    assert!(!overlay.drag_move(id, (2.0, 1.0)));
+    assert_eq!(overlay.moving, None);
+    assert_eq!((overlay.widget(id).unwrap().anchor_pos(), overlay.widget(id).unwrap().anchor()), before);
+
+    assert!(overlay.drag_move(id, (200.0, 150.0)));
+    assert_eq!(overlay.moving, Some(id), "`Widget.vue`'s `isMoving`");
+    assert_eq!(overlay.widget(id).unwrap().anchor_pos(), "cc");
+    assert_eq!(overlay.widget(id).unwrap().anchor(), (62.5, 62.5));
+
+    // A cancelled drag (Rune takes the pointer away) is not a move.
+    overlay.drag_end(id, (200.0, 150.0), true);
+    assert_eq!(overlay.moving, None);
     assert_eq!(
         (overlay.widget(id).unwrap().anchor_pos(), overlay.widget(id).unwrap().anchor()),
         before,
@@ -715,11 +795,11 @@ fn a_move_handle_writes_the_anchor_and_asks_to_save() {
     );
     assert!(!overlay.config_dirty());
 
-    // A released one keeps the pointer's place, every frame of the drag.
-    overlay.begin_move(id, "tl", [400.0, 300.0]);
-    overlay.drag_to(id, "tl", [800.0, 600.0]);
-    assert_eq!(overlay.widget(id).unwrap().anchor(), (50.0, 50.0));
-    overlay.end_move(id, "tl", [800.0, 600.0], false);
+    // A released one keeps the place, every frame of the drag.
+    overlay.drag_start(id, card);
+    overlay.drag_move(id, (200.0, 150.0));
+    overlay.drag_end(id, (200.0, 150.0), false);
+    assert_eq!(overlay.widget(id).unwrap().anchor(), (62.5, 62.5));
     assert!(overlay.take_config_dirty(), "the shell has a new anchor to save");
     assert!(!overlay.config_dirty(), "one save per gesture");
 }
