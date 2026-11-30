@@ -2,8 +2,8 @@
 //!
 //! The overlay is one page full of *widgets*: `AppConfig().widgets` lists them, each with a
 //! `wmType`, a `wmTitle`, a `wmWants` (`show`/`hide`) and an `anchor`. `OverlayWindow.vue` draws
-//! every visible one at its anchor; `Widget.vue` is the frame around each (the hover actions
-//! panel, the edit/move modes, the move handles). Seven of them are ported here; the item and
+//! every visible one at its anchor; `Widget.vue` is the frame around each (its hover actions
+//! panel and inline edit mode). Seven of them are ported here; the item and
 //! stash searches live in their own modules:
 //!
 //! - [`menu`]: the quick bar — the redesign's command palette. Whatever is typed is tried as
@@ -46,10 +46,10 @@
 //! file picker and the drag-and-drop reordering of its images stay with the shell and are not
 //! ported (they record an [`Action`] each).
 //!
-//! Moving a widget is `Widget.vue`'s move mode: the `move` button draws the handles its
-//! `move-handles` prop picks ([`move_handles`]), a press on a handle puts that corner under the
-//! pointer and every move writes the pointer's place into the widget's `anchor` percentages
-//! ([`Overlay::begin_move`], [`Overlay::drag_to`]), and a press anywhere on a card raises it
+//! Moving a widget is dragging its card, the way a window moves: a drag anywhere the card has
+//! no control of its own writes the widget's `anchor`, so the card's top-left follows the
+//! pointer, stays inside the overlay and snaps to its edges and centre ([`drag::dragged_anchor`],
+//! [`Overlay::drag_start`], [`Overlay::drag_move`]). A plain press anywhere on a card raises it
 //! ([`Overlay::bring_to_top`]). Both write the widget's config; the overlay marks it
 //! ([`Overlay::take_config_dirty`]) and the shell saves the file, as upstream's `saveConfig()`
 //! does on the overlay's blur.
@@ -60,16 +60,17 @@
 //!
 //! Still missing from the reference's widget frame: the fade-in of its panel (`Widget.vue`'s
 //! `:hover` with no transition upstream either), the `delete` countdown's 1 s progress gradient
-//! (the port deletes on release), the `DnD` library's reorder animation, and the floating
-//! `mover.active` handle: upstream hides the in-card handle for the current `anchor.pos` and
-//! draws that one fixed on the overlay instead, while the port draws every declared handle
-//! inside the card.
+//! (the port deletes on release), and the `DnD` library's reorder animation. The menu and the
+//! delve grid do not drag: the shell always centres the menu where it belongs (`menu_offset`),
+//! and the grid is `readonly` and moved by its anchor alone.
 
 pub mod delve_grid;
+pub mod drag;
 pub mod icon;
 pub mod image_strip;
 pub mod item_search;
 pub mod menu;
+pub mod panel;
 pub mod stash_search;
 pub mod stopwatch;
 pub mod xp_tracker;
@@ -77,7 +78,7 @@ pub mod xp_tracker;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use rune::{Color, Cx, Drag, El, Phase, TextEdit, col, el, row, text};
+use rune::{Cx, Drag, El, Phase, TextEdit, col, el, row};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use wraex_core::GameId;
@@ -447,29 +448,25 @@ where
     Ok(T::deserialize(value).ok())
 }
 
-/// `Widget.vue`'s `startMove`: the anchor a move-handle press began from.
+/// The anchor and card a drag began from (`Widget.vue`'s `startMove`, for the card itself).
 ///
-/// A cancelled gesture puts the widget back there; a released one keeps the new anchor and asks
-/// the shell to save it.
+/// A cancelled gesture puts the widget back there; every other release keeps the dragged anchor
+/// and asks the shell to save it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct MoveStart {
+pub struct DragStart {
     pub wm_id: u32,
     pub pos: String,
     pub x: f32,
     pub y: f32,
+    /// The dragged card's size, from the frame the pointer pressed.
+    pub card: (f32, f32),
+    /// Where the card sat when the press landed, before any pointer travel.
+    pub left_top: (f32, f32),
 }
 
-/// `Widget.vue`'s `updatePosition`: a pointer's place in the overlay as `anchor.x`/`anchor.y`
-/// percentages, clamped to the overlay's edges (`Math.min(Math.max(p / size, 0), 1) * 100`).
-///
-/// A zero-sized overlay (a scene before its size is known) puts the anchor at the top-left, as
-/// upstream's `0 / 0` would be `NaN` there.
-pub fn pointer_percent(point: [f32; 2], size: (f32, f32)) -> (f32, f32) {
-    let axis = |value: f32, limit: f32| {
-        if limit.is_finite() && limit > 0.0 { (value / limit).clamp(0.0, 1.0) * 100.0 } else { 0.0 }
-    };
-    (axis(point[0], size.0), axis(point[1], size.1))
-}
+/// How far the pointer has to travel before a press becomes a drag. A shorter move is a click
+/// and only raises the card.
+pub const DRAG_THRESHOLD: f32 = 4.0;
 
 /// What a widget's chrome asked the app to do, instead of doing it.
 ///
@@ -546,7 +543,7 @@ pub struct Overlay {
     pub panel_hover: Option<u32>,
     /// `Widget.vue`'s `isEditing`, for the widgets that edit inline.
     pub editing: Option<u32>,
-    /// `Widget.vue`'s `isMoving`: the move handles are drawn.
+    /// `Widget.vue`'s `isMoving`: the card is being dragged, so it dims.
     pub moving: Option<u32>,
     /// The quick bar's search box: the maths/currency expression, the command palette's filter,
     /// and the paste target that hands item text to the price check (`MAIN->CLIENT::item-text`).
@@ -570,10 +567,10 @@ pub struct Overlay {
     /// shell sets it from the game's client area every frame ([`crate::shell::Live`]); a scene's
     /// window is the card itself.
     pub size: (f32, f32),
-    /// `Widget.vue`'s `startMove`: the anchor a handle press began from, kept so a cancelled
+    /// `Widget.vue`'s `startMove`: the anchor and card a press began from, kept so a cancelled
     /// gesture (Rune takes the pointer away when the window loses the focus) can put the widget
     /// back where it was.
-    pub move_start: Option<MoveStart>,
+    pub drag_start: Option<DragStart>,
     /// A widget's `anchor` or `wmZorder` changed: upstream saves the config for those
     /// (`saveConfig()` on the overlay's blur). [`Overlay::take_config_dirty`] hands it to the
     /// shell, which writes the file.
@@ -616,7 +613,7 @@ impl Overlay {
             overlay.set_xp(xp_tracker::scene_state());
         }
         // A scene's window is the card: its own size is the overlay the anchor percentages are
-        // of, so a move handle pressed in a scene lands where the reference's would.
+        // of, so a card dragged in a scene lands where the reference's would.
         overlay.size = scene_size(game, kind);
         if let Some(id) = shown {
             // `wm.show` when the scene opens, without an [`Action`]: the scene is the widget
@@ -649,7 +646,7 @@ impl Overlay {
             now_ms: 0,
             math_history: crate::quick_math::History::default(),
             size: (0.0, 0.0),
-            move_start: None,
+            drag_start: None,
             config_dirty: false,
             title: TextEdit::default(),
             timers: BTreeMap::new(),
@@ -736,51 +733,65 @@ impl Overlay {
         }
     }
 
-    /// `Widget.vue`'s `startMove(pos, e)`: the handle under the pointer becomes the widget's
-    /// `anchor.pos`, the widget comes to the top and follows the pointer at once. The anchor it
-    /// started from is kept for a gesture Rune cancels.
-    pub fn begin_move(&mut self, wm_id: u32, pos: &str, point: [f32; 2]) {
+    /// `Widget.vue`'s `startMove` for the card itself: remember the anchor and the card's
+    /// top-left, and raise the widget. The card does not move until the pointer travels
+    /// [`DRAG_THRESHOLD`].
+    pub fn drag_start(&mut self, wm_id: u32, card: (f32, f32)) {
         let Some(widget) = self.widget(wm_id) else { return };
-        self.move_start =
-            Some(MoveStart { wm_id, pos: widget.anchor_pos(), x: widget.anchor().0, y: widget.anchor().1 });
-        self.moving = Some(wm_id);
+        let (pos, x, y) = (widget.anchor_pos(), widget.anchor().0, widget.anchor().1);
+        let left_top = drag::card_left_top(&pos, (x, y), card, self.size);
+        self.drag_start = Some(DragStart { wm_id, pos, x, y, card, left_top });
         self.bring_to_top(wm_id);
-        self.drag_to(wm_id, pos, point);
     }
 
-    /// `Widget.vue`'s `updatePosition`: the widget's anchor follows the pointer every frame, as
-    /// percentages of the overlay. Returns whether the widget changed. An overlay whose size is
+    /// A dragging pointer's travel: the card follows it the way a window does, clamped inside
+    /// the overlay and snapped to its edges and centre. Returns whether the widget's anchor
+    /// changed. A move shorter than [`DRAG_THRESHOLD`] is a click, and an overlay whose size is
     /// not known yet (a live app between two polls) keeps the anchor where it is.
-    pub fn drag_to(&mut self, wm_id: u32, pos: &str, point: [f32; 2]) -> bool {
+    pub fn drag_move(&mut self, wm_id: u32, delta: (f32, f32)) -> bool {
         if self.size.0 <= 0.0 || self.size.1 <= 0.0 {
             return false;
         }
-        let (x, y) = pointer_percent(point, self.size);
-        self.widget_mut(wm_id).is_some_and(|widget| widget.set_anchor(pos, x, y))
+        let Some(start) = self.drag_start.as_ref().filter(|start| start.wm_id == wm_id) else {
+            return false;
+        };
+        if self.moving != Some(wm_id) && delta.0.hypot(delta.1) < DRAG_THRESHOLD {
+            return false;
+        }
+        let (pos, x, y) = drag::dragged_anchor(start.left_top, delta, start.card, self.size);
+        self.moving = Some(wm_id);
+        self.widget_mut(wm_id).is_some_and(|widget| widget.set_anchor(&pos, x, y))
     }
 
-    /// The end of a move-handle gesture. A released one keeps the pointer's place and asks the
-    /// shell to save the config (`saveConfig()`); a cancelled one — Rune takes the pointer away
-    /// when the window loses the focus — puts the widget back where the press found it.
-    pub fn end_move(&mut self, wm_id: u32, pos: &str, point: [f32; 2], cancelled: bool) {
-        let start = self.move_start.take().filter(|start| start.wm_id == wm_id);
+    /// The end of a card drag. A released one keeps the final place and asks the shell to save
+    /// the config (`saveConfig()`); a cancelled one — Rune takes the pointer away when the
+    /// window loses the focus — puts the widget back where the press found it.
+    pub fn drag_end(&mut self, wm_id: u32, delta: (f32, f32), cancelled: bool) {
+        let start = self.drag_start.take().filter(|start| start.wm_id == wm_id);
+        let dragged = self.moving.take() == Some(wm_id);
+        let Some(start) = start else { return };
+        // A release that never passed the threshold was a click: it raised the card, and the
+        // anchor (its `pos` too) stays as the config has it.
+        if !dragged {
+            return;
+        }
         if cancelled {
-            if let Some(start) = start
-                && let Some(widget) = self.widget_mut(wm_id)
-            {
+            if let Some(widget) = self.widget_mut(wm_id) {
                 widget.set_anchor(&start.pos, start.x, start.y);
             }
             return;
         }
-        self.drag_to(wm_id, pos, point);
-        // The moves already wrote the anchor; the gesture as a whole is what has to be saved.
-        let changed = start.is_some_and(|start| {
-            self.widget(wm_id)
-                .is_some_and(|widget| widget.anchor_pos() != start.pos || widget.anchor() != (start.x, start.y))
-        });
-        if changed {
-            self.config_dirty = true;
+        if self.size.0 <= 0.0 || self.size.1 <= 0.0 {
+            return;
         }
+        let (pos, x, y) = drag::dragged_anchor(start.left_top, delta, start.card, self.size);
+        // The moves already wrote most of the anchor; the gesture as a whole is what has to be
+        // saved. A release that only raised the card leaves the anchor as it was.
+        let changed = pos != start.pos || (x - start.x).abs() > 1e-4 || (y - start.y).abs() > 1e-4;
+        if let Some(widget) = self.widget_mut(wm_id) {
+            widget.set_anchor(&pos, x, y);
+        }
+        self.config_dirty |= changed;
     }
 
     /// Whether a widget's `anchor` or `wmZorder` changed since the shell last saved: upstream's
@@ -1028,9 +1039,6 @@ impl Overlay {
         if harness.edit != Edit::None {
             actions.push(("edit", "widget.edit"));
         }
-        if harness.has_handles() {
-            actions.push(("move", "widget.move"));
-        }
         if harness.removable {
             actions.push(("delete", "widget.delete"));
         }
@@ -1137,8 +1145,8 @@ pub struct Chrome {
     pub removable: bool,
     /// `readonly` and `inline-edit`, as the panel's `edit` button behaves.
     pub edit: Edit,
-    /// `move-handles`: `Some("center"|"corners"|"top-bottom"|"all")`, or `None` for no `move`.
-    pub handles: Option<&'static str>,
+    /// The card can be dragged (all but the menu, which the shell centres, and the delve grid).
+    pub movable: bool,
 }
 
 /// Whether `Widget.vue`'s panel has an `edit` button, and what it does (`readonly` and
@@ -1153,41 +1161,26 @@ pub enum Edit {
     Settings,
 }
 
-impl Chrome {
-    const fn has_handles(self) -> bool {
-        self.handles.is_some()
-    }
-}
-
 /// The widget's `wmId` as a `Chrome` for the scene's one widget.
 pub fn chrome_for(widget: &Widget) -> Chrome {
+    let card = |hideable: bool, removable: bool, edit: Edit| Chrome { hideable, removable, edit, movable: true };
     match widget.wm_type.as_str() {
-        menu::WM_TYPE => Chrome { hideable: false, removable: false, edit: Edit::Inline, handles: Some("corners") },
-        stopwatch::WM_TYPE => {
-            Chrome { hideable: false, removable: true, edit: Edit::Settings, handles: Some("center") }
-        }
-        image_strip::WM_TYPE => {
-            Chrome { hideable: true, removable: true, edit: Edit::Inline, handles: Some("top-bottom") }
-        }
-        delve_grid::WM_TYPE => Chrome { hideable: true, removable: false, edit: Edit::None, handles: None },
-        // `WidgetItemSearch.vue`: `move-handles="['tl', 'bl']"`, not removable, no inline edit.
-        item_search::WM_TYPE => {
-            Chrome { hideable: true, removable: false, edit: Edit::Settings, handles: Some("tl-bl") }
-        }
+        // The command palette always sits where `menu_offset` puts it, so it does not drag.
+        menu::WM_TYPE => Chrome { hideable: false, removable: false, edit: Edit::Inline, movable: false },
+        stopwatch::WM_TYPE => card(false, true, Edit::Settings),
+        // `WidgetItemSearch.vue` and `WidgetXpTracker.vue`: `removable="false"`,
+        // `inline-edit="false"`.
+        item_search::WM_TYPE | xp_tracker::WM_TYPE => card(true, false, Edit::Settings),
         // `WidgetStashSearch.vue`: `move-handles="corners"`, no inline edit.
-        stash_search::WM_TYPE => {
-            Chrome { hideable: true, removable: true, edit: Edit::Settings, handles: Some("corners") }
-        }
-        // `WidgetXpTracker.vue`: `removable="false"`, `inline-edit="false"`,
-        // `move-handles="top-bottom"`.
-        xp_tracker::WM_TYPE => {
-            Chrome { hideable: true, removable: false, edit: Edit::Settings, handles: Some("top-bottom") }
-        }
-        _ => Chrome { hideable: true, removable: true, edit: Edit::Inline, handles: Some("all") },
+        stash_search::WM_TYPE => card(true, true, Edit::Settings),
+        // `WidgetDelveGrid.vue` is `readonly` and `move-handles: none`, so it does not drag.
+        delve_grid::WM_TYPE => Chrome { hideable: true, removable: false, edit: Edit::None, movable: false },
+        // `WidgetImageStrip.vue` and any other ported card: hideable, removable, inline edit.
+        _ => card(true, true, Edit::Inline),
     }
 }
 
-/// `Widget.vue`: the card, its hover actions panel and its move handles.
+/// `Widget.vue`: the card and its hover actions panel, with the card itself draggable.
 pub fn chrome<S: 'static>(overlay: &Overlay, widget: &Widget, card: El, project: Project<S>) -> El {
     let id = widget.wm_id;
     let harness = chrome_for(widget);
@@ -1198,10 +1191,25 @@ pub fn chrome<S: 'static>(overlay: &Overlay, widget: &Widget, card: El, project:
         let overlay = project(s);
         overlay.hover = inside.then_some(id);
     });
-    // `Widget.vue`'s `:class="{ 'opacity-75': isMoving }"`: the widget dims while its handles
-    // are out, so the game underneath shows through it.
+    // `Widget.vue`'s `:class="{ 'opacity-75': isMoving }"`: the card dims while it is dragged, so
+    // the game underneath shows through it.
     if overlay.moving == Some(id) {
         frame = frame.opacity(0.75);
+    }
+    // A drag of the card moves the widget, as dragging a window moves it. Rune sends the press
+    // to the deepest element that has a handler, so a control inside the card (a button, a text
+    // field) keeps its own press and the card never sees it.
+    if harness.movable {
+        frame = frame.on_drag(move |s: &mut S, drag: &mut Drag, _tx| {
+            let overlay = project(s);
+            match drag.phase {
+                Phase::Down => overlay.drag_start(id, (drag.w, drag.h)),
+                Phase::Move => {
+                    overlay.drag_move(id, (drag.dx, drag.dy));
+                }
+                Phase::Up => overlay.drag_end(id, (drag.dx, drag.dy), drag.cancelled()),
+            }
+        });
     }
     // `Widget.vue`'s `@mousedown="handleMouseDown"`: `wm.bringToTop`. A press anywhere on the
     // card is the widget's, so it never reaches the overlay's background click layer; the
@@ -1210,73 +1218,35 @@ pub fn chrome<S: 'static>(overlay: &Overlay, widget: &Widget, card: El, project:
     frame = frame.child(card);
 
     if hovered {
-        // `.actionsPanel` is `position: absolute` in `Widget.vue`, hanging off the card's right
-        // (`left: 100%`) or left (`right: 100%`) edge, top- or bottom-aligned by the anchor.
-        // A zero-width marker after the card is that edge: the panel is positioned inside it.
-        let mut panel = col()
-            .key(format!("widget-{id}-panel"))
-            .py(theme::rem(0.25))
-            .radius(theme::ROUNDED)
-            .fill(Color::BLACK.alpha(0.4))
-            .on_hover_change(move |s: &mut S, inside: bool, _tx| {
-                let overlay = project(s);
-                overlay.panel_hover = inside.then_some(id);
-            });
-        for (name, key) in overlay.panel_actions(harness) {
-            let label = crate::settings::t(overlay.game, key);
-            let action = name;
-            // `Widget.vue`'s `:class="{ [$style.active]: isEditing }"` / `isMoving`: the entry
-            // whose mode is on has a darker background.
-            let active =
-                (name == "move" && overlay.moving == Some(id)) || (name == "edit" && overlay.editing == Some(id));
-            let mut entry = row()
-                .key(format!("widget-{id}-{name}"))
-                .px(theme::rem(0.25))
-                .focusable(true)
-                .role("button")
-                .label(label.clone());
-            if active {
-                entry = entry.fill(Color::BLACK.alpha(0.6));
-            }
-            panel = panel.child(
-                entry
-                    .hover(Color::WHITE.alpha(0.15))
-                    .on_press(move |s: &mut S| panel_press(project(s), id, action))
-                    .child(
-                        text(label)
-                            .key(format!("widget-{id}-{name}-label"))
-                            .font(theme::leading_none(theme::text::SM))
-                            .color(theme::gray(100)),
-                    ),
-            );
-        }
+        let entries = overlay
+            .panel_actions(harness)
+            .into_iter()
+            .map(|(name, key)| panel::Entry {
+                name,
+                label: capitalised(&crate::settings::t(overlay.game, key)),
+                // `Widget.vue`'s `:class="{ [$style.active]: isEditing }"`.
+                active: name == "edit" && overlay.editing == Some(id),
+            })
+            .collect();
         // `left: 100%` hangs off the card's right edge, `right: 100%` off its left; `top: 0` /
         // `bottom: 0` pick the end of the card it starts at.
-        let on_right = x <= 50.0;
-        let on_top = y <= 50.0;
-        panel = match (on_right, on_top) {
-            (true, true) => panel.absolute(0.0, 0.0),
-            (false, true) => panel.pin(None, Some(0.0), Some(0.0), None),
-            (true, false) => panel.pin(Some(0.0), None, None, Some(0.0)),
-            (false, false) => panel.pin(None, None, Some(0.0), Some(0.0)),
-        };
+        let panel = panel::actions_panel(id, entries, x <= 50.0, y <= 50.0, project, panel_press);
         frame = frame.child(row().key(format!("widget-{id}-panel-anchor")).child(panel));
     }
 
-    if overlay.moving == Some(id) {
-        frame = frame.child(move_handles(id, harness.handles, project));
-    }
     frame
 }
 
-/// One panel button's press (`hide`, `edit`, `move`, `delete`), as `Widget.vue` runs it.
+/// A panel label as the design shows it: upstream's translations are lower case (`hide`).
+fn capitalised(label: &str) -> String {
+    let mut chars = label.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
+/// One panel button's press (`hide`, `edit`, `delete`), as `Widget.vue` runs it.
 fn panel_press(overlay: &mut Overlay, id: u32, action: &'static str) {
     match action {
         "hide" => overlay.hide(id),
-        "move" => {
-            overlay.moving = (overlay.moving != Some(id)).then_some(id);
-            overlay.editing = None;
-        }
         "delete" => overlay.remove(id),
         "edit" => {
             let Some(widget) = overlay.widget(id) else { return };
@@ -1307,60 +1277,6 @@ pub fn edit_in_settings(overlay: &mut Overlay, id: u32) {
         overlay.show(settings);
     }
     overlay.actions.push(Action::EditInSettings(id));
-}
-
-/// The move handles `Widget.vue` draws while `isMoving` (`shownHandles`), around the card, and
-/// the drag each one runs: `startMove(pos, e)` + `updatePosition` while the pointer moves, then
-/// `endMove`.
-fn move_handles<S: 'static>(id: u32, handles: Option<&'static str>, project: Project<S>) -> El {
-    let size = theme::rem(1.0);
-    let handle = |pos: &'static str| {
-        el().key(format!("widget-{id}-handle-{pos}"))
-            .size(size, size)
-            .border(theme::rem(0.25), Color::BLACK.alpha(0.6))
-            .fill(Color::BLACK.alpha(0.2))
-            .on_drag(move |s: &mut S, drag: &mut Drag, _tx| {
-                let overlay = project(s);
-                match drag.phase {
-                    Phase::Down => overlay.begin_move(id, pos, drag.window_point()),
-                    Phase::Move => {
-                        overlay.drag_to(id, pos, drag.window_point());
-                    }
-                    Phase::Up => overlay.end_move(id, pos, drag.window_point(), drag.cancelled()),
-                }
-            })
-    };
-    let mut layer = el().key(format!("widget-{id}-handles")).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center();
-    let around = handles.unwrap_or_default();
-    if matches!(around, "all" | "corners" | "top-bottom") {
-        layer = layer
-            .child(handle("tl").pin(Some(-size / 2.0), Some(-size / 2.0), None, None))
-            .child(handle("tr").pin(None, Some(-size / 2.0), Some(-size / 2.0), None));
-    }
-    if matches!(around, "all" | "corners" | "top-bottom") {
-        layer = layer
-            .child(handle("bl").pin(Some(-size / 2.0), None, None, Some(-size / 2.0)))
-            .child(handle("br").pin(None, None, Some(-size / 2.0), Some(-size / 2.0)));
-    }
-    if around == "all" {
-        layer = layer.child(handle("tc").pin(None, Some(-size / 2.0), None, None).center()).child(handle("bc").pin(
-            None,
-            None,
-            None,
-            Some(-size / 2.0),
-        ));
-    }
-    // `move-handles: ['tl', 'bl']` (the item search) is the two handles on the left edge.
-    if around == "tl-bl" {
-        layer = layer
-            .child(handle("tl").pin(Some(-size / 2.0), Some(-size / 2.0), None, None))
-            .child(handle("bl").pin(Some(-size / 2.0), None, None, Some(-size / 2.0)));
-    }
-    // `move-handles: 'center'` is the one handle in the middle (`stopwatch/WidgetTimer.vue`).
-    if around == "center" {
-        layer = layer.child(handle("cc"));
-    }
-    layer
 }
 
 /// The widget's card: the slot `Widget.vue` wraps.

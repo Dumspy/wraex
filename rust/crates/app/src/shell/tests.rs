@@ -535,7 +535,7 @@ fn menu_centred_on_the_game() {
 }
 
 /// Every `anchor.pos` of `Widget.vue`'s `widgetPosition`: the corner or edge the `translate`
-/// names sits on the anchor, which is the point a move handle writes.
+/// names sits on the anchor, which is the point a card drag writes.
 #[test]
 fn every_anchor_pos_puts_its_named_corner_on_the_anchor() {
     let bounds = Bounds { x: 0.0, y: 0.0, width: 1600.0, height: 1200.0 };
@@ -554,29 +554,11 @@ fn every_anchor_pos_puts_its_named_corner_on_the_anchor() {
     assert_eq!(card("cl"), (x, y - 50.0));
     assert_eq!(card("cc"), (x - 100.0, y - 50.0));
 
-    // And the pointer that wrote the anchor puts the same named corner under the cursor: the
-    // percentages a drag saves are the ones this placement reads back.
-    let pointer = (480.0, 480.0);
-    let written = widgets::pointer_percent(pointer.into(), (1600.0, 1200.0));
-    assert!((written.0 - anchor.0).abs() < 1e-4 && (written.1 - anchor.1).abs() < 1e-4, "{written:?}");
-    for pos in ["tl", "tc", "tr", "cr", "br", "bc", "bl", "cl", "cc"] {
-        let (left, top) = anchored_offset(pos, written, size, Screen { bounds, ..SCREEN });
-        let mut axis = pos.chars();
-        let corner_y = match axis.next() {
-            Some('t') => top,
-            Some('c') => top + size.1 / 2.0,
-            _ => top + size.1,
-        };
-        let corner_x = match axis.next() {
-            Some('l') => left,
-            Some('c') => left + size.0 / 2.0,
-            _ => left + size.0,
-        };
-        assert!(
-            (corner_x - pointer.0).abs() < 0.01 && (corner_y - pointer.1).abs() < 0.01,
-            "{pos}: {corner_x}, {corner_y}"
-        );
-    }
+    // A drag writes the anchor the card's new top-left reads back (`dragged_anchor`): the
+    // percentages are the card's placement, not the pointer's.
+    let (pos, x, y) = widgets::drag::dragged_anchor((480.0, 480.0), (0.0, 0.0), size, (1600.0, 1200.0));
+    let (left, top) = anchored_offset(&pos, (x, y), size, Screen { bounds, ..SCREEN });
+    assert!((left - 480.0).abs() < 0.01 && (top - 480.0).abs() < 0.01, "{pos}: {left}, {top}");
 }
 
 /// Any card is clamped inside the game, as `Widget.vue`'s `max-width`/`max-height` keep it:
@@ -1522,9 +1504,10 @@ fn a_chat_command_works_again_after_its_clipboard_restore() {
     assert_eq!(*written.lock().unwrap(), vec!["/hideout", "a password", "/hideout"], "the second press goes through");
 }
 
-/// `Widget.vue`'s move handles through the real path: a drag of the stopwatch's centre handle
+/// `Widget.vue`'s card drag through the real path: dragging the stopwatch's own card moves it
+/// (there are no move handles any more) and the shell saves the anchor it writes.
 #[test]
-fn dragging_a_widgets_handle_moves_it_and_saves_the_anchor() {
+fn dragging_a_widgets_card_moves_it_and_saves_the_anchor() {
     let dir = live_dir("move");
     let mut app = live_app_in(&dir, TestClipboard::default());
     poll(&mut app);
@@ -1543,35 +1526,49 @@ fn dragging_a_widgets_handle_moves_it_and_saves_the_anchor() {
     let menu = widget_id(&app, widgets::menu::WM_TYPE);
     // The overlay over the game is the game's client area in points, which is what a drag's
     // percentages are of (`Live::sync_window` sets it from the game every frame).
-    let overlay = app.widgets.as_mut().expect("the overlay");
-    overlay.moving = Some(timer);
-    overlay.size = (f64_to_f32(BOUNDS.width), f64_to_f32(BOUNDS.height));
+    let overlay_size = (f64_to_f32(BOUNDS.width), f64_to_f32(BOUNDS.height));
+    app.widgets.as_mut().expect("the overlay").size = overlay_size;
 
     let mut runtime = overlay_runtime(app);
     let size = widgets::scene_size(GameId::Poe1, widgets::Kind::Stopwatch);
     assert_eq!(runtime.state.widgets.as_ref().unwrap().widget(timer).unwrap().anchor(), (50.0, 50.0));
-    let key = format!("widget-{timer}-handle-cc");
-    let (hx, hy) = runtime.find(&key).unwrap_or_else(|| panic!("no `{key}`"));
-    runtime.pointer_move(hx, hy);
-    runtime.pointer_down(hx, hy);
+    let start = {
+        let cards = runtime.state.cards_for(true, SCREEN, None);
+        cards.iter().find(|card| card.wm_id == Some(timer)).expect("the timer's card").offset
+    };
+    // The clock has no handler of its own, so a press on it reaches the card's frame and starts
+    // the drag; its play/reset buttons would keep the press.
+    let (cx, cy) = runtime.find("stopwatch-time").expect("the clock");
+    runtime.pointer_move(cx, cy);
+    runtime.pointer_down(cx, cy);
     runtime.frame(1.0 / 60.0);
+    assert_eq!(runtime.state.widgets.as_ref().unwrap().moving, None, "a press only raises the card");
 
-    // A quarter into the overlay: the card follows the pointer every frame, no spring.
-    runtime.pointer_move(400.0, 300.0);
+    // The pointer's travel is the card's new top-left, which the anchor stores.
+    let delta = (200.0, 120.0);
+    let (pos, x, y) = widgets::drag::dragged_anchor(start, delta, size, overlay_size);
+    runtime.pointer_move(cx + delta.0, cy + delta.1);
     runtime.frame(1.0 / 60.0);
-    assert_eq!(runtime.state.widgets.as_ref().unwrap().widget(timer).unwrap().anchor(), (25.0, 25.0));
+    let overlay = runtime.state.widgets.as_ref().unwrap();
+    assert_eq!(overlay.moving, Some(timer), "the card is being dragged");
+    assert_eq!(overlay.widget(timer).unwrap().anchor_pos(), pos);
+    assert_eq!(overlay.widget(timer).unwrap().anchor(), (x, y));
     let cards = runtime.state.cards_for(true, SCREEN, None);
     let card = cards.iter().find(|card| card.wm_id == Some(timer)).expect("the timer's card");
-    assert_eq!(card.offset, anchored_offset("cc", (25.0, 25.0), size, SCREEN));
+    assert_eq!(card.offset, anchored_offset(&pos, (x, y), size, SCREEN));
 
-    runtime.pointer_up(400.0, 300.0);
+    runtime.pointer_up(cx + delta.0, cy + delta.1);
     runtime.frame(1.0 / 60.0);
+    let overlay = runtime.state.widgets.as_ref().unwrap();
+    assert_eq!(overlay.moving, None, "the drag ended");
+    assert_eq!(overlay.widget(timer).unwrap().anchor(), (x, y), "the release keeps the drag");
+    assert!(overlay.config_dirty(), "the gesture is waiting for the shell's save");
     let mut app = runtime.state;
     poll(&mut app);
 
     let saved = saved_config(&dir);
     let widget = saved_widget(&saved, timer);
-    assert_eq!(widget["anchor"], serde_json::json!({ "pos": "cc", "x": 25.0, "y": 25.0 }));
+    assert_eq!(widget["anchor"], serde_json::json!({ "pos": pos, "x": x, "y": y }));
     assert_eq!(widget["wmZorder"], 2.0, "the press also raised it above the menu");
 
     // A restart from that file: the same anchor, and the same paint order.
@@ -1580,12 +1577,12 @@ fn dragging_a_widgets_handle_moves_it_and_saves_the_anchor() {
     let overlay = restarted.widgets.as_ref().expect("the overlay");
     assert_eq!(overlay.widget(price).unwrap().config["searchStatRange"], 37);
     let widget = overlay.widget(timer).expect("the stopwatch survived the restart");
-    assert_eq!(widget.anchor_pos(), "cc");
-    assert_eq!(widget.anchor(), (25.0, 25.0));
+    assert_eq!(widget.anchor_pos(), pos);
+    assert_eq!(widget.anchor(), (x, y));
     assert_eq!(widget.zorder(), Some(2.0));
     assert_eq!(card_ids(&restarted), vec![Some(menu), Some(timer)], "the menu, then the stopwatch");
     let cards = restarted.cards_for(true, SCREEN, None);
-    assert_eq!(cards[1].offset, anchored_offset("cc", (25.0, 25.0), size, SCREEN));
+    assert_eq!(cards[1].offset, anchored_offset(&pos, (x, y), size, SCREEN));
 }
 
 /// `Widget.vue`'s `@mousedown`: a press on a lower card raises it (`wm.bringToTop`) and the new
