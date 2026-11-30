@@ -31,7 +31,7 @@
 //! placeholder is an ordinary box. Tests tell them apart that way.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -82,6 +82,14 @@ impl Registry {
         }
         self.failed.remove(key);
     }
+
+    /// [`Registry::begin`] for a caller that converts on its own thread: in replay, a key another
+    /// thread already holds the slot for is admitted again rather than drawn as a placeholder,
+    /// because a replay frame never waits for a waker. Two tests rendering the same scene are
+    /// two threads converting the same icon, which used to leave one of them grey.
+    fn admit(&mut self, key: &str, now: Instant, live: bool) -> bool {
+        self.begin(key, now, live) || (!live && self.pending.contains(key))
+    }
 }
 
 static REGISTRY: LazyLock<Mutex<Registry>> = LazyLock::new(|| Mutex::new(Registry::default()));
@@ -91,6 +99,24 @@ static CACHE: OnceLock<ImageCache> = OnceLock::new();
 
 /// The app's waker (`AppSpec::setup`), called when a worker finishes a fetch or a decode.
 static WAKE: Mutex<Option<Waker>> = Mutex::new(None);
+
+/// How many images have finished (loaded, decoded or failed) since the process started.
+///
+/// Rune asks `AppSpec::poll` whether the state changed and a wake on its own is not a change:
+/// without this the frame that drew a placeholder would never be rebuilt, and the grey square
+/// would stay until an unrelated keypress. `App::poll` compares [`loaded_count`] with the count
+/// it saw last. A counter rather than a flag, so no reader can take the change from another.
+static LOADED: AtomicU64 = AtomicU64::new(0);
+
+/// How many images have finished so far ([`LOADED`]).
+pub fn loaded_count() -> u64 {
+    LOADED.load(Ordering::Relaxed)
+}
+
+/// Note that an image finished.
+fn loaded() {
+    LOADED.fetch_add(1, Ordering::Relaxed);
+}
 
 /// Whether CDN art is fetched or replayed. One process runs one mode (a window sends, a
 /// headless run replays), so the window that is built tells the images which it is rather than
@@ -137,6 +163,9 @@ pub fn install_waker(waker: Waker) {
 fn cache() -> &'static ImageCache {
     CACHE.get_or_init(|| {
         let wake: Waker = Arc::new(|| {
+            // An image the registry already holds got its pixels: the frame that drew the
+            // placeholder is stale now.
+            loaded();
             let waker = WAKE.lock().unwrap_or_else(PoisonError::into_inner).clone();
             if let Some(waker) = waker {
                 waker();
@@ -350,7 +379,7 @@ fn ready_grey(source: &Source) -> Option<Image> {
         let mut registry = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(image) = registry.images.get(&key).cloned() {
             Some(image)
-        } else if !registry.begin(&key, Instant::now(), mode() == Mode::Live) {
+        } else if !registry.admit(&key, Instant::now(), mode() == Mode::Live) {
             return None;
         } else {
             None
@@ -451,6 +480,9 @@ fn remote(source: &Source, key: String) {
 }
 
 /// Fetch a CDN image on a worker thread, then wake the window.
+///
+/// The worker's `store`/`fail` note the finished image ([`loaded_count`]); the wake below
+/// requests the frame that reads it.
 fn fetch(key: String, url: String) {
     static HTTP: LazyLock<wraex_platform::http::HttpTransport> = LazyLock::new(Default::default);
     let worker_key = key.clone();
@@ -479,6 +511,10 @@ fn store(key: String, image: Image) {
     let mut registry = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
     registry.finish(&key);
     registry.images.insert(key, image);
+    drop(registry);
+    // The registry has the picture before the count moves, so the frame it asks for draws the
+    // picture and not another placeholder.
+    loaded();
 }
 
 fn fail(key: String, why: &str) {
@@ -486,6 +522,8 @@ fn fail(key: String, why: &str) {
     let mut registry = REGISTRY.lock().unwrap_or_else(PoisonError::into_inner);
     registry.finish(&key);
     registry.failed.insert(key, Instant::now());
+    drop(registry);
+    loaded();
 }
 
 fn wake() {
@@ -602,6 +640,16 @@ mod tests {
         let unrecorded =
             Source::Cdn { game: GameId::Poe1, url: "https://web.poecdn.com/gen/image/nothing/abc/none.png".to_owned() };
         assert!(ready(&unrecorded).is_none());
+    }
+
+    /// A finished image is what `App::poll` redraws for: a store moves the count. Other tests
+    /// load images on their own threads, so the count is only checked to have grown.
+    #[test]
+    fn a_stored_image_moves_the_loaded_count() {
+        let image = cache().rgba(1, 1, vec![0, 0, 0, 255]);
+        let before = loaded_count();
+        store("test/loaded-count".to_owned(), image);
+        assert!(loaded_count() > before, "a store is a finished image");
     }
 
     /// A map's screenshot is an imgur recording, drawn into a 21:9 box.

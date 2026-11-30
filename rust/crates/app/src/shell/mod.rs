@@ -2041,6 +2041,7 @@ impl App {
             design_kit: false,
             mode: live.mode,
             waker: None,
+            images_seen: 0,
             live: Some(live),
         }
     }
@@ -2057,7 +2058,14 @@ impl App {
     /// app instead.
     pub fn poll_with(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let live_changed = self.with_live(|app, live| live.poll(app, tx)).unwrap_or(false);
-        self.poll(clock) || live_changed
+        let changed = self.poll(clock) || live_changed;
+        // A running stopwatch changes between inputs, and nothing else wakes the window for it.
+        // `App::poll` has just advanced the clocks to `clock`, so this is the time to the next
+        // displayed second: one wake per second, and that frame's poll reports the new second.
+        if let Some(tick) = self.widgets.as_ref().and_then(|overlay| overlay.next_tick_in(clock)) {
+            tx.wake_after(tick);
+        }
+        changed
     }
 
     /// The cards the live overlay draws over the game (Windows with the window followed), in
