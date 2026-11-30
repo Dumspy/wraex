@@ -15,7 +15,6 @@ devenv tasks run check:fixtures   # regen, then fail if fixtures/ changed (CI do
 
 cd tools/golden
 npm run regen:poe1                # one game only
-npm run seed:poe2                 # add EE2's specs/Parser/items.ts texts to corpus/poe2
 ```
 
 A case is `corpus/<game>/<slug>.txt`, plus an optional `<slug>.json` overriding the
@@ -179,9 +178,10 @@ maps the reference's aliases (`@/`, `@ipc/`, and `/data/` for the dynamic
 `client_strings.js` import) onto its checkout, so the sources run unmodified and
 resolve their dependencies from the reference's own `node_modules`. `src/setup.ts`
 holds the mocks, modelled on `ref/ee2/renderer/specs/vitest.setup.ts`: `fetch` and
-the IPC host's `proxy` read from disk (EE2's `/api/trade2/data/*` from its
-`specs/data/` snapshots), and `@/web/Config` is replaced whole (the real module
-imports every widget's `.vue` file). Any other network request throws.
+the IPC host's `proxy` read from disk (EE2's `/api/trade2/data/*` from the vendored
+`rust/crates/poe2/testdata/ee2-specs/data/` snapshots), and `@/web/Config` is
+replaced whole (the real module imports every widget's `.vue` file). Any other
+network request throws.
 
 The data indexes are generated, not committed, and must be built first:
 

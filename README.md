@@ -26,6 +26,7 @@ rust/                    Cargo workspace (all Rust code)
   crates/golden/         loads the fixtures for Rust tests
 ref/apt/                 git submodule: SnosMe/awakened-poe-trade (PoE1 reference)
 ref/ee2/                 git submodule: Kvan7/Exiled-Exchange-2 (PoE2 reference)
+assets/poe1|poe2/        vendored game data, images and icons the app reads (tools/sync-assets.py)
 tools/golden/            fixture harness that runs the TypeScript reference code
 tools/package/           builds a release: binary + the assets it reads at runtime
 fixtures/<game>/<case>/  golden fixtures: input.txt, options.json, parsed.json, presets.json, trade/
@@ -58,6 +59,12 @@ git clone --recurse-submodules <url>
 git submodule update --init --depth 1
 ```
 
+The tests and the packager read the vendored copies in `assets/` (and
+`rust/crates/poe2/testdata/`), so only the golden fixture harness needs the
+submodules; `python3 tools/sync-assets.py` refreshes the copies after a bump. They
+are the allowlist in that script (English data, the images the code draws), not all
+of the references' `renderer/public`.
+
 `devenv tasks run ref:apt:latest` moves the PoE1 reference to upstream master;
 `EE2_TAG=v0.16.3 devenv tasks run ref:ee2:release` moves the PoE2 reference to a
 release tag. Either way, bumping a reference is how drift shows up: regenerate the
@@ -65,9 +72,9 @@ fixtures and diff them.
 
 ## Packaging a release
 
-A development build reads the game data, images and tray icon from the `ref/`
-checkouts. A release ships those files beside the binary, so it runs wherever it is
-unpacked:
+A development build reads the game data, images and tray icon from the vendored
+`assets/` trees (`tools/sync-assets.py` refreshes them from the `ref/` checkouts). A
+release ships those files beside the binary, so it runs wherever it is unpacked:
 
 ```sh
 python3 tools/package/package.py                  # host target -> dist/wraex-<version>-<target>/

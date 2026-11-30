@@ -207,18 +207,20 @@ presets) instead of the shared `core::Item`; the app selects a game through an e
 over the two implementations, so the trait need not be object-safe.
 
 Languages: English only for now (decided 2026-11-22). Every fixture is `en`;
-non-English clients are not a goal of this milestone. The data layer still loads
-every language the references ship (PoE1 `ru`, `ko`, `cmn-Hant`; PoE2 also `ja`,
-`de`, `es`, `pt`, `fr`; `th` is UI text only), so they stay possible later.
+non-English clients are not a goal of this milestone. Only `data/en/` is vendored
+(`tools/sync-assets.py`'s allowlist), though the data layer loads whatever
+language directories `assets/<game>/data` holds, so the others stay possible
+later.
 
 In order, each step done when its fixtures pass (for each game):
 
 1. `apt-data`: items/stats ndjson + index loading, per language. **Done**
-   (`core::data`, `poe1::data`, `poe2::data`): every language loads, every
-   ndjson line round-trips through the typed schema, and the in-memory indexes
+   (`core::data`, `poe1::data`, `poe2::data`): every vendored language (`en`) loads,
+   every ndjson line round-trips through the typed schema, and the in-memory indexes
    hold the same rows as the generated `*.index.bin` (`--ignored` tests, run by
    `check:fixtures` and CI). Deferred to the modules that need them:
-   `item-drop.json`, `patrons.json`.
+   `item-drop.json`, `patrons.json` (neither is vendored; add them to
+   `tools/sync-assets.py`'s allowlist when a module reads them).
 2. `parser/modifiers.ts`, `stat-translations.ts`, `advanced-mod-desc.ts`
 3. `parser/Parser.ts` (`parseClipboard`), `calc-q20.ts`, `magic-name.ts`.
    **PoE1 done** (`poe1::parser`, with `core::js` and `core::js_regex` for

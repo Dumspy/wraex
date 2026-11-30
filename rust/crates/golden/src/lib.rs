@@ -51,7 +51,7 @@ impl Case {
 }
 
 /// `fixtures/listings/<game>/<name>`: what the reference makes of a recorded
-/// trade site answer, with the path of that answer in the reference checkout.
+/// trade site answer (vendored in `rust/crates/poe2/testdata/ee2-specs/docs/fetchResponses.json`).
 #[expect(clippy::panic, reason = "fixture loader: a missing or invalid listing fixture fails the calling test")]
 pub fn listing_fixture(game: GameId, name: &str) -> Value {
     let file = fixtures_dir().join("listings").join(game.as_str()).join(name);

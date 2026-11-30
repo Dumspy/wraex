@@ -8,11 +8,12 @@
 # and its installer is built here too (NSIS via makensis, tools/package/installer.nsi),
 # so no Windows or macOS runner is needed for either Windows download.
 #
-# The setup steps mirror ci.yml: the references are submodules (they hold the game
-# data and images the package ships), and the Linux build needs the same dev
-# packages. No Node step: the references' `*.index.bin` files are a TypeScript
-# artifact, and the Rust data layer builds its indexes in memory, so packaging
-# ships nothing generated (see tools/package/package.py).
+# The setup steps mirror ci.yml: the game data and images the package ships are
+# vendored in assets/ (`python3 tools/sync-assets.py` refreshes them after a
+# reference bump), so checkout needs no submodules; only the Linux leg needs the dev
+# packages ci.yml installs. No Node step: the references' `*.index.bin` files are a
+# TypeScript artifact, and the Rust data layer builds its indexes in memory, so
+# packaging ships nothing generated (see tools/package/package.py).
 name: Release
 
 on:
@@ -57,10 +58,8 @@ jobs:
       run:
         shell: bash
     steps:
+      # No submodules: package.py copies the vendored assets/ trees.
       - uses: actions/checkout@v6
-        with:
-          # The game data and images the package copies out of ref/apt and ref/ee2.
-          submodules: true
 
       - name: Linux build dependencies
         if: matrix.name == 'linux'

@@ -15,10 +15,15 @@ The output is `dist/wraex-<version>-<target>/`, laid out the way
     wraex[.exe]
     wraex-launcher.exe               Windows targets only; see below
     assets/poe1/data/<lang>/{client_strings.js,items.ndjson,stats.ndjson,app_i18n.json}
-    assets/poe1/images/...           ref/apt/renderer/public/images
-    assets/poe1/icon.png             ref/apt/renderer/public/icon.png
-    assets/poe2/...                  the same from ref/ee2
+    assets/poe1/images/...           all copied from the vendored assets/poe1
+    assets/poe1/icon.png
+    assets/poe2/...                  the same from the vendored assets/poe2
     licences/                        Wraex's, both references', Inter's and Font Awesome's notices
+
+The `assets/<game>` trees are repo-owned copies of the references' runtime data;
+`python3 tools/sync-assets.py` refreshes them after a reference bump, so this script
+needs no submodules checked out. Their `LICENSE` and `SOURCE` files are for the
+licences and the notices below, not for the package's own `assets/`.
 
 The app finds `assets/` next to its executable (or in a macOS bundle's
 `Contents/Resources/assets`), so the directory can be renamed or moved as a unit;
@@ -63,14 +68,18 @@ ROOT = Path(__file__).resolve().parents[2]
 RUST = ROOT / "rust"
 
 # What `Data::load` reads for one language (poe1::data / poe2::data): the client
-# strings, the two ndjson tables, and the app's own UI messages. `th` has only the
-# last one (PoE2 UI text), which `--languages all` skips because it has no game data.
+# strings, the two ndjson tables, and the app's own UI messages. The repo vendors
+# English only (tools/sync-assets.py's allowlist), so `en` is the only directory
+# `data_languages()` finds.
 DATA_FILES = ("client_strings.js", "items.ndjson", "stats.ndjson", "app_i18n.json")
 
-# Each game's `renderer/public`, the source of the shipped files.
+# Each game's vendored runtime data: the files tools/sync-assets.py's allowlist
+# copies out of the reference's `renderer/public`, refreshed after a bump.
+# `LICENSE` and `SOURCE` sit beside it for the licences and the notices; `copy()`
+# ships neither.
 GAMES = {
-    "poe1": ROOT / "ref" / "apt" / "renderer" / "public",
-    "poe2": ROOT / "ref" / "ee2" / "renderer" / "public",
+    "poe1": ROOT / "assets" / "poe1",
+    "poe2": ROOT / "assets" / "poe2",
 }
 
 # Editor sources that sit in the images directories but are not images the app loads.
@@ -108,31 +117,26 @@ def host_target() -> str:
     return match.group(1)
 
 
-def git_commit(path: Path) -> str:
-    """The reference's pinned commit, for the notices; `unknown` outside git."""
+def source_commit(game: str) -> str:
+    """`assets/<game>/SOURCE`'s commit, shortened for the notices; `unknown` if absent."""
     try:
-        out = subprocess.run(
-            ["git", "-C", str(path), "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-        return out or "unknown"
-    except (OSError, subprocess.CalledProcessError):
+        fields = (GAMES[game] / "SOURCE").read_text(encoding="utf-8").split()
+    except OSError:
         return "unknown"
+    return fields[1][:7] if len(fields) > 1 else "unknown"
 
 
-def data_languages(public: Path, requested: str) -> list[str]:
-    """The languages to ship: `all` for every directory that has game data, or a list."""
+def data_languages(source: Path, requested: str) -> list[str]:
+    """The languages to ship: `all` for every vendored one (English only), or a list."""
     available = sorted(
-        entry.name for entry in (public / "data").iterdir() if entry.is_dir() and (entry / "items.ndjson").is_file()
+        entry.name for entry in (source / "data").iterdir() if entry.is_dir() and (entry / "items.ndjson").is_file()
     )
     if requested.strip() == "all":
         return available
     wanted = [lang.strip() for lang in requested.split(",") if lang.strip()]
     unknown = [lang for lang in wanted if lang not in available]
     if unknown:
-        raise SystemExit(f"{public / 'data'}: no game data for {', '.join(unknown)} (have: {', '.join(available)})")
+        raise SystemExit(f"{source / 'data'}: no game data for {', '.join(unknown)} (have: {', '.join(available)})")
     return wanted
 
 
@@ -151,34 +155,34 @@ def human(count: int) -> str:
     raise AssertionError("unreachable")
 
 
-def copy(game: str, public: Path, stage: Path, languages: str) -> None:
-    """One game's data, images and tray icon into `<stage>/assets/<game>`."""
-    if not (public / "data").is_dir() or not (public / "images").is_dir():
+def copy(game: str, source: Path, stage: Path, languages: str) -> None:
+    """One game's vendored data, images and tray icon into `<stage>/assets/<game>`."""
+    if not (source / "data").is_dir() or not (source / "images").is_dir():
         raise SystemExit(
-            f"{public.relative_to(ROOT)} is missing.\n"
-            "Are the submodules checked out?  git submodule update --init --recursive"
+            f"{source.relative_to(ROOT)} is missing.\n"
+            "Refresh the vendored copies from the references:  python3 tools/sync-assets.py"
         )
 
     assets = stage / "assets" / game
     missing: list[Path] = []
 
-    for lang in data_languages(public, languages):
+    for lang in data_languages(source, languages):
         for name in DATA_FILES:
-            source = public / "data" / lang / name
-            if not source.is_file():
-                missing.append(source)
+            source_file = source / "data" / lang / name
+            if not source_file.is_file():
+                missing.append(source_file)
                 continue
             target = assets / "data" / lang / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, target)
+            shutil.copy2(source_file, target)
 
-    images = public / "images"
+    images = source / "images"
     if not images.is_dir():
         missing.append(images)
     else:
         shutil.copytree(images, assets / "images", ignore=shutil.ignore_patterns(*EDITOR_SOURCES))
 
-    icon = public / "icon.png"
+    icon = source / "icon.png"
     if not icon.is_file():
         missing.append(icon)
     else:
@@ -187,9 +191,9 @@ def copy(game: str, public: Path, stage: Path, languages: str) -> None:
     if missing:
         listed = "\n  ".join(str(path.relative_to(ROOT)) for path in missing)
         raise SystemExit(
-            "missing reference files:\n  "
+            "missing vendored asset files:\n  "
             + listed
-            + "\nAre the submodules checked out?  git submodule update --init --recursive"
+            + "\nRefresh the copies from the references:  python3 tools/sync-assets.py"
         )
 
 
@@ -201,9 +205,9 @@ Wraex's runtime assets live in `assets/` beside the executable
 (`wraex_core::assets`):
 
 - `assets/poe1/`: Path of Exile 1 game data, images and icon from Awakened PoE Trade
-  (`ref/apt` @ `{git_commit(ROOT / "ref" / "apt")}`).
+  (`ref/apt` @ `{source_commit("poe1")}`).
 - `assets/poe2/`: Path of Exile 2 game data, images and icon from Exiled Exchange 2
-  (`ref/ee2` @ `{git_commit(ROOT / "ref" / "ee2")}`).
+  (`ref/ee2` @ `{source_commit("poe2")}`).
 
 Both references are MIT-licensed; their licence texts are next to this file as
 `AWAKENED-POE-TRADE-LICENSE` and `EXILED-EXCHANGE-2-LICENSE`, and Wraex's own as
@@ -235,8 +239,8 @@ def write_licences(stage: Path, version: str) -> None:
     licences.mkdir(parents=True)
     for source, name in [
         (ROOT / "LICENSE", "WRAEX-LICENSE"),
-        (ROOT / "ref" / "apt" / "LICENSE", "AWAKENED-POE-TRADE-LICENSE"),
-        (ROOT / "ref" / "ee2" / "LICENSE", "EXILED-EXCHANGE-2-LICENSE"),
+        (GAMES["poe1"] / "LICENSE", "AWAKENED-POE-TRADE-LICENSE"),
+        (GAMES["poe2"] / "LICENSE", "EXILED-EXCHANGE-2-LICENSE"),
         (ROOT / "rust" / "crates" / "app" / "assets" / "fontawesome" / "LICENSE.txt", "FONT-AWESOME-LICENSE"),
         (ROOT / "rust" / "crates" / "app" / "assets" / "inter" / "LICENSE.txt", "INTER-LICENSE"),
     ]:
@@ -378,7 +382,7 @@ def main() -> None:
     parser.add_argument(
         "--languages",
         default="en",
-        help="game-data languages to ship: a comma-separated list or `all` (default: en)",
+        help="game-data languages to ship: a comma-separated list or `all` (the repo vendors English only, so `all` is `en`; default: en)",
     )
     parser.add_argument("--archive", choices=["none", "zip", "tar.gz"], default="none", help="also write an archive")
     parser.add_argument(
@@ -453,8 +457,8 @@ def main() -> None:
         staged_launcher = stage / LAUNCHER_EXE
         shutil.copy2(launcher, staged_launcher)
 
-    for game, public in GAMES.items():
-        copy(game, public, stage, args.languages)
+    for game, source in GAMES.items():
+        copy(game, source, stage, args.languages)
     write_licences(stage, version)
 
     print(f"\nstaged {stage}")
@@ -470,7 +474,7 @@ def main() -> None:
     print("\n  the references' generated *.index.bin files are not shipped: the Rust data layer builds")
     print("  the same hash tables in memory, so a release needs no generated data")
     if args.languages != "all":
-        print(f"  game data languages: {args.languages} (`--languages all` ships every language)")
+        print(f"  game data languages: {args.languages} (`--languages all` ships every vendored language: en)")
 
     if args.archive != "none":
         created = archive(stage, args.archive)

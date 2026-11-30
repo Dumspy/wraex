@@ -1803,32 +1803,16 @@ mod tests {
         }
     }
 
-    /// `specs/Parser/parsers.test.ts` (`parseRequirements`): the localized lines.
+    /// `specs/Parser/parsers.test.ts` (`parseRequirements`): the localized line
+    /// format is the English one.
     #[test]
-    fn parses_localized_requirements_lines() {
-        let cases = [
-            ("en", "Requires: Level 28, 57 (augmented) Str", Requires { level: 28.0, str: 57.0, dex: 0.0, int: 0.0 }),
-            ("cmn-Hant", "需求: 等級 80, 108 (unmet) 智慧", Requires { level: 80.0, str: 0.0, dex: 0.0, int: 108.0 }),
-            ("ja", "装備条件：レベル 72, 70 筋力, 70 知性", Requires { level: 72.0, str: 70.0, dex: 0.0, int: 70.0 }),
-            (
-                "ko",
-                "요구 사항: 레벨 78, 89 힘, 89 (unmet) 민첩",
-                Requires { level: 78.0, str: 89.0, dex: 89.0, int: 0.0 },
-            ),
-            ("cmn-Hant", "需求: 等級 78, 54 力量, 138 智慧", Requires { level: 78.0, str: 54.0, dex: 0.0, int: 138.0 }),
-            (
-                "ru",
-                "Требуется: Уровень 80, 59 (unmet) Ловк, 59 Инт",
-                Requires { level: 80.0, str: 0.0, dex: 59.0, int: 59.0 },
-            ),
-        ];
-        for (lang, line, requires) in cases {
-            let data = Data::load(&crate::data::reference_source(), lang, Some(crate::data::reference_trade_data()))
-                .unwrap_or_else(|e| panic!("{lang}: {e}"));
-            let mut item = Item::test_item();
-            assert_eq!(parse_requirements(&[line.to_owned()], &mut item, &data), Ok(Parsed), "{lang}");
-            assert_eq!(item.requires, Some(requires), "{lang}: {line}");
-        }
+    fn parses_an_english_requirements_line() {
+        let line = "Requires: Level 28, 57 (augmented) Str";
+        let requires = Requires { level: 28.0, str: 57.0, dex: 0.0, int: 0.0 };
+        let data = en();
+        let mut item = Item::test_item();
+        assert_eq!(parse_requirements(&[line.to_owned()], &mut item, data), Ok(Parsed));
+        assert_eq!(item.requires, Some(requires), "{line}");
     }
 
     /// `specs/Parser/modifiersParsers.test.ts` (`[e2e] parseModifiers`): every

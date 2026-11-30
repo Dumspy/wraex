@@ -5,8 +5,8 @@
 //!
 //! - **Local art** (`/images/chaos.png`, `stash.png`, `dust.png`, the influence badges, the
 //!   oils' and catalysts' art) ships in the reference's `renderer/public/images` and is read
-//!   from the assets root (`wraex_core::assets`; the reference checkout in development,
-//!   `assets/<game>/images` in a release) through [`wraex_poe1::data::image_path`],
+//!   from the assets root (`wraex_core::assets`), `assets/<game>/images` in a release and in
+//!   development, through [`wraex_poe1::data::image_path`],
 //!   [`wraex_poe2::data::image_path`].
 //! - **Item art** is a `https://web.poecdn.com/...` URL from the game data (an item's `icon`)
 //!   that the reference's browser fetches itself, outside `/proxy`. A window fetches it
@@ -534,8 +534,8 @@ fn wake() {
     }
 }
 
-/// `assets/<game>/images/<name>` (or the reference checkout in development): see the
-/// per-game data modules.
+/// `assets/<game>/images/<name>` (in a release and in development): see the per-game data
+/// modules.
 fn image_path(game: GameId, name: &str) -> std::path::PathBuf {
     match game {
         GameId::Poe1 => wraex_poe1::data::image_path(name),

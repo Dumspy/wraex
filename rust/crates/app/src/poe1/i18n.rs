@@ -1,8 +1,8 @@
 //! The `en` UI strings upstream ships with.
 //!
 //! Read through the data layer from the game data root's `en/app_i18n.json`
-//! (`ref/apt/renderer/public/data` in development, `assets/poe1/data` in a release), the
-//! same file the reference loads, and looked up by a dotted key (`item.not_corrupted`,
+//! (`assets/poe1/data` in development and in a release), the same file the reference
+//! loads, and looked up by a dotted key (`item.not_corrupted`,
 //! `item_category.prop`) the way `vue-i18n` resolves it. A key that isn't there prints as
 //! itself, as `vue-i18n` does.
 //!

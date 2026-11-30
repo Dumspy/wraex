@@ -7,8 +7,18 @@ the phases and why they are ordered the way they are.
 ## Ground rules
 
 - **The TypeScript code is the spec.** `ref/apt` and `ref/ee2` are pinned, shallow
-  submodules. Never edit them, never copy them into the tree. Produce fixtures from
-  them instead (`tools/golden/`), and port until the Rust output matches.
+  submodules. Never edit them; their runtime data is copied into the tree only by
+  `tools/sync-assets.py` (below). Produce fixtures from them (`tools/golden/`), and
+  port until the Rust output matches.
+- **Vendored copies are repo-owned.** `assets/poe1|poe2` and
+  `rust/crates/poe2/testdata/ee2-specs` are byte copies of the reference files
+  Wraex reads, named by the allowlist in `tools/sync-assets.py` (English data, the
+  images the UI draws, `icon.png`; it is not all of `renderer/public`). Refresh them
+  with `devenv tasks run assets:sync` after a reference bump
+  (`python3 tools/sync-assets.py --check` proves they match); never edit them by
+  hand, and add a file to the allowlist instead of copying it by hand. Tests and the
+  packager read them, so `cargo test --workspace` and a release work without the
+  submodules checked out.
 - **Fixtures are the definition of done.** A ported module is done when its fixture
   diff is empty, not when the code "looks right".
 - **Keep Rune pinned.** `rust/Cargo.toml` holds the `rune` rev, and the same rev in
@@ -40,6 +50,7 @@ devenv shell                       # Rust 1.99.1, Node 24, Python, cargo-xwin
 devenv tasks run check:all         # fmt + clippy + cargo test + Rune pin check
 devenv tasks run ref:apt:latest    # move the PoE1 reference to upstream master
 EE2_TAG=v0.16.3 devenv tasks run ref:ee2:release   # move the PoE2 reference to a tag
+devenv tasks run assets:sync       # re-copy assets/ and testdata from the refs
 
 cd rust
 cargo test --workspace
@@ -68,11 +79,18 @@ beyond `main/build/apprun-patch.test.mjs`, and no npm script for its indexes
 - `rust/crates/platform` — window tracking, overlay, hotkeys, clipboard, logs.
 - `rust/crates/app` — the Rune UI shell.
 - `rust/crates/golden` — loads fixtures and compares Rust output with them.
+- `assets/poe1`, `assets/poe2` — vendored runtime data the app reads (English game
+  data, the images the UI draws, `icon.png`) plus each reference's `LICENSE` and a
+  `SOURCE` commit line. Refreshed by `tools/sync-assets.py`; the app, the tests and
+  the packager read them.
+- `rust/crates/poe2/testdata/ee2-specs` — vendored EE2 spec test inputs (trade-data
+  snapshots and fetch responses), same sync.
 - `tools/golden` — the fixture harness (vitest, runs the references); its README is
   the contract. Corpus in `tools/golden/corpus/`, fixtures in `fixtures/<game>/<case>/`.
 - `tools/package` — the release packager (Python): `cargo build --release` plus
-  `dist/wraex-<version>-<target>/` with the binary, `assets/` and `licences/`.
-  `rust/crates/core/src/assets.rs` is where the app finds that directory at runtime.
+  `dist/wraex-<version>-<target>/` with the binary, the vendored `assets/` and
+  `licences/`. `rust/crates/core/src/assets.rs` is where the app finds that directory
+  at runtime.
 
 Item names and serialisation follow upstream's `ParsedItem` (`rawText`, `"Rare"`).
 Add fields only with the module that produces them; do not guess at the shape.
@@ -90,6 +108,8 @@ Add fields only with the module that produces them; do not guess at the shape.
 - Fixture diff: `devenv tasks run golden:prepare` once, then
   `devenv tasks run check:fixtures` (regenerates, fails on any change in `fixtures/`).
   Never edit a fixture by hand; add corpus cases instead.
+- Vendored assets: `python3 tools/sync-assets.py --check` (fixtures.yml runs it before
+  the TS references). Re-sync after a reference bump instead of editing the copies.
 - UI: render headless with `--snap` and inspect the PNG and element tree (phase 5).
 - Workflows: `devenv tasks run ci:local` / `ci:fixtures:local` / `ci:release:local`
   run ci.yml / fixtures.yml / release.yml with `act` (needs Docker; `.actrc` runs

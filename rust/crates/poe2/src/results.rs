@@ -711,7 +711,7 @@ mod row_tests {
     use crate::data::tests::en;
 
     fn recorded_answer() -> Value {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ref/ee2/renderer/specs/docs/fetchResponses.json");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/ee2-specs/docs/fetchResponses.json");
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 

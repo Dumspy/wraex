@@ -1147,7 +1147,7 @@ pub fn main() -> std::process::ExitCode {
         }
     }
     // Where the data, images and tray icon come from: the packaged `assets/` directory, or
-    // the reference checkouts in development (`wraex_core::assets`). Resolved here, once.
+    // the repo's vendored `assets/` in development (`wraex_core::assets`). Resolved here, once.
     wraex_platform::log!("wraex: assets {}", wraex_core::assets::Assets::get().summary());
     // A live run is the app proper: tray, hotkeys, a window on demand. Everything else — a
     // scene, a snapshot, a scripted run — is the port's screenshot mode, unchanged.

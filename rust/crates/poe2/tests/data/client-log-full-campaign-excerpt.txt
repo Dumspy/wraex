@@ -1,0 +1,375 @@
+2025/12/12 12:05:25 ***** LOG FILE OPENING *****
+2025/12/12 12:05:25 1001119109 84b56f99 [INFO Client 1157464] [JOB] Irrecoverable Exception Callback: SET
+2025/12/12 12:05:25 1001119265 44e52699 [INFO Client 1157464] [CMD][Unrecognized] --nopatch
+2025/12/12 12:05:25 1001119265 a1e2d254 [INFO Client 1157464] [HTTP2] User agent: PoE poe2_production/tags/4.4.0 Windows x64
+2025/12/12 12:05:25 1001119265 a1e2d257 [INFO Client 1157464] [HTTP2] Using backend: cURL
+2025/12/12 12:05:25 1001119265 84b56fde [INFO Client 1157464] [JOB] Emulate Platforms: OFF
+2025/12/12 12:05:25 1001119265 84b56fd5 [INFO Client 1157464] [JOB] Tight Buffers: ON
+2025/12/12 12:05:25 1001119265 84b56c37 [INFO Client 1157464] [JOB] Test Many Queues: OFF
+2025/12/12 12:05:25 1001119265 84b56ff2 [INFO Client 1157464] [JOB] Start
+2025/12/12 12:05:25 1001119265 84b534d0 [INFO Client 1157464] [JOB] HIGH: 8
+2025/12/12 12:05:25 1001119265 84b534d0 [INFO Client 1157464] [JOB] MEDIUM: 27
+2025/12/12 12:05:25 1001119265 84b534d0 [INFO Client 1157464] [JOB] LOW: 4
+2025/12/12 12:05:25 1001119265 84b534d0 [INFO Client 1157464] [JOB] IDLE: 0
+2025/12/12 12:05:25 1001119265 aa6e6b40 [INFO Client 1157464] [STORAGE] Linearize: OFF
+2025/12/12 12:05:25 1001119265 aa6e6b44 [INFO Client 1157464] [STORAGE] Mapping bucket count: 8
+2025/12/12 12:05:25 1001119265 aa6e6b46 [INFO Client 1157464] [STORAGE] Consolidate: OFF
+2025/12/12 12:05:25 1001119265 aa6e6ba1 [INFO Client 1157464] [STORAGE] Init bundle cache
+2025/12/12 12:05:25 1001119687 f6f3c084 [INFO Client 1157464] [BUNDLE] Bundle index: Bundles2/_.index.bin
+2025/12/12 12:05:25 1001119687 f6f3c083 [INFO Client 1157464] [BUNDLE] Found 55189 entries (9.7 MB)
+2025/12/12 12:05:25 1001119687 f6f3c082 [INFO Client 1157464] [BUNDLE] Found 3380075 slots (64.5 MB)
+2025/12/12 12:05:25 1001119687 f6f3c081 [INFO Client 1157464] [BUNDLE] Found 75953 directories (890.1 KB)
+2025/12/12 12:05:25 1001119687 aa6e6be2 [INFO Client 1157464] [STORAGE] Async: ON
+2025/12/12 12:05:25 1001119687 2962e3d6 [INFO Client 1157464] [RESOURCE] Jobs: ON
+2025/12/12 12:05:25 1001119687 bdfe0c38 [INFO Client 1157464] [STARTUP] Registration Start
+2025/12/12 12:05:25 1001119687 b394a3de [INFO Client 1157464] [ENGINE] Build Revision: 294594
+2025/12/12 12:05:25 1001119687 b394a3df [INFO Client 1157464] [ENGINE] Init
+2025/12/12 12:05:25 1001119687 b394a3dc [INFO Client 1157464] [ENGINE] Current directory: C:/Program Files (x86)/Steam/steamapps/common/Path of Exile 2
+2025/12/12 12:05:25 1001119687 b394a3dd [INFO Client 1157464] [ENGINE] Cache directory: C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\
+2025/12/12 12:05:25 1001119687 b394a3d2 [INFO Client 1157464] [ENGINE] Download directory: C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\Download\
+2025/12/12 12:05:25 1001119687 b394a3d3 [INFO Client 1157464] [ENGINE] Settings directory: C:\Users\USERNAME\Documents\My Games\Path of Exile 2\
+2025/12/12 12:05:25 1001119687 b3949f30 [INFO Client 1157464] [ENGINE] Test Synchronous UI: OFF
+2025/12/12 12:05:25 1001119687 b3949f31 [INFO Client 1157464] [ENGINE] Test Synchronous Simulation: OFF
+2025/12/12 12:05:25 1001119687 b3949f3d [INFO Client 1157464] [ENGINE] Test Disable Frame Move Jobs: OFF
+2025/12/12 12:05:25 1001119687 b3949f15 [INFO Client 1157464] [ENGINE] Test Disable Frame Render Jobs: OFF
+2025/12/12 12:05:25 1001119687 b3949f16 [INFO Client 1157464] [ENGINE] Linearize: OFF
+2025/12/12 12:05:25 1001119703 b335d920 [INFO Client 1157464] [RENDER] Render: ON
+2025/12/12 12:05:25 1001119703 b335d925 [INFO Client 1157464] [RENDER] Emulate: OFF
+2025/12/12 12:05:25 1001119703 b335d92a [INFO Client 1157464] [RENDER] Tight: ON
+2025/12/12 12:05:25 1001119703 b335da0e [INFO Client 1157464] [RENDER] Consolidate: OFF
+2025/12/12 12:05:25 1001119703 b335da09 [INFO Client 1157464] [RENDER] Linearize: OFF
+2025/12/12 12:05:25 1001119703 b335da04 [INFO Client 1157464] [RENDER] Linearize Textures: OFF
+2025/12/12 12:05:25 1001119703 b335da6c [INFO Client 1157464] [RENDER] Validate Bindings: OFF
+2025/12/12 12:05:25 1001119703 b335da69 [INFO Client 1157464] [RENDER] Single Buffered: OFF
+2025/12/12 12:05:25 1001119703 b335da6a [INFO Client 1157464] [RENDER] Device Recovery: ON
+2025/12/12 12:05:25 1001119703 b335d505 [INFO Client 1157464] [RENDER] Resource Manager: OFF
+2025/12/12 12:05:25 1001119703 b335d502 [INFO Client 1157464] [RENDER] Disable Transfer Queue: OFF
+2025/12/12 12:05:25 1001119703 6285a3bc [INFO Client 1157464] [RENDER] Async: ON
+2025/12/12 12:05:25 1001119703 6285a391 [INFO Client 1157464] [RENDER] Budget: ON
+2025/12/12 12:05:25 1001119703 b335d904 [INFO Client 1157464] [RENDER] Wait: ON
+2025/12/12 12:05:25 1001119703 b335d902 [INFO Client 1157464] [RENDER] Warmup: ON
+2025/12/12 12:05:25 1001119703 b335d967 [INFO Client 1157464] [RENDER] Skip: ON
+2025/12/12 12:05:25 1001119703 b335d96d [INFO Client 1157464] [RENDER] Throttling: ON
+2025/12/12 12:05:25 1001119703 40326d91 [INFO Client 1157464] [SHADER] Packed Only: OFF
+2025/12/12 12:05:25 1001119703 40326d94 [INFO Client 1157464] [SHADER] Force Compile: OFF
+2025/12/12 12:05:25 1001119703 dd2a1b39 [INFO Client 1157464] [TEXTURE] Streaming: ON
+2025/12/12 12:05:25 1001119703 dd2a1cfb [INFO Client 1157464] [TEXTURE] Budget: ON
+2025/12/12 12:05:25 1001119703 dd2a0f15 [INFO Client 1157464] [TEXTURE] Throw: OFF
+2025/12/12 12:05:25 1001119703 dd2a0f13 [INFO Client 1157464] [TEXTURE] Upload: ON
+2025/12/12 12:05:25 1001119703 80ce039a [INFO Client 1157464] [MESH] Tight Buffers: ON
+2025/12/12 12:05:25 1001119703 80ce0395 [INFO Client 1157464] [MESH] Small Caches: OFF
+2025/12/12 12:05:25 1001119703 80ce043d [INFO Client 1157464] [MESH] Emulate: OFF
+2025/12/12 12:05:25 1001119703 80ce039d [INFO Client 1157464] [MESH] Dynamic Bucket count: 16
+2025/12/12 12:05:25 1001119703 80ce03de [INFO Client 1157464] [MESH] Throw: OFF
+2025/12/12 12:05:25 1001119703 26280a6f [INFO Client 1157464] [ENGINE] Running Engine version 2.6.0
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache Minimap at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\Minimap.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache DailyDealCache at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\DailyDealCache.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache MOTDCache at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\MOTDCache.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache Countdown at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\Countdown.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShopImages at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShopImages.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache PaymentPackage at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\PaymentPackage.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache SupporterPackSet at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\SupporterPackSet.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache VideoCache at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\VideoCache.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShaderCacheNull at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShaderCacheNull.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShaderCacheD3D11 at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShaderCacheD3D11.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShaderCacheD3D12 at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShaderCacheD3D12.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShaderCacheD3D12_X at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShaderCacheD3D12_X.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShaderCacheD3D12_XS at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShaderCacheD3D12_XS.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShaderCacheGMNX at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShaderCacheGMNX.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShaderCacheAGC at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShaderCacheAGC.tmp
+2025/12/12 12:05:25 1001119703 b39496f7 [INFO Client 1157464] [ENGINE] Wiping cache ShaderCacheVulkan at C:\Users\USERNAME\AppData\Roaming\Path of Exile 2\ShaderCacheVulkan.tmp
+2025/12/12 12:05:25 1001119703 d86b4b01 [INFO Client 1157464] [TRAILS] Immutable: ON
+2025/12/12 12:05:25 1001119703 d86b4b0e [INFO Client 1157464] [TRAILS] Debug: OFF
+2025/12/12 12:05:25 1001119703 d86b4b24 [INFO Client 1157464] [TRAILS] Linearize: OFF
+2025/12/12 12:05:25 1001119703 6689d126 [INFO Client 1157464] [MAT] Tight: ON
+2025/12/12 12:05:25 1001119703 6689d120 [INFO Client 1157464] [MAT] Ingore Temp: ON
+2025/12/12 12:05:25 1001119703 6689d12d [INFO Client 1157464] [MAT] Enable Validation: OFF
+2025/12/12 12:05:25 1001119703 6689d0c5 [INFO Client 1157464] [MAT] Enable Throw: OFF
+2025/12/12 12:05:25 1001119703 6689d0c0 [INFO Client 1157464] [MAT] Linearize: OFF
+2025/12/12 12:05:25 1001119734 6689d047 [INFO Client 1157464] [MAT] Mat table size: 247953.  83413 graph combinations have inlined parameters.  1294605 parameters are inlined.
+2025/12/12 12:05:25 1001119734 b18f0f57 [INFO Client 1157464] [MAT] Dynamic Bucket count: 8
+2025/12/12 12:05:25 1001119734 6689d1ef [INFO Client 1157464] [MAT] Async: ON
+2025/12/12 12:05:25 1001119734 6689d18a [INFO Client 1157464] [MAT] Wait: ON
+2025/12/12 12:05:25 1001119734 6689d18c [INFO Client 1157464] [MAT] Warmup: ON
+2025/12/12 12:05:25 1001119734 80841de1 [INFO Client 1157464] [GRAPH] Tight: ON
+2025/12/12 12:05:25 1001119734 80841def [INFO Client 1157464] [GRAPH] Ignore Temp: ON
+2025/12/12 12:05:25 1001119734 80841dc5 [INFO Client 1157464] [GRAPH] Inline Uniforms: ON
+2025/12/12 12:05:25 1001119734 80841dc2 [INFO Client 1157464] [GRAPH] Enable Throw: OFF
+2025/12/12 12:05:25 1001119734 80841dcf [INFO Client 1157464] [GRAPH] Linearize: OFF
+2025/12/12 12:05:25 1001119734 4e0deab [INFO Client 1157464] [GRAPH] Dynamic Bucket count: 8
+2025/12/12 12:05:25 1001119734 104b656a [INFO Client 1157464] [SOUND] Audio: ON
+2025/12/12 12:05:25 1001119734 f2559bd7 [INFO Client 1157464] [VIDEO] Enable: ON
+2025/12/12 12:05:25 1001119734 104b656b [INFO Client 1157464] [SOUND] LiveUpdate: OFF
+2025/12/12 12:05:25 1001119734 52958d23 [INFO Client 1157464] [SOUND] Buffer size = 128.0 MB
+2025/12/12 12:05:25 1001119750 529584e0 [INFO Client 1157464] [SOUND] Channel count = 128 (asked for 128)
+2025/12/12 12:05:25 1001119750 529584e1 [INFO Client 1157464] [SOUND] Source count = 512
+2025/12/12 12:05:25 1001119765 5295990d [INFO Client 1157464] [SOUND] Fmod Init success ( version 0x20308 )
+2025/12/12 12:05:25 1001119781 ae8fed80 [INFO Client 1157464] [PARTICLE] Immutable: ON
+2025/12/12 12:05:25 1001119781 ae8fed85 [INFO Client 1157464] [PARTICLE] Debug: OFF
+2025/12/12 12:05:25 1001119781 ae8fed86 [INFO Client 1157464] [PARTICLE] Keep Persistent: ON
+2025/12/12 12:05:25 1001119781 ae8feda0 [INFO Client 1157464] [PARTICLE] Linearize: OFF
+2025/12/12 12:05:25 1001119796 36ec5eb4 [INFO Client 1157464] Enumerated adapter: NVIDIA GeForce RTX 4090
+2025/12/12 12:05:25 1001119843 5295a2a8 [INFO Client 1157464] [SOUND] Changing to device "Out 1-2 (MOTU M Series)"
+2025/12/12 12:05:25 1001119875 bdfe0bdf [INFO Client 1157464] [STARTUP] Registration in 0.190306 seconds
+2025/12/12 12:05:25 1001119890 36ec5336 [INFO Client 1157464] Enumerated device for adapter: NVIDIA GeForce RTX 4090. Selected feature level: 49408. Max feature level: 49408
+2025/12/12 12:05:25 1001119890 36ec7d35 [INFO Client 1157464] Enumerated output for adapter NVIDIA GeForce RTX 4090 of \\.\DISPLAY3
+2025/12/12 12:05:25 1001119890 36ec7d35 [INFO Client 1157464] Enumerated output for adapter NVIDIA GeForce RTX 4090 of \\.\DISPLAY1
+2025/12/12 12:05:25 1001119890 36ec7d35 [INFO Client 1157464] Enumerated output for adapter NVIDIA GeForce RTX 4090 of \\.\DISPLAY2
+2025/12/12 12:05:25 1001119890 36ec5eb4 [INFO Client 1157464] Enumerated adapter: AMD Radeon(TM) Graphics
+2025/12/12 12:05:25 1001119906 36ec5336 [INFO Client 1157464] Enumerated device for adapter: AMD Radeon(TM) Graphics. Selected feature level: 49408. Max feature level: 49408
+2025/12/12 12:05:25 1001119906 36ec5eb4 [INFO Client 1157464] Enumerated adapter: Microsoft Basic Render Driver
+2025/12/12 12:05:25 1001119906 36ec5336 [INFO Client 1157464] Enumerated device for adapter: Microsoft Basic Render Driver. Selected feature level: 49408. Max feature level: 49408
+2025/12/12 12:05:25 1001119921 190bb25e [INFO Client 1157464] [RENDER] Driver Version: 32.0.15.8157
+2025/12/12 12:05:25 1001119921 190bb253 [INFO Client 1157464] [RENDER] Hardware-accelerated GPU scheduling: Enabled
+2025/12/12 12:05:25 1001119921 190bb278 [INFO Client 1157464] [ENGINE] Windows Version: Windows 10 Build 19045
+2025/12/12 12:05:25 1001119921 190bb230 [INFO Client 1157464] [ENGINE] OS: Windows 10 Build 19045
+2025/12/12 12:05:25 1001119968 3a82128b [INFO Client 1157464] [ENGINE] Use Safe Graph: OFF
+2025/12/12 12:05:25 1001119968 1dc4a51c [DEBUG Client 1157464] Selected XInput.dll is xinput1_4.dll
+2025/12/12 12:05:25 1001119984 b394ab74 [INFO Client 1157464] [ENGINE] Ready
+2025/12/12 12:05:25 1001119984 bdfe0c38 [INFO Client 1157464] [STARTUP] Game Start
+2025/12/12 12:05:25 1001119984 4915b749 [CRIT Client 1157464] Failed to preload UI assets, UI::Core is not initialised yet.
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/red/blood_impact.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Spells/hit_and_blood/FX/PHYS_blunt.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Spells/hit_and_blood/FX/PHYS_pierce.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/red/blood1_impact.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/critical_strikes_red.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/zombie/blood_impact_zombie.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/zombie/blood1_impact_zombie.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/critical_strikes_orange.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/green/blood_impact_spider.pet. Using fallback PET file
+2025/12/12 12:05:25 1001119984 c46d7567 [CRIT Client 1157464] File Not Found: Metadata/Effects/Spells/hit_and_blood/FX/PHYS_slash.pet. Using fallback PET file
+2025/12/12 12:18:37 1001911625 4f3e4ba7 [INFO Client 1157464] Connected to tor.login.pathofexile2.com in 0ms.
+2025/12/12 13:00:55 1004449578 62cf86ba [INFO Client 1157464] [DXC] Successfully loaded "dxcompiler.dll"
+2025/12/12 13:01:30 1004484390 7fbd122f [INFO Client 1157464] [SCENE] Set Source [(null)]
+2025/12/12 13:01:30 1004484406 2d8e9b94 [DEBUG Client 1157464] Got Instance Details from login server
+2025/12/12 13:01:30 1004484437 91c6cce [INFO Client 1157464] Connecting to instance server at 136.110.171.203:21360
+2025/12/12 13:01:30 1004484453 91c6525 [DEBUG Client 1157464] Connect time to instance server was 0ms
+2025/12/12 13:01:30 1004484484 2caa1e53 [DEBUG Client 1157464] Client-Safe Instance ID = 1083874583
+2025/12/12 13:01:30 1004484500 2caa22da [DEBUG Client 1157464] Generating level 1 area "G1_1" with seed 3424458294
+2025/12/12 13:01:30 1004484515 8fba9720 [DEBUG Client 1157464] [EShop CallForAction] Load starts at 1004484542
+2025/12/12 13:01:30 1004484515 8fba870a [WARN Client 1157464] [EShop CallForAction] Failed to parse call for action of PaymentPackages
+2025/12/12 13:01:30 1004484515 8fba96e6 [DEBUG Client 1157464] [EShop CallForAction] Load ends at 1004484542
+2025/12/12 13:01:30 1004484828 d7c737f0 [CRIT Client 1157464] Unable to load steam stats. Achievements will not work. Error: 2
+2025/12/12 13:01:31 1004485078 f0c29dd2 [INFO Client 1157464] Tile hash: 2835482854
+2025/12/12 13:01:31 1004485078 f0c29ddd [INFO Client 1157464] Doodad hash: 2820690788
+2025/12/12 13:01:31 1004485140 7fbd122f [INFO Client 1157464] [SCENE] Set Source [The Riverbank]
+2025/12/12 13:01:31 1004485234 99240e14 [DEBUG Client 1157464] [SCENE] Height Map Texture: 690 x 780
+2025/12/12 13:01:31 1004485375 1a620748 [DEBUG Client 1157464] Joined guild named some guild's with 103 members
+2025/12/12 13:01:31 1004485375 1a62038d [DEBUG Client 1157464] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/12 13:01:31 1004485406 4d35b2e9 [WARN Client 1157464] Tried to SetExtraActivationRangeAroundTile() after level generation was complete
+2025/12/12 13:01:31 1004485687 2d8fab13 [INFO Client 1157464] Requesting to complete all tutorials due to the client setting
+2025/12/12 13:01:31 1004485812 3ef232c2 [INFO Client 1157464] : You have joined global chat channel 100 English.
+2025/12/12 13:01:31 1004485812 3ef232c2 [INFO Client 1157464] : You have joined trade chat channel 820 English.
+2025/12/12 13:01:36 1004490515 3ef232c2 [INFO Client 1157464] &: GUILD UPDATE: M E L E E
+2025/12/12 13:01:36 1004490687 bf08f15c [INFO Client 1157464] [Item Filter] Preparing to download online filter knjWa9uN
+2025/12/12 13:01:36 1004490687 bf08f196 [INFO Client 1157464] [Item Filter] Hash for online filter knjWa9uN is: d3d3c08ed49c43fae6bc5aa69af6ea46
+2025/12/12 13:01:36 1004490781 bf08f190 [INFO Client 1157464] [Item Filter] Online item filter knjWa9uN returned status: 304
+2025/12/12 13:01:36 1004490781 bf08f1fa [DEBUG Client 1157464] [Item Filter] Online item filter request resolved to: 23.55.236.139
+2025/12/12 13:01:36 1004490781 ddd288d2 [INFO Client 1157464] [Item Filter] Finished reloading online filter knjWa9uN. Result: true. Hash: d3d3c08ed49c43fae6bc5aa69af6ea46. Type: Normal. Message:
+2025/12/12 13:01:36 1004490781 d4f84d49 [INFO Client 1157464] PrecalcBaseTypeHashMap
+2025/12/12 13:01:36 1004490796 d4f84d4b [INFO Client 1157464] PrecalcModNameHashMap
+2025/12/12 13:01:36 1004490843 d4f84d45 [INFO Client 1157464] PrecalcItemClassMap
+2025/12/12 13:01:36 1004490843 d4f84d6c [INFO Client 1157464] PrecalcSoundEffects
+2025/12/12 13:01:36 1004490859 d4f84d6e [INFO Client 1157464] PrecalcDropEffects
+2025/12/12 13:01:36 1004490859 d4f84d68 [INFO Client 1157464] PrecalcNonEnchantModHashes
+2025/12/12 13:01:36 1004490859 d4f84d6a [INFO Client 1157464] PrecalcRuleNameToTypeMap
+2025/12/12 13:01:36 1004490859 d4f84d64 [INFO Client 1157464] PrecalcCJESPNIndexMap
+2025/12/12 13:01:36 1004490859 d4f84c03 [INFO Client 1157464] PrecalcTransfiguredGemsIndexMap
+2025/12/12 13:01:43 1004497406 bf08fe18 [INFO Client 1157464] [Item Filter] Downloading online list
+2025/12/12 13:01:43 1004497515 bf08f0f7 [INFO Client 1157464] [Item Filter] Online list returned status: 200
+2025/12/12 13:01:43 1004497515 bf08f0f8 [DEBUG Client 1157464] [Item Filter] Online list request resolved to: 23.55.236.139
+2025/12/12 13:01:43 1004497515 bf09179f [INFO Client 1157464] [Item Filter] List contained online filter yjMrOyf8 with hash: d07c18a7117ad1b64ed381063a34656a (local hash is: d07c18a7117ad1b64ed381063a34656a)
+2025/12/12 13:01:43 1004497515 bf09179f [INFO Client 1157464] [Item Filter] List contained online filter knjWa9uN with hash: d3d3c08ed49c43fae6bc5aa69af6ea46 (local hash is: d3d3c08ed49c43fae6bc5aa69af6ea46)
+2025/12/12 13:01:43 1004497515 bf09179f [INFO Client 1157464] [Item Filter] List contained online filter MNBJmpC0 with hash: edaf4f5bfe56e4feafc6bc4c1d7ba59c (local hash is: edaf4f5bfe56e4feafc6bc4c1d7ba59c)
+2025/12/12 13:01:43 1004497531 bf08f15c [INFO Client 1157464] [Item Filter] Preparing to download online filter knjWa9uN
+2025/12/12 13:01:43 1004497531 bf08f196 [INFO Client 1157464] [Item Filter] Hash for online filter knjWa9uN is: (empty)
+2025/12/12 13:01:43 1004497734 bf08f190 [INFO Client 1157464] [Item Filter] Online item filter knjWa9uN returned status: 200
+2025/12/12 13:01:43 1004497734 bf08f1fa [DEBUG Client 1157464] [Item Filter] Online item filter request resolved to: 23.55.236.139
+2025/12/12 13:01:43 1004497734 bf091691 [INFO Client 1157464] [Item Filter] Successfully saved online filter knjWa9uN. Hash is now: d3d3c08ed49c43fae6bc5aa69af6ea46
+2025/12/12 13:01:43 1004497734 ddd288d2 [INFO Client 1157464] [Item Filter] Finished reloading online filter knjWa9uN. Result: true. Hash: d3d3c08ed49c43fae6bc5aa69af6ea46. Type: Normal. Message:
+2025/12/12 13:01:44 1004498390 bf08f15c [INFO Client 1157464] [Item Filter] Preparing to download online filter MNBJmpC0
+2025/12/12 13:01:44 1004498390 bf08f196 [INFO Client 1157464] [Item Filter] Hash for online filter MNBJmpC0 is: (empty)
+2025/12/12 13:01:44 1004498703 bf08f190 [INFO Client 1157464] [Item Filter] Online item filter MNBJmpC0 returned status: 200
+2025/12/12 13:01:44 1004498703 bf08f1fa [DEBUG Client 1157464] [Item Filter] Online item filter request resolved to: 23.55.236.139
+2025/12/12 13:01:44 1004498703 bf091691 [INFO Client 1157464] [Item Filter] Successfully saved online filter MNBJmpC0. Hash is now: edaf4f5bfe56e4feafc6bc4c1d7ba59c
+2025/12/12 13:01:44 1004498703 ddd288d2 [INFO Client 1157464] [Item Filter] Finished reloading online filter MNBJmpC0. Result: true. Hash: edaf4f5bfe56e4feafc6bc4c1d7ba59c. Type: Normal. Message:
+2025/12/12 13:01:53 1004507968 3ef232c2 [INFO Client 1157464] Wounded Man: By the First Ones! You're alive!
+2025/12/12 13:01:58 1004512859 3ef232c2 [INFO Client 1157464] Wounded Man: I would appreciate it if you could– argh!
+2025/12/12 13:02:05 1004519843 3ef232c2 [INFO Client 1157464] Wounded Man: Reach... Clearfell... Find the Miller...
+2025/12/12 13:02:46 1004560578 3ef232c2 [INFO Client 1157464] Mortimer: You there! Please, aid us!
+2025/12/12 13:02:47 1004561687 3ef232c2 [INFO Client 1157464] The Bloated Miller: Saw you in half!
+2025/12/12 13:02:53 1004567468 3ef232c2 [INFO Client 1157464] The Bloated Miller: Split you!
+2025/12/12 13:03:02 1004576984 3ef232c2 [INFO Client 1157464] The Bloated Miller: Split you!
+2025/12/12 13:03:11 1004585375 3ef232c2 [INFO Client 1157464] The Bloated Miller: Die!
+2025/12/12 13:03:17 1004591453 3ef232c2 [INFO Client 1157464] The Bloated Miller: Split you!
+2025/12/12 13:03:26 1004600906 3ef232c2 [INFO Client 1157464] The Bloated Miller: Die!
+2025/12/12 13:03:30 1004604062 3ef232c2 [INFO Client 1157464] The Bloated Miller: Split you!
+2025/12/12 13:03:36 1004610062 3ef232c2 [INFO Client 1157464] : HolyMolyThisIsCharName (Mercenary) is now level 2
+2025/12/12 13:03:45 1004619484 3ef232c2 [INFO Client 1157464] Mortimer: Well done! Please come inside.
+2025/12/12 13:03:46 1004620718 2d8e9b94 [DEBUG Client 1157464] Got Instance Details from login server
+2025/12/12 13:03:46 1004620734 91c6cce [INFO Client 1157464] Connecting to instance server at 89.104.170.69:21360
+2025/12/12 13:03:46 1004620765 91c6525 [DEBUG Client 1157464] Connect time to instance server was 31ms
+2025/12/12 13:03:46 1004620812 2caa1e53 [DEBUG Client 1157464] Client-Safe Instance ID = 2294332396
+2025/12/12 13:03:46 1004620812 2caa22da [DEBUG Client 1157464] Generating level 15 area "G1_town" with seed 1
+2025/12/12 13:03:47 1004621265 f0c29dd2 [INFO Client 1157464] Tile hash: 892597717
+2025/12/12 13:03:47 1004621265 f0c29ddd [INFO Client 1157464] Doodad hash: 2628743579
+2025/12/12 13:03:47 1004621375 7fbd122f [INFO Client 1157464] [SCENE] Set Source [(null)]
+2025/12/12 13:03:47 1004621375 7fbd122f [INFO Client 1157464] [SCENE] Set Source [Clearfell Encampment]
+2025/12/12 13:03:47 1004621390 99240e14 [DEBUG Client 1157464] [SCENE] Height Map Texture: 330 x 300
+2025/12/12 13:03:47 1004621468 1a620748 [DEBUG Client 1157464] Joined guild named some guild's with 103 members
+2025/12/12 13:03:47 1004621484 1a62038d [DEBUG Client 1157464] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/12 13:04:03 1004637359 3ef232c2 [INFO Client 1157464] Renly: Anything take your fancy?
+2025/12/12 13:04:05 1004639781 3ef232c2 [INFO Client 1157464] Renly: I'll find some use for that.
+2025/12/12 13:04:37 1004671421 2d8e9b94 [DEBUG Client 1157464] Got Instance Details from login server
+2025/12/12 13:04:37 1004671421 91c6cce [INFO Client 1157464] Connecting to instance server at 35.244.144.116:21360
+2025/12/12 13:04:37 1004671437 91c6525 [DEBUG Client 1157464] Connect time to instance server was 16ms
+2025/12/12 13:04:37 1004671484 2caa1e53 [DEBUG Client 1157464] Client-Safe Instance ID = 3029088053
+2025/12/12 13:04:37 1004671484 2caa22da [DEBUG Client 1157464] Generating level 2 area "G1_2" with seed 3400077193
+2025/12/12 13:04:38 1004672140 f0c29dd2 [INFO Client 1157464] Tile hash: 1048461784
+2025/12/12 13:04:38 1004672140 f0c29ddd [INFO Client 1157464] Doodad hash: 987042047
+2025/12/12 13:04:38 1004672312 7fbd122f [INFO Client 1157464] [SCENE] Set Source [(null)]
+2025/12/12 13:04:38 1004672328 7fbd122f [INFO Client 1157464] [SCENE] Set Source [Clearfell]
+2025/12/12 13:04:38 1004672390 99240e14 [DEBUG Client 1157464] [SCENE] Height Map Texture: 720 x 720
+2025/12/12 13:04:38 1004672515 1a620748 [DEBUG Client 1157464] Joined guild named some guild's with 103 members
+2025/12/12 13:04:38 1004672515 1a62038d [DEBUG Client 1157464] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/12 13:04:47 1004681234 f4ab5a9a [INFO Client 1157464] Successfully allocated passive skill id: projectiles18, name: Projectile Damage
+2025/12/12 13:05:48 1004742218 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Sleep in ice, wake in snow. Sleep my pretties as you grow...
+2025/12/12 13:06:05 1004759953 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Invader!
+2025/12/12 13:06:09 1004763718 3ef232c2 [INFO Client 1157464] : HolyMolyThisIsCharName has been slain.
+2025/12/12 13:06:11 1004765953 2d8e9b94 [DEBUG Client 1157464] Got Instance Details from login server
+2025/12/12 13:06:11 1004765953 91c6cce [INFO Client 1157464] Connecting to instance server at 34.110.172.86:21360
+2025/12/12 13:06:11 1004765984 91c6525 [DEBUG Client 1157464] Connect time to instance server was 15ms
+2025/12/12 13:06:12 1004766015 2caa1e53 [DEBUG Client 1157464] Client-Safe Instance ID = 2013644064
+2025/12/12 13:06:12 1004766015 2caa22da [DEBUG Client 1157464] Generating level 2 area "G1_2" with seed 3400077193
+2025/12/12 13:06:12 1004766125 f0c29dd2 [INFO Client 1157464] Tile hash: 1048461784
+2025/12/12 13:06:12 1004766125 f0c29ddd [INFO Client 1157464] Doodad hash: 987042047
+2025/12/12 13:06:12 1004766281 7fbd122f [INFO Client 1157464] [SCENE] Set Source [(null)]
+2025/12/12 13:06:12 1004766281 7fbd122f [INFO Client 1157464] [SCENE] Set Source [Clearfell]
+2025/12/12 13:06:12 1004766359 99240e14 [DEBUG Client 1157464] [SCENE] Height Map Texture: 720 x 720
+2025/12/12 13:06:12 1004766515 1a620748 [DEBUG Client 1157464] Joined guild named some guild's with 103 members
+2025/12/12 13:06:12 1004766515 1a62038d [DEBUG Client 1157464] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/12 13:06:14 1004768968 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Sleep in ice, wake in snow. Sleep my pretties as you grow...
+2025/12/12 13:06:21 1004775671 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Be still!
+2025/12/12 13:06:21 1004775734 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Invader!
+2025/12/12 13:06:29 1004783234 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Feed!
+2025/12/12 13:06:37 1004791062 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Be still!
+2025/12/12 13:06:39 1004793890 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Swell!
+2025/12/12 13:06:48 1004802796 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Be still!
+2025/12/12 13:06:51 1004805671 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Swell!
+2025/12/12 13:06:55 1004809875 3ef232c2 [INFO Client 1157464] Beira of the Rotten Pack: Feed!
+2025/12/12 13:07:00 1004814156 3ef232c2 [INFO Client 1157464] : HolyMolyThisIsCharName has received +10% to [Resistances|Cold Resistance].
+2025/12/12 13:07:25 1004839109 2d8e9b94 [DEBUG Client 1157464] Got Instance Details from login server
+2025/12/12 13:07:25 1004839109 91c6cce [INFO Client 1157464] Connecting to instance server at 136.110.145.119:21360
+2025/12/12 13:07:25 1004839125 91c6525 [DEBUG Client 1157464] Connect time to instance server was 16ms
+2025/12/12 13:07:25 1004839156 2caa1e53 [DEBUG Client 1157464] Client-Safe Instance ID = 827385998
+2025/12/12 13:07:25 1004839156 2caa22da [DEBUG Client 1157464] Generating level 4 area "G1_4" with seed 3044246516
+2025/12/12 13:07:25 1004839718 f0c29dd2 [INFO Client 1157464] Tile hash: 2294665097
+2025/12/12 13:07:25 1004839718 f0c29ddd [INFO Client 1157464] Doodad hash: 412751830
+2025/12/12 13:07:25 1004839796 7fbd122f [INFO Client 1157464] [SCENE] Set Source [(null)]
+2025/12/12 13:07:25 1004839796 7fbd122f [INFO Client 1157464] [SCENE] Set Source [The Grelwood]
+2025/12/12 13:07:25 1004839890 99240e14 [DEBUG Client 1157464] [SCENE] Height Map Texture: 840 x 840
+2025/12/12 13:07:26 1004840046 1a620748 [DEBUG Client 1157464] Joined guild named some guild's with 103 members
+2025/12/12 13:31:37 1006291640 3ef232c2 [INFO Client 1157464] : You have joined global chat channel 100 English.
+2025/12/12 13:31:49 1006303781 bf08f15c [INFO Client 1157464] [Item Filter] Preparing to download online filter MNBJmpC0
+2025/12/12 13:31:49 1006303781 bf08f196 [INFO Client 1157464] [Item Filter] Hash for online filter MNBJmpC0 is: edaf4f5bfe56e4feafc6bc4c1d7ba59c
+2025/12/12 13:31:49 1006303812 bf08f190 [INFO Client 1157464] [Item Filter] Online item filter MNBJmpC0 returned status: 200
+2025/12/12 13:31:49 1006303812 bf08f1fa [DEBUG Client 1157464] [Item Filter] Online item filter request resolved to: 23.55.236.138
+2025/12/12 13:31:49 1006303812 bf091691 [INFO Client 1157464] [Item Filter] Successfully saved online filter MNBJmpC0. Hash is now: edaf4f5bfe56e4feafc6bc4c1d7ba59c
+2025/12/12 13:31:49 1006303828 ddd288d2 [INFO Client 1157464] [Item Filter] Finished reloading online filter MNBJmpC0. Result: true. Hash: edaf4f5bfe56e4feafc6bc4c1d7ba59c. Type: Normal. Message:
+2025/12/12 13:32:36 1006350687 3ef232c2 [INFO Client 1157464] @From RunItBackSlanted: Standard player 0.0
+2025/12/12 13:32:47 1006361359 3ef232c2 [INFO Client 1157464] : Unable to add account to friends list because: This account is already on your friends list.
+2025/12/12 13:33:04 1006378484 3ef232c2 [INFO Client 1157464] @To RunItBackSlanted: testing ee2 stuff :(
+2025/12/12 13:33:15 1006389734 3ef232c2 [INFO Client 1157464] @To RunItBackSlanted: they renamed some stuff so double checking it still works
+2025/12/12 13:33:44 1006418250 3ef232c2 [INFO Client 1157464] @From RunItBackSlanted: ahahahha fair enough, dw il be act 1 until the end of the day
+2025/12/12 13:37:05 1006619875 3ef232c2 [INFO Client 1157464] &BoubleSBear: Serrated Changeling Talisman of Menace I guess this is best I can get atm
+2025/12/12 13:37:41 1006655812 3ef232c2 [INFO Client 1157464] @To WoojieAWOOOOOOOO: ill give you Divine Orb for it
+2025/12/12 13:46:14 1007168515 3ef232c2 [INFO Client 1157464] &BoubleSBear: wait the new boss overtuned
+2025/12/12 14:06:34 1008388109 3ef232c2 [INFO Client 1157464] : AFK mode is now ON. Autoreply "This player is AFK."
+2025/12/12 14:07:11 1008425796 3ef232c2 [INFO Client 1157464] : AFK mode is now OFF.
+2025/12/12 14:09:13 1008547078 4f3e4d2a [INFO Client 1157464] Async connecting to tor.login.pathofexile2.com:21277
+2025/12/12 14:09:13 1008547078 4f3e4ba7 [INFO Client 1157464] Connected to tor.login.pathofexile2.com in 0ms.
+2025/12/12 14:09:13 1008547390 7fbd122f [INFO Client 1157464] [SCENE] Set Source [(null)]
+2025/12/12 14:09:13 1008547453 bdc24083 [INFO Client 1157464] [EShop Request] Attempting to request site settings
+2025/12/12 14:39:13 1010347625 7fbd122f [INFO Client 1157464] [SCENE] Set Source [Hunting Grounds]
+2025/12/12 14:39:13 1010347718 99240e14 [DEBUG Client 1157464] [SCENE] Height Map Texture: 810 x 810
+2025/12/12 14:39:13 1010347875 1a620748 [DEBUG Client 1157464] Joined guild named some guild's with 103 members
+2025/12/12 14:39:13 1010347875 1a62038d [DEBUG Client 1157464] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/12 14:40:15 1010409640 3ef232c2 [INFO Client 1157464] Delwyn: Keep on 'em!
+2025/12/12 14:42:00 1010514281 3ef232c2 [INFO Client 1157464] : HolyMolyThisIsCharName (Mercenary) is now level 9
+2025/12/12 14:42:06 1010520875 3ef232c2 [INFO Client 1157464] : You have received 2 Passive Skill Points.
+2025/12/12 14:42:06 1010520875 3ef232c2 [INFO Client 1157464] : You have received 2 Weapon Set Passive Skill Points.
+2025/12/12 14:42:12 1010526968 f4ab5a9a [INFO Client 1157464] Successfully allocated passive skill id: projectiles28_, name: Ricochet
+2025/12/12 14:42:13 1010527203 f4ab5a9a [INFO Client 1157464] Successfully allocated passive skill id: projectiles4__, name: Projectile Damage
+2025/12/12 14:42:17 1010531359 f4ab5a9a [INFO Client 1157464] Successfully allocated passive skill id: dexterity30_, name: Attribute
+2025/12/12 14:42:21 1010535781 f4ab5a9a [INFO Client 1157464] Successfully allocated passive skill id: dexterity26, name: Attribute
+2025/12/12 14:43:11 1010585062 2d8e9b94 [DEBUG Client 1157464] Got Instance Details from login server
+2025/12/12 14:43:11 1010585062 91c6cce [INFO Client 1157464] Connecting to instance server at 89.104.170.71:21360
+2025/12/12 14:43:11 1010585109 91c6525 [DEBUG Client 1157464] Connect time to instance server was 31ms
+2025/12/12 14:43:11 1010585156 2caa1e53 [DEBUG Client 1157464] Client-Safe Instance ID = 3123231261
+2025/12/12 14:43:11 1010585156 2caa22da [DEBUG Client 1157464] Generating level 11 area "G1_12" with seed 612529057
+2025/12/12 14:43:11 1010585734 f0c29dd2 [INFO Client 1157464] Tile hash: 3287205449
+2025/12/12 14:43:11 1010585734 f0c29ddd [INFO Client 1157464] Doodad hash: 1502272931
+2025/12/12 14:43:11 1010585734 91c690a [WARN Client 1157464] Failed to create ruleset 48 (RitualRules)
+2025/12/12 14:43:11 1010585734 7fbd122f [INFO Client 1157464] [SCENE] Set Source [(null)]
+2025/12/12 14:43:11 1010585750 7fbd122f [INFO Client 1157464] [SCENE] Set Source [Freythorn]
+2025/12/12 14:43:11 1010585781 99240e14 [DEBUG Client 1157464] [SCENE] Height Map Texture: 870 x 435
+2025/12/12 14:43:11 1010585906 1a620748 [DEBUG Client 1157464] Joined guild named some guild's with 103 members
+2025/12/12 14:43:11 1010585906 1a62038d [DEBUG Client 1157464] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/12 14:43:55 1010629218 3ef232c2 [INFO Client 1157464] The King in the Mists: Ko leor... traveler.
+2025/12/12 14:45:06 1010700328 3ef232c2 [INFO Client 1157464] : HolyMolyThisIsCharName has been slain.
+2025/12/12 14:45:08 1010702937 2d8e9b94 [DEBUG Client 1157464] Got Instance Details from login server
+2025/12/12 14:45:08 1010702937 91c6cce [INFO Client 1157464] Connecting to instance server at 34.107.158.135:21360
+2025/12/12 14:45:08 1010702968 91c6525 [DEBUG Client 1157464] Connect time to instance server was 16ms
+2025/12/12 14:45:09 1010703000 2caa1e53 [DEBUG Client 1157464] Client-Safe Instance ID = 2225287533
+2025/12/12 17:52:41 1021955125 190bb278 [INFO Client 1222380] [ENGINE] Windows Version: Windows 10 Build 19045
+2025/12/12 17:52:41 1021955125 190bb230 [INFO Client 1222380] [ENGINE] OS: Windows 10 Build 19045
+2025/12/12 17:52:41 1021955156 3a82128b [INFO Client 1222380] [ENGINE] Use Safe Graph: OFF
+2025/12/12 17:52:41 1021955156 1dc4a51c [DEBUG Client 1222380] Selected XInput.dll is xinput1_4.dll
+2025/12/12 17:52:41 1021955156 b394ab74 [INFO Client 1222380] [ENGINE] Ready
+2025/12/12 17:52:41 1021955156 bdfe0c38 [INFO Client 1222380] [STARTUP] Game Start
+2025/12/12 17:52:41 1021955156 4915b749 [CRIT Client 1222380] Failed to preload UI assets, UI::Core is not initialised yet.
+2025/12/12 17:52:41 1021955156 c46d7567 [CRIT Client 1222380] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/red/blood_impact.pet. Using fallback PET file
+2025/12/12 17:52:41 1021955171 c46d7567 [CRIT Client 1222380] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/red/blood1_impact.pet. Using fallback PET file
+2025/12/12 17:52:41 1021955171 c46d7567 [CRIT Client 1222380] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/critical_strikes_red.pet. Using fallback PET file
+2025/12/12 17:52:41 1021955171 c46d7567 [CRIT Client 1222380] File Not Found: Metadata/Effects/Microtransactions/Misc/Extra_Blood/new/zombie/blood_impact_zombie.pet. Using fallback PET file
+2025/12/13 01:52:54 1050768640 91c6525 [DEBUG Client 1196912] Connect time to instance server was 31ms
+2025/12/13 01:52:54 1050768671 2caa1e53 [DEBUG Client 1196912] Client-Safe Instance ID = 865124137
+2025/12/13 01:52:54 1050768671 2caa22da [DEBUG Client 1196912] Generating level 65 area "G_Endgame_Town" with seed 1
+2025/12/13 01:52:54 1050768750 f0c29dd2 [INFO Client 1196912] Tile hash: 1397987240
+2025/12/13 01:52:54 1050768750 f0c29ddd [INFO Client 1196912] Doodad hash: 2849553602
+2025/12/13 01:52:54 1050768765 7fbd122f [INFO Client 1196912] [SCENE] Set Source [(null)]
+2025/12/13 01:52:54 1050768765 7fbd122f [INFO Client 1196912] [SCENE] Set Source [The Ziggurat Refuge]
+2025/12/13 01:52:54 1050768796 99240e14 [DEBUG Client 1196912] [SCENE] Height Map Texture: 560 x 620
+2025/12/13 01:52:55 1050769046 1a620748 [DEBUG Client 1196912] Joined guild named some guild's with 103 members
+2025/12/13 01:52:55 1050769046 1a62038d [DEBUG Client 1196912] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/13 01:53:40 1050814984 d26be0f6 [WARN Client 1196912] [ControlManager::SetControllerUIContextLayer] Tried to set Controller UI Context Layer with a control that already exists! ID: ConfirmationWindow
+2025/12/13 01:53:42 1050816265 3ef232c2 [INFO Client 1196912] : Item on cursor destroyed.
+2025/12/13 01:53:43 1050817015 d26be0f6 [WARN Client 1196912] [ControlManager::SetControllerUIContextLayer] Tried to set Controller UI Context Layer with a control that already exists! ID: ConfirmationWindow
+2025/12/13 01:53:43 1050817609 3ef232c2 [INFO Client 1196912] : Item on cursor destroyed.
+2025/12/13 01:53:47 1050821046 2d8e9b94 [DEBUG Client 1196912] Got Instance Details from login server
+2025/12/13 01:53:47 1050821046 91c6cce [INFO Client 1196912] Connecting to instance server at 89.104.170.77:21360
+2025/12/13 01:53:47 1050821093 91c6525 [DEBUG Client 1196912] Connect time to instance server was 32ms
+2025/12/13 01:53:47 1050821140 2caa1e53 [DEBUG Client 1196912] Client-Safe Instance ID = 4260185682
+2025/12/13 01:53:47 1050821140 2caa22da [DEBUG Client 1196912] Generating level 65 area "MapSpiderWoods" with seed 1786661473
+2025/12/13 01:53:47 1050821296 f0c29dd2 [INFO Client 1196912] Tile hash: 2797503527
+2025/12/13 01:53:47 1050821296 f0c29ddd [INFO Client 1196912] Doodad hash: 49661027
+2025/12/13 01:53:47 1050821296 7fbd122f [INFO Client 1196912] [SCENE] Set Source [(null)]
+2025/12/13 01:53:47 1050821312 7fbd122f [INFO Client 1196912] [SCENE] Set Source [Spider Woods]
+2025/12/13 01:53:47 1050821375 99240e14 [DEBUG Client 1196912] [SCENE] Height Map Texture: 990 x 630
+2025/12/13 01:53:47 1050821515 1a620748 [DEBUG Client 1196912] Joined guild named some guild's with 103 members
+2025/12/13 01:53:47 1050821531 1a62038d [DEBUG Client 1196912] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/13 01:54:54 1050888421 3ef232c2 [INFO Client 1196912] : You have received 2 Abyss Atlas Skill Points.
+2025/12/13 01:57:02 1051016390 2d8e9b94 [DEBUG Client 1196912] Got Instance Details from login server
+2025/12/13 01:57:02 1051016390 91c6cce [INFO Client 1196912] Connecting to instance server at 89.104.170.71:21360
+2025/12/13 01:57:02 1051016437 91c6525 [DEBUG Client 1196912] Connect time to instance server was 31ms
+2025/12/13 01:57:02 1051016468 2caa1e53 [DEBUG Client 1196912] Client-Safe Instance ID = 865124137
+2025/12/13 01:57:02 1051016468 2caa22da [DEBUG Client 1196912] Generating level 65 area "G_Endgame_Town" with seed 1
+2025/12/13 01:57:02 1051016546 f0c29dd2 [INFO Client 1196912] Tile hash: 1397987240
+2025/12/13 01:57:02 1051016546 f0c29ddd [INFO Client 1196912] Doodad hash: 2849553602
+2025/12/13 01:57:02 1051016562 7fbd122f [INFO Client 1196912] [SCENE] Set Source [(null)]
+2025/12/13 01:57:02 1051016562 7fbd122f [INFO Client 1196912] [SCENE] Set Source [The Ziggurat Refuge]
+2025/12/13 01:57:02 1051016593 99240e14 [DEBUG Client 1196912] [SCENE] Height Map Texture: 560 x 620
+2025/12/13 01:57:02 1051016843 1a620748 [DEBUG Client 1196912] Joined guild named some guild's with 103 members
+2025/12/13 01:57:02 1051016843 1a62038d [DEBUG Client 1196912] InstanceClientSetSelfPartyInvitationSecurityCode = 0
+2025/12/13 01:57:57 1051071281 2d8e9b94 [DEBUG Client 1196912] Got Instance Details from login server
+2025/12/13 01:57:57 1051071281 91c6cce [INFO Client 1196912] Connecting to instance server at 89.104.170.77:21360

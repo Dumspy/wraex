@@ -4,8 +4,8 @@
 They pin the two things a release depends on and nothing else in the tree checks: the
 staged directory (what the zip holds, and what the launcher unpacks) and the uninstaller
 file list, which must be rooted in the same `app-<version>\\` directory the setup
-installs into. The reference submodules are replaced with a tiny fake, so the tests run
-on a bare checkout:
+installs into. The vendored `assets/<game>` trees are replaced with a tiny fake, so the
+tests run on a bare checkout without the references:
 
     python3 -m unittest discover -s tools/package -p 'test_*.py'
 """
@@ -35,14 +35,16 @@ def write(path: Path, data: bytes = b"x") -> None:
     path.write_bytes(data)
 
 
-def fake_game(root: Path) -> Path:
-    """The files `copy()` expects of a reference's `renderer/public`."""
-    public = root / "public"
+def fake_game(root: Path, game: str) -> Path:
+    """The files `copy()` and `write_licences()` expect of a vendored `assets/<game>`."""
+    assets = root / game
     for name in package.DATA_FILES:
-        write(public / "data" / "en" / name)
-    write(public / "images" / "panel.png")
-    write(public / "icon.png")
-    return public
+        write(assets / "data" / "en" / name)
+    write(assets / "images" / "panel.png")
+    write(assets / "icon.png")
+    write(assets / "LICENSE", b"licence")
+    write(assets / "SOURCE", b"https://example.invalid/repo 0123456789abcdef\n")
+    return assets
 
 
 class StagingTest(unittest.TestCase):
@@ -56,9 +58,13 @@ class StagingTest(unittest.TestCase):
         self.launcher = root / "built" / "wraex-launcher"
         write(self.binary, b"app")
         write(self.launcher, b"launcher")
-        # `copy()` and `write_licences()` read the repository; only the game data, which
-        # needs the submodules, is replaced.
-        self.games = mock.patch.object(package, "GAMES", {"poe1": fake_game(root)})
+        # `copy()`, `write_licences()` and `notices()` read the repository's vendored
+        # assets/ trees; only the Wraex licence and the fonts are the real ones.
+        self.games = mock.patch.object(
+            package,
+            "GAMES",
+            {"poe1": fake_game(root, "poe1"), "poe2": fake_game(root, "poe2")},
+        )
         self.games.start()
 
     def tearDown(self) -> None:
@@ -98,6 +104,18 @@ class StagingTest(unittest.TestCase):
         self.assertIn(prefix + "wraex-launcher.exe", names)
         self.assertIn(prefix + "assets/poe1/icon.png", names)
         self.assertIn(prefix + "licences/NOTICES.md", names)
+        self.assertIn(prefix + "licences/AWAKENED-POE-TRADE-LICENSE", names)
+        # The vendoring metadata stays in the repository; only data and images ship.
+        self.assertNotIn(prefix + "assets/poe1/LICENSE", names)
+        self.assertNotIn(prefix + "assets/poe1/SOURCE", names)
+
+    def test_notices_record_the_vendored_commit(self) -> None:
+        stage = self.run_package(LINUX)
+
+        notices = (stage / "licences" / "NOTICES.md").read_text(encoding="utf-8")
+        # `SOURCE`'s full sha, shortened the way `git rev-parse --short` prints it.
+        self.assertEqual(notices.count("@ `0123456`"), 2)
+        self.assertNotIn("0123456789abcdef", notices)
 
     def test_linux_stage_has_no_launcher(self) -> None:
         stage = self.run_package(LINUX)
