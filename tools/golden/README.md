@@ -189,11 +189,13 @@ The data indexes are generated, not committed, and must be built first:
 - PoE1: `cd ref/apt/renderer && npm ci && node src/assets/make-index-files.mjs` (no
   npm script, but the module runs itself when executed directly)
 
-`npm run prepare-refs` (`golden:prepare`) does both.
+`npm run prepare-refs` (`golden:prepare`) does both: it fetches the references at the
+revs in `refs.json` (`python3 tools/refs.py fetch`), runs `npm ci` in each and skips a
+reference already prepared at its rev.
 
-`*.index.bin` and `node_modules` are gitignored in both references, so generating
-them does not dirty the submodules. Use `npm ci`, never `npm install`: the latter
-rewrites `package-lock.json` inside a submodule.
+`*.index.bin` and `node_modules` are gitignored inside both checkouts, so generating
+them does not dirty `ref/`. Use `npm ci`, never `npm install`: the latter rewrites
+`package-lock.json` inside the reference.
 
 Run the harness offline, with no network and no calls to the GGG trade API.
 

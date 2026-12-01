@@ -67,8 +67,9 @@ Use for us:
 
 - Fork the repo. Add `rust/` as a Cargo workspace beside the TS code, so upstream
   merges stay simple and the TS stays runnable for producing fixtures.
-- Reference code as git submodules (or subtrees): `ref/apt` (upstream) and
-  `ref/ee2` (Exiled Exchange 2), so fixtures can be regenerated from both.
+- Reference code pinned in `refs.json`: url, tracked branch or tag and rev for
+  `ref/apt` (upstream) and `ref/ee2` (Exiled Exchange 2), fetched on demand into the
+  git-ignored `ref/` by `tools/refs.py`, so fixtures can be regenerated from both.
 - `devenv.nix`: Rust toolchain, Node 24 (EE2's CI version), Python with the
   `dataParser` dependencies, `cargo-xwin` (with the Windows target and LLVM tools).
 - Crates:
@@ -349,8 +350,9 @@ Visual similarity, not pixel identity.
   version's files. The zip remains the portable build.
   Still open: code signing, and a macOS bundle (the packager writes a portable
   directory for now).
-- Per upstream or EE2 release: bump the `ref/` submodule → `golden regen` → diff
-  fixtures → port changed logic → update UI where their UI changed → release.
+- Per upstream or EE2 release: bump the rev in `refs.json` → re-sync the vendored
+  assets → `golden regen` → diff fixtures → port changed logic → update UI where
+  their UI changed → release.
 - Corpus keeps growing: every bug report with item text becomes a fixture.
 
 ## Far future: less static data

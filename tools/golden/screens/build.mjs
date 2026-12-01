@@ -1,9 +1,9 @@
 // Builds a reference renderer into tools/golden/.screens-build/<game>/.
 //
 // The reference's own vite does the work, with cwd inside ref/ but the output
-// outside it, so nothing is written into the submodule except the generated
-// data indexes (`golden:prepare` builds those; PoE1's vite plugin rebuilds them
-// on its own buildStart anyway).
+// outside it, so nothing is written into the reference checkout except the
+// generated data indexes (`golden:prepare` builds those; PoE1's vite plugin
+// rebuilds them on its own buildStart anyway).
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'

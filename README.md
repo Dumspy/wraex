@@ -24,8 +24,9 @@ rust/                    Cargo workspace (all Rust code)
   crates/platform/       window tracking, overlay, hotkeys, clipboard, logs
   crates/app/            the Rune desktop app (binary: `wraex`)
   crates/golden/         loads the fixtures for Rust tests
-ref/apt/                 git submodule: SnosMe/awakened-poe-trade (PoE1 reference)
-ref/ee2/                 git submodule: Kvan7/Exiled-Exchange-2 (PoE2 reference)
+refs.json                the two references: url, tracked branch or tag, pinned rev
+tools/refs.py            fetches them at those revs into ref/ (`python3 tools/refs.py fetch`)
+ref/apt/, ref/ee2/       reference checkouts when fetched: git-ignored, never committed
 assets/poe1|poe2/        vendored game data, images and icons the app reads (tools/sync-assets.py)
 tools/golden/            fixture harness that runs the TypeScript reference code
 tools/package/           builds a release: binary + the assets it reads at runtime
@@ -52,23 +53,24 @@ cargo run --manifest-path rust/Cargo.toml -p wraex-app      # or: cd rust && car
 cargo test --manifest-path rust/Cargo.toml --workspace
 ```
 
-Checkouts are shallow. Clone with submodules, or fetch them later:
+A plain clone is enough: the tests and the packager read the vendored copies in
+`assets/` (and `rust/crates/poe2/testdata/`). The TypeScript references are only for
+the golden fixture harness and for refreshing those copies, and are fetched on demand
+at the revs in `refs.json`:
 
 ```sh
-git clone --recurse-submodules <url>
-git submodule update --init --depth 1
+python3 tools/refs.py fetch   # ref/apt and ref/ee2, shallow, git-ignored
 ```
 
-The tests and the packager read the vendored copies in `assets/` (and
-`rust/crates/poe2/testdata/`), so only the golden fixture harness needs the
-submodules; `python3 tools/sync-assets.py` refreshes the copies after a bump. They
-are the allowlist in that script (English data, the images the code draws), not all
-of the references' `renderer/public`.
+`python3 tools/sync-assets.py` re-copies the vendored files after a bump; the
+allowlist in that script (English data, the images the code draws) is what gets
+copied, not all of the references' `renderer/public`.
 
-`devenv tasks run ref:apt:latest` moves the PoE1 reference to upstream master;
-`EE2_TAG=v0.16.3 devenv tasks run ref:ee2:release` moves the PoE2 reference to a
-release tag. Either way, bumping a reference is how drift shows up: regenerate the
-fixtures and diff them.
+`devenv tasks run ref:apt:latest` and
+`EE2_TAG=v0.16.3 devenv tasks run ref:ee2:release` bump the rev in `refs.json` (to
+upstream master and to a release tag), re-sync the vendored assets and regenerate the
+fixtures. Bumping a reference is how drift shows up: review the diff in `refs.json`,
+`assets/`, the testdata and `fixtures/`, and port until the Rust output matches.
 
 ## Packaging a release
 

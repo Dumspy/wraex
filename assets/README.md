@@ -1,7 +1,7 @@
 # Assets
 
 `poe1/` and `poe2/` are copies of the runtime files Wraex reads, vendored so the
-workspace builds and tests without the `ref/` submodules checked out:
+workspace builds and tests without the `ref/` reference checkouts:
 
 | tree | upstream | upstream path |
 | --- | --- | --- |

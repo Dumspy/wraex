@@ -2,7 +2,7 @@
 
 Vendored copies of the three files the Rust tests take from Exiled Exchange 2's
 `renderer/specs/`, so `cargo test --workspace` passes without the `ref/ee2`
-submodule checked out. They are the `EE2_SPECS` allowlist in `tools/sync-assets.py`.
+reference checkout. They are the `EE2_SPECS` allowlist in `tools/sync-assets.py`.
 
 | file | read by |
 | --- | --- |

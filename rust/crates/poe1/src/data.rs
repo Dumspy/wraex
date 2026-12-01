@@ -656,8 +656,8 @@ pub(crate) mod tests {
     /// same line even when hashes collide.
     ///
     /// Unlike the data, the bins are not vendored: `make-index-files.mjs` writes
-    /// them inside the reference checkout, so this reads both from `ref/apt` and
-    /// needs `golden:prepare` and the submodule (`check:fixtures` runs it).
+    /// them inside the reference checkout, so this reads both from `ref/apt`, which
+    /// `golden:prepare` fetches (`check:fixtures` runs it).
     #[test]
     #[ignore = "needs the reference checkout and its generated index files: devenv tasks run golden:prepare"]
     fn indexes_match_the_reference_index_files() {

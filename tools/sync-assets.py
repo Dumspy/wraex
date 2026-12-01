@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Vendor the references' runtime files into the repo.
 
-`cargo test --workspace` must pass without the `ref/` submodules checked out, so
-the files the tests read live in the tree:
+The references are not submodules: `tools/refs.py fetch` checks them out on
+demand into the git-ignored `ref/` directories at the revs pinned in `refs.json`,
+and this script fetches them before copying. `cargo test --workspace` must pass
+without those checkouts, so the files the tests read live in the tree:
 
   ref/apt/renderer/public/  -> assets/poe1/                      (+ LICENSE, SOURCE)
   ref/ee2/renderer/public/  -> assets/poe2/                      (+ LICENSE, SOURCE)
@@ -16,23 +18,25 @@ the rest of specs/ is TypeScript test code the golden harness runs from ref/. Th
 layout under assets/ is the one the release package ships, and the game crates
 read it in development too.
 
-Re-run after moving a reference (`ref:apt:latest`, `ref:ee2:release`). `--check`
-copies nothing and exits 1 when the vendored copies differ from the refs, which
-is what CI wants. Anything else in those trees is deleted first, except a
-README.md the script does not own, so stale files cannot linger.
+Re-run after `python3 tools/refs.py bump ...`. `--check` copies nothing and exits 1
+when the vendored copies differ from the refs, which is what CI wants. Anything
+else in those trees is deleted first, except a README.md the script does not own,
+so stale files cannot linger.
 """
 import argparse
 import os
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# game directory -> (reference checkout, vendored tree)
+import refs  # noqa: E402  (same directory; `refs.py` owns refs.json and the checkouts)
+
+# game directory -> (refs.json key, vendored tree)
 GAMES = {
-    "poe1": ("ref/apt", "assets/poe1"),
-    "poe2": ("ref/ee2", "assets/poe2"),
+    "poe1": ("apt", "assets/poe1"),
+    "poe2": ("ee2", "assets/poe2"),
 }
 
 # What the Rust code reads from `renderer/public`, per game. English only: the app
@@ -79,43 +83,42 @@ SPECS_TREE = "rust/crates/poe2/testdata/ee2-specs"
 TREES = (*(dest for _, dest in GAMES.values()), SPECS_TREE)
 
 
-def git(*args):
-    return subprocess.run(["git", *args], cwd=ROOT, check=True, capture_output=True, text=True).stdout
-
-
-def upstream(ref):
-    """The reference's remote URL (from .gitmodules) and the checkout's commit."""
-    if not (ROOT / ref / "renderer" / "public").is_dir():
-        raise SystemExit(f"{ref} is not checked out; run `git submodule update --init {ref}`")
-    url = git("config", "-f", ".gitmodules", "--get", f"submodule.{ref}.url").strip()
-    sha = git("-C", ref, "rev-parse", "HEAD").strip()
-    return url, sha
+def upstream(key):
+    """Fetch the reference at its pinned rev; return its url and that rev."""
+    dest = refs.fetch(key)
+    ref = refs.load()[key]
+    sha = refs.git("rev-parse", "HEAD", cwd=dest).stdout.strip()
+    if sha != ref["rev"]:
+        raise SystemExit(f"ref/{key} is at {sha}, not the pinned {ref['rev']} in refs.json")
+    return ref["url"], sha
 
 
 def plan():
     """What the vendored trees should contain: path -> source file, path -> bytes."""
     copies = {}
     generated = {}
-    for game, (ref, dest) in GAMES.items():
-        url, sha = upstream(ref)
-        public = f"{ref}/renderer/public"
+    for game, (key, dest) in GAMES.items():
+        url, sha = upstream(key)
+        src = refs.checkout(key)
+        public = f"ref/{key}/renderer/public"
         names = (
             *(f"data/en/{name}" for name in DATA_FILES),
             ICON,
             *(f"images/{name}" for name in IMAGES[game]),
         )
         for path in names:
-            source = ROOT / ref / "renderer" / "public" / path
+            source = src / "renderer" / "public" / path
             if not source.is_file():
                 raise SystemExit(f"{public}/{path} is missing; the allowlist in this script names it")
             copies[f"{dest}/{path}"] = source
-        copies[f"{dest}/LICENSE"] = ROOT / ref / "LICENSE"
+        copies[f"{dest}/LICENSE"] = src / "LICENSE"
         generated[f"{dest}/SOURCE"] = f"{url} {sha}\n".encode()
-    ref = GAMES["poe2"][0]
-    url, sha = upstream(ref)
+    key = GAMES["poe2"][0]
+    url, sha = upstream(key)
+    src = refs.checkout(key)
     for path in EE2_SPECS:
-        copies[f"{SPECS_TREE}/{path}"] = ROOT / ref / "renderer/specs" / path
-    copies[f"{SPECS_TREE}/LICENSE"] = ROOT / ref / "LICENSE"
+        copies[f"{SPECS_TREE}/{path}"] = src / "renderer/specs" / path
+    copies[f"{SPECS_TREE}/LICENSE"] = src / "LICENSE"
     generated[f"{SPECS_TREE}/SOURCE"] = f"{url} {sha}\n".encode()
     return copies, generated
 

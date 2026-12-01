@@ -9,7 +9,7 @@ const REF = process.env.GOLDEN_REF!
 
 // The EE2 snapshots the Rust tests also read (rust/crates/poe2/testdata/ee2-specs):
 // served from the vendored copies so the reference pipeline and the port see the
-// same bytes without depending on the submodule's specs/ directory.
+// same bytes without depending on the reference checkout's specs/ directory.
 const EE2_SPECS = path.resolve(import.meta.dirname, '../../../rust/crates/poe2/testdata/ee2-specs')
 
 // The config each case runs with; set by the runner before init().

@@ -5,6 +5,10 @@ devenv.local.yaml
 .direnv
 .pre-commit-config.yaml
 
+# The TypeScript references (Awakened PoE Trade, Exiled Exchange 2). Fetched on
+# demand by tools/refs.py at the revs pinned in refs.json; not tracked.
+/ref/
+
 # Rust
 /rust/target
 **/*.rs.bk
