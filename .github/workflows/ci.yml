@@ -65,8 +65,9 @@ jobs:
         working-directory: rust
     steps:
       # Tests read only repo-owned data (the vendored assets/ trees and
-      # rust/crates/poe2/testdata), so there are no submodules here: this job is the
-      # check that the suite passes without the references.
+      # rust/crates/poe2/testdata), so this needs no reference checkout (ref/ is
+      # fetched only by the fixture harness): this job is the check that the suite
+      # passes without the references.
       - uses: actions/checkout@v6
 
       # Installs the channel, components and targets from rust-toolchain.toml.

@@ -10,10 +10,11 @@
 #
 # The setup steps mirror ci.yml: the game data and images the package ships are
 # vendored in assets/ (`python3 tools/sync-assets.py` refreshes them after a
-# reference bump), so checkout needs no submodules; only the Linux leg needs the dev
-# packages ci.yml installs. No Node step: the references' `*.index.bin` files are a
-# TypeScript artifact, and the Rust data layer builds its indexes in memory, so
-# packaging ships nothing generated (see tools/package/package.py).
+# reference bump), so this job needs no reference checkout (ref/ is fetched only by
+# the fixture harness); only the Linux leg needs the dev packages ci.yml installs. No
+# Node step: the references' `*.index.bin` files are a TypeScript artifact, and the
+# Rust data layer builds its indexes in memory, so packaging ships nothing generated
+# (see tools/package/package.py).
 name: Release
 
 on:
@@ -58,7 +59,7 @@ jobs:
       run:
         shell: bash
     steps:
-      # No submodules: package.py copies the vendored assets/ trees.
+      # No reference checkout: package.py copies the vendored assets/ trees.
       - uses: actions/checkout@v6
 
       - name: Linux build dependencies

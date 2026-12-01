@@ -11,8 +11,11 @@ on:
       # The harness itself and the fixtures it produces.
       - "tools/golden/**"
       - "fixtures/**"
-      # The references: a submodule bump shows up as a `ref/apt` or `ref/ee2` path.
-      - "ref/**"
+      # The references' pin: a reference bump shows up as a change to refs.json.
+      - "refs.json"
+      # The scripts that fetch the references and re-copy their runtime data.
+      - "tools/refs.py"
+      - "tools/sync-assets.py"
       # The vendored copies a reference bump must bring with it.
       - "assets/**"
       # The crates whose tests and data indexes this job checks (wraex-poe1 and
@@ -33,8 +36,11 @@ on:
       # The harness itself and the fixtures it produces.
       - "tools/golden/**"
       - "fixtures/**"
-      # The references: a submodule bump shows up as a `ref/apt` or `ref/ee2` path.
-      - "ref/**"
+      # The references' pin: a reference bump shows up as a change to refs.json.
+      - "refs.json"
+      # The scripts that fetch the references and re-copy their runtime data.
+      - "tools/refs.py"
+      - "tools/sync-assets.py"
       # The vendored copies a reference bump must bring with it.
       - "assets/**"
       # The crates whose tests and data indexes this job checks (wraex-poe1 and
@@ -74,8 +80,11 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     steps:
       - uses: actions/checkout@v6
-        with:
-          submodules: true
+
+      # setup-node's cache key hashes the references' lockfiles, so they must be
+      # on disk before it runs.
+      - name: Fetch the references
+        run: python3 tools/refs.py fetch
 
       # A reference bump must come with a re-sync: the vendored copies in assets/
       # and rust/crates/poe2/testdata are what the tests read.
@@ -114,4 +123,7 @@ jobs:
           git diff --quiet -- fixtures
           test -z "$(git ls-files --others --exclude-standard -- fixtures)"
       - name: References left untouched
-        run: test -z "$(git submodule foreach --quiet git status --porcelain)"
+        run: |
+          for r in ref/apt ref/ee2; do
+            test -z "$(git -C "$r" status --porcelain)" || { git -C "$r" status --short; exit 1; }
+          done

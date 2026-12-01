@@ -6,19 +6,22 @@ the phases and why they are ordered the way they are.
 
 ## Ground rules
 
-- **The TypeScript code is the spec.** `ref/apt` and `ref/ee2` are pinned, shallow
-  submodules. Never edit them; their runtime data is copied into the tree only by
-  `tools/sync-assets.py` (below). Produce fixtures from them (`tools/golden/`), and
-  port until the Rust output matches.
+- **The TypeScript code is the spec.** `ref/apt` and `ref/ee2` are the two
+  references. `refs.json` records each one's url, the branch or tag it tracks and the
+  pinned rev; `python3 tools/refs.py fetch` checks those revs out shallow into the
+  git-ignored `ref/`. Never edit them; their runtime data is copied into the tree
+  only by `tools/sync-assets.py` (below). Produce fixtures from them
+  (`tools/golden/`), and port until the Rust output matches. Paths like
+  `ref/ee2/renderer/...` in comments mean the reference at the rev in `refs.json`.
 - **Vendored copies are repo-owned.** `assets/poe1|poe2` and
   `rust/crates/poe2/testdata/ee2-specs` are byte copies of the reference files
   Wraex reads, named by the allowlist in `tools/sync-assets.py` (English data, the
   images the UI draws, `icon.png`; it is not all of `renderer/public`). Refresh them
-  with `devenv tasks run assets:sync` after a reference bump
-  (`python3 tools/sync-assets.py --check` proves they match); never edit them by
-  hand, and add a file to the allowlist instead of copying it by hand. Tests and the
-  packager read them, so `cargo test --workspace` and a release work without the
-  submodules checked out.
+  with `devenv tasks run assets:sync` after a reference bump (it fetches the
+  references itself; `python3 tools/sync-assets.py --check` proves they match);
+  never edit them by hand, and add a file to the allowlist instead of copying it by
+  hand. Tests and the packager read them, so `cargo test --workspace`, `cargo run`
+  and a release work without `ref/`: a plain `git clone` is enough.
 - **Fixtures are the definition of done.** A ported module is done when its fixture
   diff is empty, not when the code "looks right".
 - **Keep Rune pinned.** `rust/Cargo.toml` holds the `rune` rev, and the same rev in
@@ -48,9 +51,10 @@ the phases and why they are ordered the way they are.
 ```sh
 devenv shell                       # Rust 1.99.1, Node 24, Python, cargo-xwin
 devenv tasks run check:all         # fmt + clippy + cargo test + Rune pin check
-devenv tasks run ref:apt:latest    # move the PoE1 reference to upstream master
-EE2_TAG=v0.16.3 devenv tasks run ref:ee2:release   # move the PoE2 reference to a tag
+devenv tasks run ref:apt:latest    # bump the PoE1 reference to upstream master
+EE2_TAG=v0.16.3 devenv tasks run ref:ee2:release   # bump the PoE2 reference to a tag
 devenv tasks run assets:sync       # re-copy assets/ and testdata from the refs
+python3 tools/refs.py fetch        # check out the references into ref/ (ignored)
 
 cd rust
 cargo test --workspace
@@ -58,7 +62,8 @@ cargo run -p wraex-app
 cargo run -p wraex-app -- --snap /tmp/wraex.png
 ```
 
-Reference tests (only when touching the fixture harness):
+Reference tests (only when touching the fixture harness); fetch the reference first
+(`python3 tools/refs.py fetch`, or `golden:prepare`, which fetches and prepares it):
 
 ```sh
 cd ref/ee2/renderer
@@ -79,6 +84,9 @@ beyond `main/build/apprun-patch.test.mjs`, and no npm script for its indexes
 - `rust/crates/platform` — window tracking, overlay, hotkeys, clipboard, logs.
 - `rust/crates/app` — the Rune UI shell.
 - `rust/crates/golden` — loads fixtures and compares Rust output with them.
+- `refs.json`, `tools/refs.py` — the two references (url, tracked branch or tag,
+  pinned rev) and the script that fetches them: `python3 tools/refs.py fetch` checks
+  out `ref/apt` and `ref/ee2` at their revs (ignored tree, never committed).
 - `assets/poe1`, `assets/poe2` — vendored runtime data the app reads (English game
   data, the images the UI draws, `icon.png`) plus each reference's `LICENSE` and a
   `SOURCE` commit line. Refreshed by `tools/sync-assets.py`; the app, the tests and
@@ -105,9 +113,10 @@ Add fields only with the module that produces them; do not guess at the shape.
   on push to development and main), so run the full suite locally before a PR:
   `cargo test --workspace`, which `devenv tasks run check:all` already runs.
 - Rune pin: `devenv tasks run check:rune-pin`.
-- Fixture diff: `devenv tasks run golden:prepare` once, then
-  `devenv tasks run check:fixtures` (regenerates, fails on any change in `fixtures/`).
-  Never edit a fixture by hand; add corpus cases instead.
+- Fixture diff: `devenv tasks run check:fixtures` (runs `golden:prepare`, which
+  fetches the references and builds their indexes unless already done at the pinned
+  revs, then regenerates and fails on any change in `fixtures/`). Never edit a
+  fixture by hand; add corpus cases instead.
 - Vendored assets: `python3 tools/sync-assets.py --check` (fixtures.yml runs it before
   the TS references). Re-sync after a reference bump instead of editing the copies.
 - UI: render headless with `--snap` and inspect the PNG and element tree (phase 5).

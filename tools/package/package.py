@@ -22,7 +22,7 @@ The output is `dist/wraex-<version>-<target>/`, laid out the way
 
 The `assets/<game>` trees are repo-owned copies of the references' runtime data;
 `python3 tools/sync-assets.py` refreshes them after a reference bump, so this script
-needs no submodules checked out. Their `LICENSE` and `SOURCE` files are for the
+needs no reference checkout. Their `LICENSE` and `SOURCE` files are for the
 licences and the notices below, not for the package's own `assets/`.
 
 The app finds `assets/` next to its executable (or in a macOS bundle's

@@ -1,0 +1,12 @@
+{
+  "apt": {
+    "url": "https://github.com/SnosMe/awakened-poe-trade",
+    "branch": "master",
+    "rev": "2498730beecc1a46d39214ac437ffbe9f5f542d8"
+  },
+  "ee2": {
+    "url": "https://github.com/Kvan7/Exiled-Exchange-2",
+    "tag": "v0.16.3",
+    "rev": "cca30662bf31eaf38bd711e2ec1a6b899a06c40e"
+  }
+}

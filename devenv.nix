@@ -3,7 +3,8 @@
 let
   root = config.devenv.root;
   # The Rune workspace lives beside the tooling, not at the repo root, so the
-  # reference checkouts in ref/ and the golden harness stay first-class.
+  # reference checkouts in ref/ (fetched on demand by tools/refs.py) and the
+  # golden harness stay first-class.
   # (`cargo fmt` has no --manifest-path, so run everything from rust/.)
   cargo = "cd ${root}/rust && cargo";
   # The git hooks run from the repo root and can run outside this shell (a GUI
@@ -31,7 +32,7 @@ let
   '';
   runePinCheck = pkgs.writeShellScript "rune-pin" runePin;
   # `act` needs Docker, and some actions expect a GITHUB_TOKEN. The `gh` one is
-  # passed when it is logged in; checkout of the submodules is local, so the
+  # passed when it is logged in; the references are fetched locally, so the
   # token is optional. `set --` builds act's extra arguments, for any shell.
   actToken = ''
     set --
@@ -39,6 +40,17 @@ let
     if [ -n "$token" ]; then
       set -- -s "GITHUB_TOKEN=$token"
     fi
+  '';
+  # Both reference bumps end the same way: re-copy the vendored data,
+  # regenerate the fixtures from the new pin, then say what to review.
+  refBumpTail = ''
+    python3 ${root}/tools/sync-assets.py
+    cd ${root}/tools/golden
+    npm ci --no-audit --no-fund
+    npm run prepare-refs
+    npm run regen
+    echo "review the git diff of refs.json, assets/, rust/crates/poe2/testdata and fixtures/"
+    echo "then run: devenv tasks run check:fixtures"
   '';
 in
 {
@@ -96,14 +108,19 @@ in
     "check:clippy".exec = "${clippyCheck}";
     "check:test".exec = "${cargo} test --workspace";
     "check:rune-pin".exec = runePin;
-    # Golden fixtures (tools/golden). `golden:prepare` once per reference bump:
-    # it installs the references' npm deps and builds their index files.
+    # Golden fixtures (tools/golden). `golden:prepare` fetches the references
+    # (tools/refs.py), installs their npm deps and builds their generated index
+    # files; it is a no-op while the pins stay put. `golden:regen` runs it first.
     "golden:prepare".exec = "cd ${root}/tools/golden && npm ci --no-audit --no-fund && npm run prepare-refs";
-    "golden:regen".exec = "cd ${root}/tools/golden && npm run regen";
+    "golden:regen" = {
+      after = [ "golden:prepare" ];
+      exec = "cd ${root}/tools/golden && npm run regen";
+    };
     # Reference price-check screenshots (phase 5), built and rendered on demand.
     # Output is target/screens/, never committed; `--rebuild` after a ref bump.
     "golden:screens".exec = "cd ${root}/tools/golden && npm run screens";
-    # Not part of check:all: it needs golden:prepare first. CI runs it.
+    # Not part of check:all: it is slow. golden:regen (and so golden:prepare)
+    # runs first, so it works on a fresh clone with nothing fetched. CI runs it.
     "check:fixtures" = {
       after = [ "golden:regen" ];
       exec = ''
@@ -143,21 +160,22 @@ in
       act "$@" workflow_dispatch -W .github/workflows/release.yml -j package
     '';
     # Refresh the vendored copies of the references' runtime data (assets/) and EE2
-    # spec inputs (rust/crates/poe2/testdata): tests and the packager read them, so
-    # neither needs the submodules. Run it after moving a reference.
+    # spec inputs (rust/crates/poe2/testdata): tests and the packager read them.
+    # It fetches the references if they are missing. Run it after moving a pin.
     "assets:sync".exec = "python3 ${root}/tools/sync-assets.py";
     # Reference tracking. Apt ships from master; EE2 ships releases, so pick the
-    # tag explicitly:  EE2_TAG=v0.16.3 devenv tasks run ref:ee2:release
+    # tag explicitly:  EE2_TAG=v0.16.4 devenv tasks run ref:ee2:release
+    # Both bump the pin in refs.json, re-sync assets/ and regenerate fixtures/.
     "ref:apt:latest".exec = ''
-      git -C ${root}/ref/apt fetch --depth 1 origin master
-      git -C ${root}/ref/apt checkout --detach FETCH_HEAD
-      python3 ${root}/tools/sync-assets.py
+      set -eu
+      python3 ${root}/tools/refs.py bump apt
+      ${refBumpTail}
     '';
     "ref:ee2:release".exec = ''
-      test -n "$EE2_TAG" || { echo "set EE2_TAG (e.g. EE2_TAG=v0.16.3)"; exit 1; }
-      git -C ${root}/ref/ee2 fetch --depth 1 origin "tag $EE2_TAG"
-      git -C ${root}/ref/ee2 checkout --detach FETCH_HEAD
-      python3 ${root}/tools/sync-assets.py
+      set -eu
+      test -n "$EE2_TAG" || { echo "set EE2_TAG (e.g. EE2_TAG=v0.16.4)"; exit 1; }
+      python3 ${root}/tools/refs.py bump ee2 --tag "$EE2_TAG"
+      ${refBumpTail}
     '';
   };
 
